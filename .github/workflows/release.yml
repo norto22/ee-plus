@@ -1,0 +1,31 @@
+# A pull request into main is a release: its title is the version (v1.0.0), its description is the release's.
+name: Release
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize, closed]
+permissions:
+  contents: read
+env:                                    # as variables, never inside a command: anyone can write a title
+  PR_TITLE: ${{ github.event.pull_request.title }}
+  PR_BODY: ${{ github.event.pull_request.body }}
+  MERGED_AS: ${{ github.event.pull_request.merge_commit_sha }}
+  GH_REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  check:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/ci/release.sh check
+  publish:
+    if: github.event.action == 'closed' && github.event.pull_request.merged
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - run: tools/ci/release.sh publish
