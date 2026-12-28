@@ -1,4 +1,4 @@
-/* hotkeys.inc - Re-Vision 3.9.3 (#24): the unit commands' keys.
+/* hotkeys.inc - EE+ 3.9.3 (#24): the unit commands' keys.
  *
  * The game has no hotkey file: each button in db\dbButtons.dat names its key (a letter, by its number in
  * dbuihotkey.dat: 1 = A ... 26 = Z). The unit commands are the buttons in the command row (position 46):
@@ -6,9 +6,9 @@
  * Data\db\dbButtons.dat (which the game reads instead of the one in its archive), a copy of the original
  * with only those numbers changed. The renderer then takes the file out of the game's data check again
  * (net.c), so online play is as before. With every key back to the game's own the file is removed.
- *   EE2K\hotkeys\dbbuttons.original.dat   the game's own file (from Setup)
- *   EE2K\hotkeys\dbbuttons.base.dat       what Data\db\dbButtons.dat was before (another mod's), if anything
- *   EE2K\hotkeys\active.txt               "base_loose=0|1": this page's file is in place
+ *   EEPlus\hotkeys\dbbuttons.original.dat   the game's own file (from Setup)
+ *   EEPlus\hotkeys\dbbuttons.base.dat       what Data\db\dbButtons.dat was before (another mod's), if anything
+ *   EEPlus\hotkeys\active.txt               "base_loose=0|1": this page's file is in place
  */
 #define HK_REC 224                          /* one button: name 100, texture 100, 6 numbers */
 #define HK_POS 216                          /* ButtonPosition */
@@ -52,13 +52,13 @@ static void hk_load(void)
 {
     wchar_t p[MAX_PATH], cur[MAX_PATH], act[MAX_PATH];
     free(g_hk_base); g_hk_base = NULL; g_hk_n = 0; g_hk_ok = 0;
-    path(act, L"EE2K\\hotkeys\\active.txt");
+    path(act, EEP_W(EEP_DIR) L"\\hotkeys\\active.txt");
     path(cur, L"Data\\db\\dbButtons.dat");
-    path(p, L"EE2K\\hotkeys\\dbbuttons.base.dat");
+    path(p, EEP_W(EEP_DIR) L"\\hotkeys\\dbbuttons.base.dat");
     int active = exists(act);
     if (active && exists(p)) g_hk_base = hk_read(p, &g_hk_size);          /* another mod's file was there before */
     else if (!active && exists(cur)) g_hk_base = hk_read(cur, &g_hk_size); /* another mod's file is there now */
-    if (!g_hk_base) { path(p, L"EE2K\\hotkeys\\dbbuttons.original.dat"); g_hk_base = hk_read(p, &g_hk_size); }
+    if (!g_hk_base) { path(p, EEP_W(EEP_DIR) L"\\hotkeys\\dbbuttons.original.dat"); g_hk_base = hk_read(p, &g_hk_size); }
     if (!hk_valid(g_hk_base, g_hk_size)) { free(g_hk_base); g_hk_base = NULL; return; }
     DWORD cn = 0;
     BYTE *now = active ? hk_read(cur, &cn) : NULL;
@@ -88,9 +88,9 @@ static int hk_save(void)
 {
     wchar_t cur[MAX_PATH], act[MAX_PATH], base[MAX_PATH], dir[MAX_PATH];
     path(cur, L"Data\\db\\dbButtons.dat");
-    path(act, L"EE2K\\hotkeys\\active.txt");
-    path(base, L"EE2K\\hotkeys\\dbbuttons.base.dat");
-    path(dir, L"EE2K\\hotkeys");
+    path(act, EEP_W(EEP_DIR) L"\\hotkeys\\active.txt");
+    path(base, EEP_W(EEP_DIR) L"\\hotkeys\\dbbuttons.base.dat");
+    path(dir, EEP_W(EEP_DIR) L"\\hotkeys");
     CreateDirectoryW(dir, NULL);
     int same = 1, active = exists(act);
     for (int k = 0; k < g_hk_n; k++) if (g_hk_key[k] != g_hk_def[k]) same = 0;
@@ -121,7 +121,7 @@ static void hk_open(void)
 {
     hk_load();
     g_hk_wait = -1; g_hk_hover = -1; g_hk_msg[0] = 0;
-    if (!g_hk_ok) _snwprintf(g_hk_msg, 200, L"The game's button list was not found (EE2K\\hotkeys): run Re-Vision Setup again.");
+    if (!g_hk_ok) _snwprintf(g_hk_msg, 200, L"The game's button list was not found (" EEP_W(EEP_DIR) L"\\hotkeys): run " EEP_W(EEP_NAME) L" Setup again.");
     g_page = 1;
 }
 
@@ -189,7 +189,7 @@ static void hk_paint(void)
 static void hk_saved(void)
 {
     if (hk_save()) g_hk_msg[0] = 0;
-    else _snwprintf(g_hk_msg, 200, L"Windows did not let the launcher save the keys in Data\\db. Run Re-Vision Setup again "
+    else _snwprintf(g_hk_msg, 200, L"Windows did not let the launcher save the keys in Data\\db. Run " EEP_W(EEP_NAME) L" Setup again "
                     L"(it sets the permissions), then try once more.");
 }
 static void hk_click(HWND h, int mx, int my)

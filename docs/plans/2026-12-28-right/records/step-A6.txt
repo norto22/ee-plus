@@ -1,0 +1,21 @@
+$ bash -c 'set -o pipefail; tools/ci/pierre.sh verify-identical 2>&1 | tee build/logs/A6.txt'
+python3 tools/ci/verify_identical.py
+EE2KDisplay.dll .text     382996   382996  identical
+EE2KDisplay.dll .data       2076     2076  identical
+EE2KDisplay.dll .rdata    112316   112316  identical
+EE2KDisplay.dll .edata       147      147  identical
+EE2KDisplay.dll .idata      7000     7000  identical
+Re-Vision Launcher.exe .text     131940   131940  identical
+Re-Vision Launcher.exe .data       1244     1244  identical
+Re-Vision Launcher.exe .rdata     36788    36788  identical
+Re-Vision Launcher.exe .idata      6344     6344  identical
+launcher resource data 101: identical
+launcher resource font 102: only its own name differs
+launcher resource font 103: only its own name differs
+launcher resource font 104: only its own name differs
+launcher resource icon: the redrawn icon
+launcher resource icon group: the sizes of the redrawn icon
+launcher resource manifest: identical
+launcher resource version: only the version number differs
+verify-identical: the code and data are the same bytes
+exit 0

@@ -4,12 +4,12 @@ File layout: one or more groups; each group = int32 count + count fixed-layout r
 """
 import struct
 
-DATS = '/home/claude/tools/dbeditor/EEEditorData/Vanilla'
+from paths import need
 
 
 def load_common():
     common = {}
-    for line in open(f'{DATS}/common.dats', encoding='latin-1'):
+    for line in open(f'{need("EEP_DATS")}/common.dats', encoding='latin-1'):
         if not line.strip() or line.startswith('#'):
             continue
         p = line.rstrip('\n').split('\t')
@@ -22,7 +22,7 @@ def load_common():
 def load_struct(fname):
     common = load_common()
     fields = []
-    for line in open(f'{DATS}/{fname}s', encoding='latin-1'):
+    for line in open(f'{need("EEP_DATS")}/{fname}s', encoding='latin-1'):
         if not line.strip() or line.startswith('#'):
             continue
         p = line.rstrip('\n').split('\t')

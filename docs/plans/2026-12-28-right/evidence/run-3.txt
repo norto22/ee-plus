@@ -1,0 +1,49 @@
+$ tools/ci/pierre.sh setup-check
+cwd: /home/norto22/bsl-projects/ee-improved
+exit: 0
+
+python3 src/product.py stamp src/renderer/eeplus_renderer.def build/gen/eeplus_renderer.def
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers -std=gnu11 -Ibuild/gen -Isrc -Isrc -shared -o build/EEPlusDisplay.dll src/renderer/eeplus_renderer.c src/renderer/dd_main.c src/renderer/d3d_device.c src/renderer/text.c src/renderer/shadow.c src/renderer/msaa.c src/renderer/post.c src/renderer/panel.c src/renderer/matchinfo.c src/renderer/net.c src/renderer/lang.c src/renderer/graphs.c src/renderer/diag.c src/renderer/techtree.c src/renderer/discord.c src/renderer/gamemodes.c src/renderer/computer.c build/gen/eeplus_renderer.def \
+	-ld3d11 -ldxguid -lgdi32 -luser32 -lwinmm -lws2_32 -static-libgcc -s
+python3 src/product.py stamp src/launcher/launcher.manifest build/gen/launcher.manifest
+i686-w64-mingw32-windres -Ibuild/gen -Isrc -Isrc -Isrc/launcher src/launcher/launcher.rc -O coff -o build/gen/launcher.res
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -municode -std=gnu11 -Ibuild/gen -Isrc -Isrc -mwindows -o "build/EE Plus Launcher.exe" src/launcher/launcher.c build/gen/launcher.res \
+	-lgdi32 -luser32 -lole32 -loleaut32 -luuid -lshell32 -lwinhttp -static-libgcc -s
+touch build/launcher.done
+python3 tools/ci/package_test.py
+rules: Engineer, Barbed Wire and Pillbox available in random maps and multiplayer -> /work/src/build/package-test/data/rules/dbtechtree.dat
+written to /work/src/build/package-test/data/modes
+package-test: 100 files, all in package-manifest.txt
+make setup PKG="build/package-test/EE-Plus" SETUP="build/package-test/EE Plus Test Setup.exe"
+make[1]: Entering directory '/work/src'
+mkdir -p build/gen && python3 src/product.py nsh build/gen/product.nsh
+makensis -V2 "-DGEN=/work/src/build/gen" "-DPKG=/work/src/build/package-test/EE-Plus" "-DOUT=/work/src/build/package-test/EE Plus Test Setup.exe" src/setup/setup.nsi
+make[1]: Leaving directory '/work/src'
+python3 tools/ci/setup_check.py
+ok   install.ps1 -CheckOnly on clean it's a test: exit code 0
+ok   install.ps1 -CheckOnly on eeplus it's a test: exit code 0
+ok   install.ps1 -CheckOnly on revision-backup it's a test: exit code 2
+ok   install.ps1 on revision-backup it's a test: exit code 2
+ok   install.ps1 -CheckOnly on revision-dll it's a test: exit code 2
+ok   install.ps1 on revision-dll it's a test: exit code 2
+ok   install.ps1 -CheckOnly on revision-tools it's a test: exit code 2
+ok   install.ps1 on revision-tools it's a test: exit code 2
+ok   aoc.ps1 -CheckOnly on clean it's a test: exit code 0
+ok   aoc.ps1 -CheckOnly on eeplus it's a test: exit code 0
+ok   aoc.ps1 -CheckOnly on revision-backup it's a test: exit code 2
+ok   aoc.ps1 on revision-backup it's a test: exit code 2
+ok   aoc.ps1 -CheckOnly on revision-dll it's a test: exit code 2
+ok   aoc.ps1 on revision-dll it's a test: exit code 2
+ok   aoc.ps1 -CheckOnly on revision-tools it's a test: exit code 2
+ok   aoc.ps1 on revision-tools it's a test: exit code 2
+ok   aoc.ps1 -Uninstall -CheckOnly on both: exit code 1
+ok   Setup /S, Re-Vision in the Steam copy: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\Re-Vision in the Steam copy\steam games\Empire Earth (EE2K-backup). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup /S, one clean copy and one with Re-Vision: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\one clean copy and one with Re-Vision\neoee games\Empire Earth (EE2KDisplay.dll). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup's first two pages
+ok   Setup /S, Re-Vision in The Art of Conquest only: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\Re-Vision in The Art of Conquest only\steam games\Empire Earth - The Art of Conquest (EE2KDisplay.dll). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup /S, the tools folder in one of two copies: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\the tools folder in one of two copies\neoee games\Empire Earth (Empire-Earth-Re-Vision). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup /S /CHECK, a clean Steam copy: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\a clean Steam copy\steam games\Empire Earth |  |  |
+ok   Setup's window refuses a folder with Re-Vision
+ok   Setup /S, no game at all: exit code 3, folders unchanged: True, log: Empire Earth was not found on this PC. Nothing was changed.
+ok   Setup /S /CHECK, a clean copy in a second Steam library: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\a clean copy in a second Steam library\SteamLibrary\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+setup-check: ok

@@ -1,0 +1,99 @@
+python3 src/product.py stamp src/renderer/eeplus_renderer.def build/gen/eeplus_renderer.def
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers -std=gnu11 -Ibuild/gen -Isrc -Isrc -shared -o build/EEPlusDisplay.dll src/renderer/eeplus_renderer.c src/renderer/dd_main.c src/renderer/d3d_device.c src/renderer/text.c src/renderer/shadow.c src/renderer/msaa.c src/renderer/post.c src/renderer/panel.c src/renderer/matchinfo.c src/renderer/net.c src/renderer/lang.c src/renderer/graphs.c src/renderer/diag.c src/renderer/techtree.c src/renderer/discord.c src/renderer/gamemodes.c src/renderer/computer.c build/gen/eeplus_renderer.def \
+	-ld3d11 -ldxguid -lgdi32 -luser32 -lwinmm -lws2_32 -static-libgcc -s
+python3 src/product.py stamp src/launcher/launcher.manifest build/gen/launcher.manifest
+i686-w64-mingw32-windres -Ibuild/gen -Isrc -Isrc -Isrc/launcher src/launcher/launcher.rc -O coff -o build/gen/launcher.res
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -municode -std=gnu11 -Ibuild/gen -Isrc -Isrc -mwindows -o "build/EE Plus Launcher.exe" src/launcher/launcher.c build/gen/launcher.res \
+	-lgdi32 -luser32 -lole32 -loleaut32 -luuid -lshell32 -lwinhttp -static-libgcc -s
+touch build/launcher.done
+python3 tools/ci/package_test.py
+rules: Engineer, Barbed Wire and Pillbox available in random maps and multiplayer -> /work/src/build/package-test/data/rules/dbtechtree.dat
+written to /work/src/build/package-test/data/modes
+package-test: 100 files, all in package-manifest.txt
+make setup PKG="build/package-test/EE-Plus" SETUP="build/package-test/EE Plus Test Setup.exe"
+make[1]: Entering directory '/work/src'
+mkdir -p build/gen && python3 src/product.py nsh build/gen/product.nsh
+makensis -V2 "-DGEN=/work/src/build/gen" "-DPKG=/work/src/build/package-test/EE-Plus" "-DOUT=/work/src/build/package-test/EE Plus Test Setup.exe" src/setup/setup.nsi
+make[1]: Leaving directory '/work/src'
+python3 tools/ci/review_probe.py
+=== install then uninstall with PowerShell 7 on a copy of the real exe
+--- eeplus_install.ps1 ('-SkipDgVoodoo', '-HudSize', '115', '-Screen', '1920x1080') exit 0
+Empire Earth folder: /work/src/build/scratch/probe/ps/Empire Earth
+Backed up Empire Earth.exe
+Copied 84 files: menus and HUD for your screen, fonts, HD icons and textures
+Screen size: 1920x1080, HUD and text size: 115%
+Patched Empire Earth.exe (13 changes, 0 already applied, 0 skipped)
+
+EE+ is installed.
+Start it with the "EE Plus" shortcut, "EE Plus Launcher.exe" or the game as usual: the launcher
+lets you pick the HUD size, frame rate and graphics before the game starts.
+To undo everything, run "Uninstall EE Plus.bat".
+
+files 8 -> 133
+changed ['Empire Earth.exe', 'WONLobby.cfg', 'Data/WONLobby Resources/_LobbySkin.cfg']
+ini Repo ['Repo='] False
+--- eeplus_install.ps1 ('-SkipDgVoodoo',) exit 0
+Empire Earth folder: /work/src/build/scratch/probe/ps/Empire Earth
+Copied 84 files: menus and HUD for your screen, fonts, HD icons and textures
+Kept your 84 settings in eeplus_renderer.ini (new settings added with their defaults)
+Screen size: 2560x1440, HUD and text size: 115%
+Patched Empire Earth.exe (0 changes, 13 already applied, 0 skipped)
+
+EE+ is installed.
+Start it with the "EE Plus" shortcut, "EE Plus Launcher.exe" or the game as usual: the launcher
+lets you pick the HUD size, frame rate and graphics before the game starts.
+To undo everything, run "Uninstall EE Plus.bat".
+
+kept ['Anisotropy=3;16']
+--- eeplus_hudsize.ps1 ('-Size', '130', '-Screen', '3440x1440') exit 0
+Screen size: 3440x1440, HUD and text size: 130%
+
+--- eeplus_install.ps1 ('-CheckOnly',) exit 0
+Ready to install into /work/src/build/scratch/probe/ps/Empire Earth
+
+--- eeplus_uninstall.ps1 () exit 0
+Restored Empire Earth.exe
+Removed the EE+ menus, HUD layout, launcher and renderer
+EE+ has been removed.
+
+left over ['Data/WONLobby Resources/Images'] missing ['Data/db'] changed []
+=== GUI refusal
+unchanged True
+['0xa00001 "EE+ 3.10.0 Setup": ("ee plus test setup.exe" "ee plus test setup.exe")  579x361+222+216  +222+216']
+=== /S on a clean copy (Wine powershell stub)
+exit 0 log ('/work/src/build/scratch/probe/full/wine/drive_c/users/root/Temp/EE Plus Setup.log', "Installed (1 of the game's folders).")
+new ['EE-Plus', 'EE-Plus/Change HUD size.bat', 'EE-Plus/EE Plus Renderer - classic mode (dgVoodoo).bat', 'EE-Plus/README.txt', 'EE-Plus/Safe Renderer (fixes crash on map start).bat', 'EE-Plus/Uninstall EE Plus.exe', 'EE-Plus/Use EE Plus Renderer.bat', 'EE-Plus/classic', 'EE-Plus/classic/Data', 'EE-Plus/classic/Data/Textures', 'EE-Plus/classic/Data/Textures/eepl_civbuilder_back_1_1.sst', 'EE-Plus/classic/Data/Textures/eepl_civbuilder_back_1_2.sst', 'EE-Plus/dgVoodoo.eeplus.conf', 'EE-Plus/eeplus_hudsize.ps1', 'EE-Plus/eeplus_safe_renderer.ps1', 'EE-Plus/eeplus_uninstall.ps1']
+changed []
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\EEPlus
+    Comments    REG_SZ    New menus and HUD, widescreen and modern Direct3D 11 graphics for Empire Earth
+    DisplayIcon    REG_SZ    Z:\work\src\build\scratch\probe\full\steam games\Empire Earth\EE Plus Launcher.exe,0
+    DisplayName    REG_SZ    EE+
+    DisplayVersion    REG_SZ    3.10.0
+    EstimatedSize    REG_DWORD    0x7ef40
+    InstallLocation    REG_SZ    Z:\work\src\build\scratch\probe\full\steam games\Empire Earth
+    NoModify    REG_DWORD    0x1
+    NoRepair    REG_DWORD    0x1
+    Publisher    REG_SZ    EE+ mod
+    QuietUninstallString    REG_SZ    "Z:\work\src\build\scratch\probe\full\steam games\Empire Earth\EE-Plus\Uninstall EE Plus.exe" /S
+    UninstallString    REG_SZ    "Z:\work\src\build\scratch\probe\full\steam games\Empire Earth\EE-Plus\Uninstall EE Plus.exe"
+
+
+second /S /CHECK 0 ('/work/src/build/scratch/probe/full/wine/drive_c/users/root/Temp/EE Plus Setup.log', 'Ready to install: no Empire Earth Re-Vision in the folders found: Z:\\work\\src\\build\\scratch\\probe\\full\\steam games\\Empire Earth |  |  |')
+uninstall exit 0
+left []
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\EEPlus
+    Comments    REG_SZ    New menus and HUD, widescreen and modern Direct3D 11 graphics for Empire Earth
+    DisplayIcon    REG_SZ    Z:\work\src\build\scratch\probe\full\steam games\Empire Earth\EE Plus Launcher.exe,0
+    DisplayName    REG_SZ    EE+
+    DisplayVersion    REG_SZ    3.10.0
+    EstimatedSize    REG_DWORD    0x7ef40
+    InstallLocation    REG_SZ    Z:\work\src\build\scratch\probe\full\steam games\Empire Earth
+    NoModify    REG_DWORD    0x1
+    NoRepair    REG_DWORD    0x1
+    Publisher    REG_SZ    EE+ mod
+    QuietUninstallString    REG_SZ    "Z:\work\src\build\scratch\probe\full\steam games\Empire Earth\EE-Plus\Uninstall EE Plus.exe" /S
+    UninstallString    REG_SZ    "Z:\work\src\build\scratch\probe\full\steam games\Empire Earth\EE-Plus\Uninstall EE Plus.exe"
+
+

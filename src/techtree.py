@@ -1,13 +1,17 @@
 """dbtechtree.dat: fixed records (DB Editor layout) each followed by 'Num of tech builders' object IDs."""
-import struct, sys, os
+import functools, struct, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eedb import load_struct
 
-F = load_struct('dbtechtree.dat')
-NAMES = [f[0] for f in F]
+
+@functools.lru_cache(maxsize=None)
+def fields():
+    """the record layout, read from the DB Editor's file on first use"""
+    return load_struct('dbtechtree.dat')
 
 
 def read(path):
+    F = fields()
     B = open(path, 'rb').read()
     o = 0
     groups = []
@@ -34,6 +38,7 @@ def read(path):
 
 
 def write(groups, path):
+    F = fields()
     out = bytearray()
     for recs in groups:
         out += struct.pack('<i', len(recs) - 1)

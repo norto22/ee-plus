@@ -1,61 +1,85 @@
-# Building Empire Earth Re-Vision
+# Building EE+
 
-Most people only need the ready-made download from the [releases](../../releases). This page is for building it yourself.
+The Windows programs are cross-compiled on Linux and tested in Wine. Everything needed is in one Docker image, `tools/ci/Dockerfile`.
 
-The build was made on Linux, with the Windows programs cross-compiled and tested in Wine. The scripts still contain the paths of that machine (`/home/claude/...`): change them to yours where noted below.
+```sh
+make check                      # build everything and run every check that needs no game
+tools/ci/pierre.sh <target>     # the same for one target, for example: tools/ci/pierre.sh lint
+```
+
+Both run in that image on a build server: any machine with Docker that you reach over SSH. Name it in `EEP_CI_HOST` or in a file `host.txt` in `tools/ci/` (`user@host`; git ignores it). With the tools installed on your own PC, `make` works directly, and `EEP_IN_IMAGE=1 make check` runs the checks there (`EEP_BASELINE` names a folder with commit `e6aa9bf`, the 3.10.0 files).
+
+| Command | What it makes or checks |
+|---|---|
+| `make` | `build/EEPlusDisplay.dll` (the renderer) and `build/EE Plus Launcher.exe` |
+| `make package DATA=<folder>` | the package in `build/pkg/EE-Plus`: the programs, the scripts and the interface data from `DATA` |
+| `make setup` | `build/EE Plus Setup.exe` from that package |
+| `make test` | the tests: Python, and C programs run in Wine |
+| `make lint` | ruff, shellcheck, cppcheck, PowerShell's parser and new compiler warnings |
+| `make prove-checks` | breaks a copy of the code on purpose, nine times, and sees that the check for it fails and says where |
+| `make names-check` | the old project's name is gone, and every file the installer looks for is in the package |
+| `make tree-check` | no stray or double files; what differs from 3.10.0 is listed in `tools/ci/expected-edits.txt` |
+| `make verify-identical` | with the old names put back, the programs have the same code and data, byte for byte, as 3.10.0 |
+| `make package-test` | the package holds exactly the files in `tools/ci/package-manifest.txt` |
+| `make setup-check` | Setup and the install scripts refuse a folder with Empire Earth Re-Vision, and change nothing |
+| `make paths-check`, `make docs-check` | no path of one machine in a script; the files these pages name exist |
+| `make game-smoke` | starts the game in Wine from the launcher, with 3.10.0's programs and with these, and compares: once drawn in software and once by the server's NVIDIA card, if it has one. Needs an installed `Empire Earth` folder in `/mnt/user/appdata/eeplus-build/game/` on the build server (or in `EEP_GAME`); it is only read |
+
+`make verify-identical` and `make tree-check` prove that the move from 3.10.0 changed nothing but names. The first change to how the programs behave ends that: remove both then.
 
 ## What is where
 
-| Folder | What it is |
+| Path | What it is |
 |---|---|
-| `src/renderer/` | **EE2KDisplay.dll**, the Re-Vision Renderer: a rasterizer plugin for the game that implements DirectDraw 7 / Direct3D 7 on Direct3D 11, plus the in-game parts (F12 panel, match information, match report, multiplayer helpers, "Age" texts). C. |
-| `src/launcher/` | **Re-Vision Launcher.exe**: settings before the game, NeoEE status, "Age" texts and Engineer rules on disk. C, plain GDI. |
-| `src/setup/` | **Re-Vision Setup.exe**: NSIS script; it runs the PowerShell installer. |
-| `src/installer/` | The PowerShell install / uninstall / HUD-size scripts and their `.bat` starters. |
-| `src/theme/` | The "Age Timeline" interface art (SVG drawn in Python, rendered with Playwright / Chromium). |
-| `src/build_mod.py` and friends | Build the interface database and textures from your own copy of the game. |
-| `src/rules/` | The Engineer rules (`dbtechtree.dat`), made from the game's own file. |
-| `src/tools/` | Generators for the tech tree, the wiki, the HD icons and (`maps/`) the Random Map page's painted map pictures. |
-| `tools/dev/` | Development helpers: a small disassembler, a NeoEE probe, a fake UPnP router (`fake_igd.py`) and the AoC texture matcher. |
-| `src/version.h` | The one place the version lives (launcher, renderer and Setup read it). `RV_LABEL_A` names a release candidate; delete it for a final release. |
+| `src/version.h` | The version. The one place. |
+| `src/product.h` | Every name EE+ shows, writes or looks for. The one place. C code includes it; the scripts, the settings file and `README.txt` hold `@EEP_NAME@` marks that `src/product.py` fills in. |
+| `src/renderer/` | **EEPlusDisplay.dll**: a renderer plugin for the game that implements DirectDraw 7 / Direct3D 7 on Direct3D 11, plus the in-game parts (F12 panel, match information, match report, game modes, computer players, multiplayer helpers). C. |
+| `src/launcher/` | **EE Plus Launcher.exe**: settings before the game, repair, update check, hotkeys. C, plain GDI. |
+| `src/setup/` | **EE Plus Setup.exe**: the NSIS script; it runs the PowerShell installer. |
+| `src/installer/` | The PowerShell install, uninstall and HUD-size scripts and their `.bat` starters. |
+| `src/build_mod.py` | Builds the interface tables and textures from your own copy of the game, with `src/theme/` (the interface art) and `src/hdtex.py` (the Ultra HD textures). |
+| `src/rules/`, `src/tools/` | The Engineer rules, the game modes' map scripts, the tech tree, the sharp button pictures. |
+| `src/package.py` | Puts the package together. |
+| `src/paths.py` | The variables that say where the game and the tools' data are. |
+| `tests/` | The tests. `tests/fixtures/` is made-up data; nothing in it comes from the game. |
+| `tools/ci/` | The checks and the build image. |
+| `tools/dev/` | Development helpers: a small disassembler, a NeoEE probe, a fake UPnP router. |
+| `docs/upstream/` | Release notes of Empire Earth Re-Vision, whose source is not here. |
 
-## Tools
+## The interface data
 
-- **MinGW-w64** for 32-bit Windows (`i686-w64-mingw32-gcc`, `windres`)
-- **NSIS** (`makensis`) for the Setup
-- **Python 3** with Pillow, NumPy, OpenCV (`cv2`, with the `dnn_superres` models for the HD textures) and Playwright (Chromium)
-- The format descriptions from the EE-modders [DB Editor](https://github.com/EE-modders) (`EEEditorData/Vanilla`), used by `eedb.py`
+It is made from the game's own files, which are not in this repository, so `make check` does not cover it. It needs Python 3.11 or newer with Pillow, NumPy, OpenCV (with `dnn_superres`), Playwright (Chromium), fontTools and pefile.
 
-## Game files
-
-The interface data is built from the game's own files, which are not in this repository:
-
-1. Install the GOG / Gold Edition of Empire Earth.
-2. Unpack `Data\data.ssa` (for example with the EE-modders *Empire Earth Studio II*).
-3. Set the paths at the top of `build_mod.py`, `hdtex.py`, `theme/hudskin.py` (`GAME`, `UNPACKED`), `eedb.py` (`DATS`) and `assemble31.sh`.
-
-## Build
+1. Unpack `Data\data.ssa` of Empire Earth Gold Edition, for example with the EE-modders' *Empire Earth Studio II*.
+2. Say where things are:
 
 ```sh
-# the renderer and the launcher
-make -C src/renderer
-make -C src/launcher
-
-# the interface for one screen and HUD size (repeat for the sizes you want)
-python3 src/build_mod.py out/m3 --theme epoch --hd <hd-texture-folder>
-python3 src/build_mod.py out/s_3440x1440_1.0 --theme epoch --screen 3440x1440
-
-# the match report's fonts (fixed-weight copies of the theme's Cinzel and Josefin Sans)
-python3 src/theme/report_fonts.py src/renderer/fonts
-
-# the Engineer rules
-python3 src/rules/rules_mod.py <unpacked>/db/dbtechtree.dat src/rules/dbtechtree.dat
-
-# put the package together, then the Setup
-sh src/assemble31.sh
-makensis -DPKG=<package folder> src/setup/setup.nsi
+export EEP_GAME="/path/to/Empire Earth"          # the folder with Empire Earth.exe
+export EEP_UNPACKED=/path/to/unpacked            # the folder with db/ and textures/
+export EEP_DATS=/path/to/EEEditorData/Vanilla    # from the EE-modders' DB Editor
+export EEP_SR_MODELS=/path/to/models             # EDSR_x2.pb, EDSR_x4.pb, FSRCNN_x2.pb, FSRCNN_x3.pb
 ```
 
-## Testing in Wine
+3. Make the parts into one folder:
 
-The renderer writes everything it does to `ee2k_renderer.log` next to the game. `tools/dev/fake_igd.py` is a small UPnP router for testing the automatic port opening without a real router.
+```sh
+D=out/data
+for s in 1920x1080 2560x1440 3440x1440 3840x2160; do for h in 100 115 130; do
+  python3 src/build_mod.py $D/screen/$s/$h --theme epoch --screen $s --hud $(echo "$h/100" | bc -l)
+done; done
+EEP_CIV_LIGHT=1 python3 src/build_mod.py $D/civ-light --theme epoch
+python3 src/hdtex.py $D/hd
+python3 src/rules/rules_mod.py $EEP_UNPACKED/db/dbtechtree.dat $D/rules/dbtechtree.dat
+python3 src/tools/make_modes.py $D/modes "$EEP_GAME/Data/Random Map Scripts/Common"
+python3 src/tools/gen_hdicons.py $D/buttons $D/hd
+```
+
+4. `make package setup DATA=out/data`, or without the tools: `tools/ci/pierre.sh package setup DATA=out/data`. The result is `build/EE Plus Setup.exe`.
+
+## Changing the version or a name
+
+The version: `src/version.h` and the README's title (`make docs-check` compares them). A name: its value in `src/product.h`, and the files that carry it in their own name.
+
+## Testing with the game
+
+The renderer writes everything it does to `eeplus_renderer.log` next to the game. `tools/dev/fake_igd.py` is a small UPnP router for testing the automatic port opening without a real one.

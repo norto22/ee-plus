@@ -1,0 +1,3 @@
+$ bash -c ' grep -E -m1 -- '\''ok .*missing from the package list: make package-test fails: .*EEPlusDisplay.dll'\'' build/logs/A11.txt && true'
+ok   a file missing from the package list: make package-test fails: not in package-manifest.txt: files/EEPlusDisplay.dll
+exit 0

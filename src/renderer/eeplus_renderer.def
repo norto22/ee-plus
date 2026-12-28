@@ -1,0 +1,6 @@
+LIBRARY "@EEP_DLL@"
+EXPORTS
+  PIMGetName
+  PIMGetType
+  PIMIsValid
+  RPIMGetRasterizer

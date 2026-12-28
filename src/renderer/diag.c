@@ -1,9 +1,9 @@
-/* Re-Vision 3.5.1: the freeze check.
+/* EE+ 3.5.1: the freeze check.
    A game that stops answering at the main menu can be stuck in three ways: no new pictures (the
    game's loop stopped, or the pictures do not reach the screen), no input reaching the game (the
    mouse and keyboard are read but kept from it), or another window in front of it. A small thread
    looks at this every second for the first ten minutes of each start and writes what it sees into
-   ee2k_renderer.log:
+   eeplus_renderer.log:
    - "check:" lines every 30 s (pictures, mouse / keyboard reads, clicks, which window is in front),
    - "freeze:" lines as soon as no new picture came for 4 s while the game's window is in front,
      with where the game's main thread is (module + offset, like the crash report).
@@ -198,7 +198,7 @@ void diag_start(void)
 {
     if (InterlockedExchange(&s_started, 1)) return;
     char ini[MAX_PATH];
-    snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+    snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
     if (!GetPrivateProfileIntA("Debug", "FreezeCheck", 1, ini)) return;
     s_main_tid = GetCurrentThreadId();
     s_main = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, s_main_tid);

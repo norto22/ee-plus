@@ -1,0 +1,6 @@
+// a made-up map script
+#ifdef UNITS
+// Initial units
+// Re-Vision Nomad: no Capitol, no Town Center: settle where you like
+PlaceUnit				(uCitizen,	-4.5,	-2.0,	47)
+#endif

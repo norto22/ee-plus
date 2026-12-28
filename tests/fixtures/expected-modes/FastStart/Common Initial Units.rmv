@@ -1,0 +1,13 @@
+// a made-up map script
+#ifdef UNITS
+// Initial units
+PlaceUnit				(bCapitol,	0,	0)
+PlaceUnit				(uCitizen,	1,	2)
+
+// Re-Vision Fast Start: the town is already built: three houses and a barracks (PlaceUnit: tiles from the
+// player's start, like the Capitol; the citizens are the game's own, as many as the setup screen gives)
+PlaceUnit				(bHouse,		5.5,	-1)
+PlaceUnit				(bHouse,		-1,		5.5)
+PlaceUnit				(bHouse,		-6.5,	-1)
+PlaceUnit				(bBarracks,		-6.5,	5)
+#endif

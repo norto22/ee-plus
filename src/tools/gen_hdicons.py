@@ -1,24 +1,22 @@
-"""Re-Vision 3.9 (#15): sharp building and command buttons for the renderer's texture replacement.
+"""3.9: sharp building and command buttons for the renderer's texture replacement.
 
 The HD texture pack leaves out the buttons that the interface database addresses by texel rectangles (the
 buildings' portraits and buttons, the formation and stance buttons): a bigger file would break those
 rectangles. The renderer can swap them without that problem: it keeps the game's own texture size and
 only shows a 4x picture in its place (the game's coordinates are fractions of the texture). This writes
-those pictures to EE2K/hd/<key>.rvt, where key is the renderer's hash of the game's own texture (its size
+those pictures to EEPlus/hd/<key>.eept, where key is the renderer's hash of the game's own texture (its size
 and the top 4 bits of each colour, so 16-, 24- and 32-bit copies of the same picture give the same key).
 
-.rvt: 'RVT1', width, height (uint32), then width*height BGRA bytes.
-usage: gen_hdicons.py <out dir>"""
+A picture file: EEP_HD_MAGIC (product.h), width, height (uint32), then width*height BGRA bytes.
+usage: gen_hdicons.py <out dir> <the package's files-hd/Data/Textures>"""
 import os, sys, struct, io
 import numpy as np, cv2
 from PIL import Image
 
-sys.path.insert(0, '/home/claude/work')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from paths import need  # noqa: E402
+from product import HD_MAGIC, NAMES  # noqa: E402
 from sst import read_sst  # noqa: E402
-
-TEX = '/home/claude/game/unpacked/data.ssa.decompressed/textures'
-HD = '/home/claude/work/pkg/Empire-Earth-Re-Vision/files-hd/Data/Textures'
-SR = '/home/claude/tools/sr'
 
 
 def key(img):
@@ -42,7 +40,7 @@ def edsr4(rgb):
     global _m
     if _m is None:
         _m = cv2.dnn_superres.DnnSuperResImpl_create()
-        _m.readModel(f'{SR}/EDSR_x4.pb')
+        _m.readModel(f'{need("EEP_SR_MODELS")}/EDSR_x4.pb')
         _m.setModel('edsr', 4)
     bgr = cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
     pad = 4                                                 # edge padding against border artefacts
@@ -56,14 +54,15 @@ def level0(path):
     return Image.open(io.BytesIO(body))
 
 
-def main(out):
+def main(out, hd):
+    tex = need('EEP_UNPACKED') + '/textures'
     os.makedirs(out, exist_ok=True)
-    have = set(os.listdir(HD)) if os.path.isdir(HD) else set()
-    names = sorted(n for n in os.listdir(TEX) if n.startswith(('but_', 'act_', 'button_')) and n not in have)
+    have = set(os.listdir(hd)) if os.path.isdir(hd) else set()
+    names = sorted(n for n in os.listdir(tex) if n.startswith(('but_', 'act_', 'button_')) and n not in have)
     n = 0
     for name in names:
         try:
-            img = level0(f'{TEX}/{name}')
+            img = level0(f'{tex}/{name}')
         except Exception as e:
             print('skip', name, e); continue
         if img.width > 128 or img.height > 128:
@@ -73,12 +72,14 @@ def main(out):
         alpha = np.asarray(rgba.split()[3].resize((img.width * 4, img.height * 4), Image.LANCZOS))
         bgra = np.dstack([up, alpha]).astype(np.uint8)
         k = key(img)
-        with open(f'{out}/{k:08x}.rvt', 'wb') as f:
-            f.write(b'RVT1' + struct.pack('<II', bgra.shape[1], bgra.shape[0]) + bgra.tobytes())
+        with open(f'{out}/{k:08x}' + NAMES['EEP_HD_EXT'], 'wb') as f:
+            f.write(HD_MAGIC + struct.pack('<II', bgra.shape[1], bgra.shape[0]) + bgra.tobytes())
         print(f'{k:08x}  {name}  {img.size} -> {bgra.shape[1]}x{bgra.shape[0]}  {img.mode}')
         n += 1
     print(n, 'pictures')
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__.splitlines()[-1])
+    main(sys.argv[1], sys.argv[2])

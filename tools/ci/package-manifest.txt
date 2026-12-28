@@ -1,0 +1,97 @@
+# Every file of the EE+ package, for make package-test. A * stands for the pictures of one kind.
+#   built      made in this repository
+#   generated  made from the player's own game by the Python tools (BUILDING.md)
+# Files of the game itself never go in.
+built      README.txt
+built      Change HUD size.bat
+built      EE Plus Renderer - classic mode (dgVoodoo).bat
+built      Install EE Plus.bat
+built      Install EE Plus (no HD textures).bat
+built      Safe Renderer (fixes crash on map start).bat
+built      Uninstall EE Plus.bat
+built      Use EE Plus Renderer.bat
+built      dgVoodoo.eeplus.conf
+built      eeplus_aoc.ps1
+built      eeplus_hudsize.ps1
+built      eeplus_install.ps1
+built      eeplus_safe_renderer.ps1
+built      eeplus_uninstall.ps1
+built      files/EE Plus Launcher.exe
+built      files/EEPlusDisplay.dll
+built      files/eeplus_renderer.ini
+built      files/EEPlus/eeplus_renderer.default.ini
+built      files/EEPlus/repair/EEPlusDisplay.dll
+built      files/EEPlus/fonts/EEPlusReportLabel.ttf
+built      files/EEPlus/fonts/EEPlusReportTitle.ttf
+generated  files/WONLobby.cfg
+generated  files/Data/WONLobby Resources/_LobbySkin.cfg
+generated  files/Data/WONLobby Resources/Images/*.jpg
+generated  files/Data/db/dbtechtree.dat
+generated  files/Data/db/dbuiback.dat
+generated  files/Data/db/dbuicontrols.dat
+generated  files/Data/db/dbuifonts.dat
+generated  files/Data/db/dbuiforms.dat
+generated  files/Data/Textures/*.sst
+generated  files/Data/Textures/eepl_*.sst
+generated  files/Data/Textures/eepl_civbuilder_back_*.sst
+generated  files/Data/Textures/eeplw_*.sst
+generated  files/EEPlus/civ/dark/eepl_civbuilder_back_*.sst
+generated  files/EEPlus/civ/light/eepl_civbuilder_back_*.sst
+generated  files/EEPlus/hd/*.eept
+generated  files/EEPlus/modes/FastStart/Common Initial Units.rmv
+generated  files/EEPlus/modes/FastStart/Tourney Common Initial Units.rmv
+generated  files/EEPlus/modes/Nomad/Common Initial Units.rmv
+generated  files/EEPlus/modes/Nomad/Tourney Common Initial Units.rmv
+generated  files/EEPlus/modes/Regicide/Common Initial Units.rmv
+generated  files/EEPlus/modes/Regicide/Tourney Common Initial Units.rmv
+generated  files/EEPlus/rules/dbtechtree.dat
+generated  files/EEPlus/screen/1920x1080/100/dbuiback.dat
+generated  files/EEPlus/screen/1920x1080/100/dbuicontrols.dat
+generated  files/EEPlus/screen/1920x1080/100/dbuifonts.dat
+generated  files/EEPlus/screen/1920x1080/100/dbuiforms.dat
+generated  files/EEPlus/screen/1920x1080/115/dbuiback.dat
+generated  files/EEPlus/screen/1920x1080/115/dbuicontrols.dat
+generated  files/EEPlus/screen/1920x1080/115/dbuifonts.dat
+generated  files/EEPlus/screen/1920x1080/115/dbuiforms.dat
+generated  files/EEPlus/screen/1920x1080/130/dbuiback.dat
+generated  files/EEPlus/screen/1920x1080/130/dbuicontrols.dat
+generated  files/EEPlus/screen/1920x1080/130/dbuifonts.dat
+generated  files/EEPlus/screen/1920x1080/130/dbuiforms.dat
+generated  files/EEPlus/screen/2560x1440/100/dbuiback.dat
+generated  files/EEPlus/screen/2560x1440/100/dbuicontrols.dat
+generated  files/EEPlus/screen/2560x1440/100/dbuifonts.dat
+generated  files/EEPlus/screen/2560x1440/100/dbuiforms.dat
+generated  files/EEPlus/screen/2560x1440/115/dbuiback.dat
+generated  files/EEPlus/screen/2560x1440/115/dbuicontrols.dat
+generated  files/EEPlus/screen/2560x1440/115/dbuifonts.dat
+generated  files/EEPlus/screen/2560x1440/115/dbuiforms.dat
+generated  files/EEPlus/screen/2560x1440/130/dbuiback.dat
+generated  files/EEPlus/screen/2560x1440/130/dbuicontrols.dat
+generated  files/EEPlus/screen/2560x1440/130/dbuifonts.dat
+generated  files/EEPlus/screen/2560x1440/130/dbuiforms.dat
+generated  files/EEPlus/screen/3440x1440/100/dbuiback.dat
+generated  files/EEPlus/screen/3440x1440/100/dbuicontrols.dat
+generated  files/EEPlus/screen/3440x1440/100/dbuifonts.dat
+generated  files/EEPlus/screen/3440x1440/100/dbuiforms.dat
+generated  files/EEPlus/screen/3440x1440/115/dbuiback.dat
+generated  files/EEPlus/screen/3440x1440/115/dbuicontrols.dat
+generated  files/EEPlus/screen/3440x1440/115/dbuifonts.dat
+generated  files/EEPlus/screen/3440x1440/115/dbuiforms.dat
+generated  files/EEPlus/screen/3440x1440/130/dbuiback.dat
+generated  files/EEPlus/screen/3440x1440/130/dbuicontrols.dat
+generated  files/EEPlus/screen/3440x1440/130/dbuifonts.dat
+generated  files/EEPlus/screen/3440x1440/130/dbuiforms.dat
+generated  files/EEPlus/screen/3840x2160/100/dbuiback.dat
+generated  files/EEPlus/screen/3840x2160/100/dbuicontrols.dat
+generated  files/EEPlus/screen/3840x2160/100/dbuifonts.dat
+generated  files/EEPlus/screen/3840x2160/100/dbuiforms.dat
+generated  files/EEPlus/screen/3840x2160/115/dbuiback.dat
+generated  files/EEPlus/screen/3840x2160/115/dbuicontrols.dat
+generated  files/EEPlus/screen/3840x2160/115/dbuifonts.dat
+generated  files/EEPlus/screen/3840x2160/115/dbuiforms.dat
+generated  files/EEPlus/screen/3840x2160/130/dbuiback.dat
+generated  files/EEPlus/screen/3840x2160/130/dbuicontrols.dat
+generated  files/EEPlus/screen/3840x2160/130/dbuifonts.dat
+generated  files/EEPlus/screen/3840x2160/130/dbuiforms.dat
+generated  files-hd/Data/Textures/*.sst
+generated  classic/Data/Textures/eepl_civbuilder_back_*.sst

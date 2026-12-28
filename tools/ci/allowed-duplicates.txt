@@ -1,0 +1,2 @@
+# files that are the same on purpose, one group per line
+src/launcher/eeplus.ico = src/setup/eeplus.ico

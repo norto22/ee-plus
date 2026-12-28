@@ -1,6 +1,8 @@
-"""Re-Vision 3.5.1: the Setup's side banner (wizard.bmp, 164x314) without the "Age Timeline" name.
-Keeps the top of the old banner (title, RE-VISION), clears the dot timeline and the feature lines,
-and writes three plain lines about what the player gets."""
+"""The Setup's side banner (wizard.bmp, 164x314): the text under the title.
+Keeps the top of the old banner (title and name), clears the dot timeline and the feature lines,
+and writes three plain lines about what the player gets.
+usage: wizard_banner.py <old wizard.bmp> <new wizard.bmp>"""
+import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
 import numpy as np
@@ -18,7 +20,7 @@ im = Image.fromarray(a.clip(0, 255).astype(np.uint8))
 S = 4                                   # draw the text at 4x, then shrink: smooth small text
 big = im.resize((W * S, H * S), Image.LANCZOS)
 d = ImageDraw.Draw(big)
-f = ImageFont.truetype('/home/claude/work/launcher/ee2k_ui.ttf', 11 * S)
+f = ImageFont.truetype(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'launcher', 'eeplus_ui.ttf'), 11 * S)
 lines = ['Sharp menus and HUD', 'up to 4K', 'Shadows, water, weather', 'Report after every match']
 ys = [174, 187, 206, 225]
 cols = [(214, 222, 233), (150, 165, 186), (214, 222, 233), (214, 222, 233)]

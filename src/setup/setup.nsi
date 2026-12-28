@@ -1,12 +1,12 @@
-; Empire Earth Re-Vision 3.5 - one-file installer (NSIS 3, Unicode)
-; Build: makensis -DPKG=<path to the Empire-Earth-Re-Vision package folder> setup.nsi
+; ${EEP_TITLE} 3.5 - one-file installer (NSIS 3, Unicode)
+; Build: make setup (makensis -DGEN=<folder of product.nsh> -DPKG=<the ${EEP_TOOLS_DIR} package folder> setup.nsi)
 ;
-; One run installs everything: it finds every copy of Empire Earth on the PC - the GOG / Gold game and
-; NeoEE's copy (online play) - and installs Re-Vision into each one that is ticked (all of them by
+; One run installs everything: it finds every copy of Empire Earth on the PC - the Steam / GOG game and
+; NeoEE's copy (online play) - and installs ${EEP_NAME} into each one that is ticked (all of them by
 ; default), with the screen size of the monitor. It unpacks the package to a temporary folder and runs
-; the same install script as "Install Re-Vision.bat" for each copy (backups, manifest, exe patch,
-; settings). The maintenance scripts and an uninstaller stay in <game>\Empire-Earth-Re-Vision; Windows
-; "Apps" lists "Empire Earth Re-Vision" (and "... (NeoEE)") with an Uninstall button.
+; the same install script as "Install ${EEP_FILE_NAME}.bat" for each copy (backups, manifest, exe patch,
+; settings). The maintenance scripts and an uninstaller stay in <game>\${EEP_TOOLS_DIR}; Windows
+; "Apps" lists "${EEP_TITLE}" (and "... (NeoEE)") with an Uninstall button.
 
 Unicode true
 ManifestDPIAware true
@@ -14,35 +14,40 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 RequestExecutionLevel admin
 
-!define VERSION "3.9.6"
-!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\EmpireEarthReVision"
+!include "${GEN}/product.nsh"            ; every ${EEP_...} name and the version, from src/product.h and src/version.h
+!define VERSION "${EEP_VERSION}"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${EEP_UNINSTALL_ID}"
 !ifndef PKG
-  !define PKG "..\pkg\Empire-Earth-Re-Vision"
+  !define PKG "..\pkg\${EEP_TOOLS_DIR}"
 !endif
 
-Name "Empire Earth Re-Vision ${VERSION}"
-OutFile "Re-Vision Setup.exe"
+Name "${EEP_TITLE} ${VERSION}"
+!ifndef OUT
+  !define OUT "${EEP_FILE_NAME} Setup.exe"
+!endif
+OutFile "${OUT}"
 InstallDir "C:\GOG Games\Empire Earth"
-BrandingText "Empire Earth Re-Vision ${VERSION}"
+BrandingText "${EEP_TITLE} ${VERSION}"
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "3.9.6.0"
-VIAddVersionKey "ProductName" "Empire Earth Re-Vision"
-VIAddVersionKey "FileDescription" "Empire Earth Re-Vision ${VERSION} setup"
+VIProductVersion "${EEP_VERSION}.0"
+VIAddVersionKey "ProductName" "${EEP_TITLE}"
+VIAddVersionKey "FileDescription" "${EEP_TITLE} ${VERSION} setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "Empire Earth Re-Vision mod (not affiliated with Sierra, Activision or GOG)"
+VIAddVersionKey "LegalCopyright" "${EEP_TITLE} mod (not affiliated with Sierra, Activision, Valve or GOG)"
 
 !include MUI2.nsh
 !include nsDialogs.nsh
 !include LogicLib.nsh
 !include FileFunc.nsh
 !include StrFunc.nsh
+!include WordFunc.nsh
 ${StrStr}
 
-!define MUI_ICON "ee2k.ico"
-!define MUI_UNICON "ee2k.ico"
+!define MUI_ICON "${EEP_ID}.ico"
+!define MUI_UNICON "${EEP_ID}.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "wizard.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "wizard.bmp"
 !define MUI_HEADERIMAGE
@@ -72,7 +77,7 @@ Var NeoDir
 Var OtherDir
 Var UseGog
 Var UseNeo
-Var AocGog     ; 3.9: The Art of Conquest next to the GOG / Gold game, and NeoEE's: the Re-Vision Renderer only
+Var AocGog     ; 3.9: The Art of Conquest next to the GOG / Gold game, and NeoEE's: the ${EEP_RENDERER_NAME} only
 Var AocNeo
 Var UseAoc
 Var ChkAoc
@@ -84,9 +89,11 @@ Var RunDir     ; 3.5.1: the copy the finish page starts (the first one installed
 Var Done
 Var Failed
 Var FinText
+Var Foreign    ; a chosen folder that holds ${EEP_FOREIGN_NAME} ("" if none)
+Var ForeignSign  ; what was found there
 
-!define MUI_WELCOMEPAGE_TITLE "Empire Earth Re-Vision ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs Empire Earth Re-Vision in one go - into your GOG / Gold game and into NeoEE's copy for online play, whichever you have (The Art of Conquest gets the new graphics):$\r$\n$\r$\n\
+!define MUI_WELCOMEPAGE_TITLE "${EEP_TITLE} ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "This installs ${EEP_TITLE} in one go - into your ${EEP_EDITIONS} game and into NeoEE's copy for online play, whichever you have (The Art of Conquest gets the new graphics):$\r$\n$\r$\n\
   - New menus and HUD, sharp at 1440p and 4K$\r$\n\
   - Modern Direct3D 11 graphics: shadows, smooth edges, better water and weather$\r$\n\
   - A launcher, in-game settings (F12) and a report after every match$\r$\n$\r$\n\
@@ -98,12 +105,12 @@ Page custom OptionsShow OptionsLeave
 
 !insertmacro MUI_PAGE_INSTFILES
 
-!define MUI_FINISHPAGE_TITLE "Empire Earth Re-Vision is installed"
+!define MUI_FINISHPAGE_TITLE "${EEP_TITLE} is installed"
 !define MUI_FINISHPAGE_TEXT "$FinText"
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_TEXT "Open the Re-Vision launcher now"
+!define MUI_FINISHPAGE_RUN_TEXT "Open the ${EEP_NAME} launcher now"
 !define MUI_FINISHPAGE_RUN_FUNCTION RunLauncher
-!define MUI_FINISHPAGE_SHOWREADME "$RunDir\Empire-Earth-Re-Vision\README.txt"
+!define MUI_FINISHPAGE_SHOWREADME "$RunDir\${EEP_TOOLS_DIR}\README.txt"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Show the README"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
@@ -169,6 +176,57 @@ Function FindGOG
   ${Loop}
 FunctionEnd
 
+Function FindOwn
+  ; the copies ${EEP_NAME} is installed in come first: an update goes where it was before
+  ReadRegStr $R9 HKLM "${UNKEY}" "InstallLocation"
+  Call TryDir
+  ReadRegStr $R9 HKLM "${UNKEY}NeoEE" "InstallLocation"
+  Call TryDir
+FunctionEnd
+
+Function FindSteam
+  ; Empire Earth Gold Edition on Steam (app 254760): the game and The Art of Conquest are in its subfolders
+  ReadRegStr $R9 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 254760" "InstallLocation"
+  Call TryDir
+  ReadRegStr $R9 HKLM "SOFTWARE\Valve\Steam" "InstallPath"
+  ${If} $R9 != ""
+    StrCpy $R7 $R9
+    StrCpy $R9 "$R7\steamapps\common\Empire Earth Gold Edition"
+    Call TryDir
+    ; Steam's other library folders: lines like   "path"   "D:\\SteamLibrary"
+    ClearErrors
+    FileOpen $0 "$R7\steamapps\libraryfolders.vdf" r
+    ${IfNot} ${Errors}
+      ${Do}
+        ClearErrors
+        FileSeek $0 0 CUR $3
+        FileRead $0 $1
+        ${If} ${Errors}
+          ${Break}
+        ${EndIf}
+        ${StrStr} $2 $1 '"path"'
+        ${If} $2 != ""
+          ; the file is UTF-8 and FileRead takes it for the PC's own code page: read the same line again
+          FileSeek $0 0 CUR $4
+          FileSeek $0 $3 SET
+          IntOp $4 $4 - $3
+          IntOp $5 $4 + 1
+          System::Alloc $5                      ; filled with zeros: the text ends at the last one
+          Pop $5
+          System::Call 'kernel32::ReadFile(p r0, p r5, i r4, *i .r6, p 0)'
+          System::Call 'kernel32::MultiByteToWideChar(i 65001, i 0, p r5, i -1, w .r1, i ${NSIS_MAX_STRLEN})'
+          System::Free $5
+          ${WordFind} $1 '"' "+4" $2
+          ${WordReplace} $2 "\\" "\" "+" $R9
+          StrCpy $R9 "$R9\steamapps\common\Empire Earth Gold Edition"
+          Call TryDir
+        ${EndIf}
+      ${Loop}
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 Function FindNeoEE
   ; NeoEE's Setup (the Empire Earth Community setup, Inno Setup) lists itself under Uninstall as "NeoEE";
   ; the game is in its "Empire Earth" subfolder
@@ -202,7 +260,13 @@ Function .onInit
   Call TryDir
   ${GetParent} "$EXEDIR" $R9
   Call TryDir
+  Call FindOwn
+  SetRegView 64
+  Call FindSteam
   SetRegView 32
+  Call FindSteam
+  StrCpy $R9 "$PROGRAMFILES32\Steam\steamapps\common\Empire Earth Gold Edition"
+  Call TryDir
   Call FindGOG
   Call FindNeoEE
   SetRegView 64
@@ -288,6 +352,75 @@ Function .onInit
   Call ReadSaved
   StrCpy $R9 $NeoDir
   Call ReadSaved
+
+  ; /CHECK: only look for ${EEP_FOREIGN_NAME} in the folders found; /S: look before anything is written.
+  ; Exit codes: 0 done, 2 ${EEP_FOREIGN_NAME} found (nothing changed), 3 no game found, 4 stopped half-way
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/CHECK" $1
+  ${If} ${Errors}
+    ${IfNot} ${Silent}
+      Return
+    ${EndIf}
+    StrCpy $1 "no"
+  ${Else}
+    StrCpy $1 "yes"
+  ${EndIf}
+  Call FindForeign
+  ${If} $Foreign != ""
+    StrCpy $2 "${EEP_FOREIGN_NAME} is installed in $Foreign ($ForeignSign). Uninstall it first (or, if you have, delete what is left of it: ${EEP_FOREIGN_TOOLS}), then run Setup again. Nothing was changed."
+    Call WriteLog
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${If} $GogDir == ""
+  ${AndIf} $NeoDir == ""
+    StrCpy $2 "Empire Earth was not found on this PC. Nothing was changed."
+    Call WriteLog
+    SetErrorLevel 3
+    Quit
+  ${EndIf}
+  ${If} $1 == "yes"
+    StrCpy $2 "Ready to install: no ${EEP_FOREIGN_NAME} in the folders found: $GogDir | $NeoDir | $AocGog | $AocNeo"
+    Call WriteLog
+    SetErrorLevel 0
+    Quit
+  ${EndIf}
+FunctionEnd
+
+Function WriteLog
+  ; $2 = the line for "%TEMP%\${EEP_FILE_NAME} Setup.log" (a silent run has no window to say it in)
+  FileOpen $3 "$TEMP\${EEP_FILE_NAME} Setup.log" w
+  FileWriteUTF16LE /BOM $3 "$2$\r$\n"
+  FileClose $3
+FunctionEnd
+
+!macro CheckForeign USE DIR
+  ${If} ${USE} == 1
+  ${AndIf} ${DIR} != ""
+    ${If} ${FileExists} "${DIR}\${EEP_FOREIGN_BACKUP}\*.*"
+      StrCpy $Foreign "${DIR}"
+      StrCpy $ForeignSign "${EEP_FOREIGN_BACKUP}"
+    ${ElseIf} ${FileExists} "${DIR}\${EEP_FOREIGN_DLL}"
+      StrCpy $Foreign "${DIR}"
+      StrCpy $ForeignSign "${EEP_FOREIGN_DLL}"
+    ${ElseIf} ${FileExists} "${DIR}\${EEP_FOREIGN_TOOLS}\*.*"
+      StrCpy $Foreign "${DIR}"
+      StrCpy $ForeignSign "${EEP_FOREIGN_TOOLS}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function FindForeign
+  ; ${EEP_FOREIGN_NAME} (the project ${EEP_NAME} comes from) keeps the player's original files in its own backup
+  ; folder: installing over it would back up its files as if they were the game's. Every chosen folder is
+  ; looked at before the first one is changed.
+  StrCpy $Foreign ""
+  !insertmacro CheckForeign $UseGog $GogDir
+  !insertmacro CheckForeign $UseNeo $NeoDir
+  !insertmacro CheckForeign 1 $OtherDir
+  !insertmacro CheckForeign $UseAoc $AocGog
+  !insertmacro CheckForeign $UseAoc $AocNeo
 FunctionEnd
 
 Function FindAoc
@@ -315,9 +448,9 @@ Function AocLabel
   ; the text of the Art of Conquest line, into $R6
   ${If} $AocGog != ""
   ${AndIf} $AocNeo != ""
-    StrCpy $R6 "The Art of Conquest (GOG / Gold and NeoEE): the new graphics only"
+    StrCpy $R6 "The Art of Conquest (${EEP_EDITIONS} and NeoEE): the new graphics only"
   ${ElseIf} $AocGog != ""
-    StrCpy $R6 "The Art of Conquest (GOG / Gold): the new graphics only"
+    StrCpy $R6 "The Art of Conquest (${EEP_EDITIONS}): the new graphics only"
   ${ElseIf} $AocNeo != ""
     StrCpy $R6 "The Art of Conquest (NeoEE): the new graphics only"
   ${Else}
@@ -329,14 +462,14 @@ Function ReadSaved
   ${If} $R9 == ""
     Return
   ${EndIf}
-  IfFileExists "$R9\EE2K-backup\hudsize.txt" 0 +6
-    FileOpen $0 "$R9\EE2K-backup\hudsize.txt" r
+  IfFileExists "$R9\${EEP_BACKUP_DIR}\hudsize.txt" 0 +6
+    FileOpen $0 "$R9\${EEP_BACKUP_DIR}\hudsize.txt" r
     FileRead $0 $1
     FileClose $0
     StrCpy $1 $1 3
     StrCpy $Hud $1
-  IfFileExists "$R9\EE2K-backup\screen.txt" 0 +5
-    FileOpen $0 "$R9\EE2K-backup\screen.txt" r
+  IfFileExists "$R9\${EEP_BACKUP_DIR}\screen.txt" 0 +5
+    FileOpen $0 "$R9\${EEP_BACKUP_DIR}\screen.txt" r
     FileRead $0 $1
     FileClose $0
     StrCpy $Screen $1 9
@@ -352,12 +485,12 @@ Function OptionsShow
   ${EndIf}
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 10u "Install Re-Vision into:"
+  ${NSD_CreateLabel} 0 0 100% 10u "Install ${EEP_NAME} into:"
   Pop $0
   ${If} $GogDir != ""
-    ${NSD_CreateCheckbox} 6u 11u 100% 11u "Empire Earth (GOG / Gold):  $GogDir"
+    ${NSD_CreateCheckbox} 6u 11u 100% 11u "Empire Earth (${EEP_EDITIONS}):  $GogDir"
   ${Else}
-    ${NSD_CreateCheckbox} 6u 11u 100% 11u "Empire Earth (GOG / Gold): not found"
+    ${NSD_CreateCheckbox} 6u 11u 100% 11u "Empire Earth (${EEP_EDITIONS}): not found"
   ${EndIf}
   Pop $ChkGog
   ${If} $GogDir == ""
@@ -467,10 +600,10 @@ Function UseFolder
   ${If} $R9 == ""
     IfFileExists "$R7\EE-AOC.exe" aoc
     IfFileExists "$R7\Empire Earth - The Art of Conquest\EE-AOC.exe" aoc
-    MessageBox MB_ICONEXCLAMATION "There is no $\"Empire Earth.exe$\" in$\r$\n$R7$\r$\n$\r$\nChoose the folder Empire Earth is installed in (GOG: usually C:\GOG Games\Empire Earth or ...\Empire Earth Gold)."
+    MessageBox MB_ICONEXCLAMATION "There is no $\"Empire Earth.exe$\" in$\r$\n$R7$\r$\n$\r$\nChoose the folder Empire Earth is installed in (Steam: usually ...\steamapps\common\Empire Earth Gold Edition\Empire Earth; GOG: usually C:\GOG Games\Empire Earth or ...\Empire Earth Gold)."
     Return
     aoc:
-    ; 3.9: The Art of Conquest gets the Re-Vision Renderer (its own line)
+    ; 3.9: The Art of Conquest gets the ${EEP_RENDERER_NAME} (its own line)
     StrCpy $R6 "$R7"
     IfFileExists "$R7\EE-AOC.exe" +2
       StrCpy $R6 "$R7\Empire Earth - The Art of Conquest"
@@ -488,7 +621,7 @@ Function UseFolder
   ${EndIf}
   IfFileExists "$R9\neoee.dll" neo
     StrCpy $GogDir $R9
-    ${NSD_SetText} $ChkGog "Empire Earth (GOG / Gold):  $GogDir"
+    ${NSD_SetText} $ChkGog "Empire Earth (${EEP_EDITIONS}):  $GogDir"
     EnableWindow $ChkGog 1
     ${NSD_Check} $ChkGog
     Goto used
@@ -568,7 +701,12 @@ Function OptionsLeave
   ${AndIf} $UseNeo != 1
   ${AndIf} $UseAoc != 1
   ${AndIf} $OtherDir == ""
-    MessageBox MB_ICONEXCLAMATION "Setup did not find Empire Earth on this PC. Click $\"Find the game...$\" and choose $\"Empire Earth.exe$\" (GOG: usually C:\GOG Games\Empire Earth Gold Edition\Empire Earth)."
+    MessageBox MB_ICONEXCLAMATION "Setup did not find Empire Earth on this PC. Click $\"Find the game...$\" and choose $\"Empire Earth.exe$\" (Steam: usually ...\steamapps\common\Empire Earth Gold Edition\Empire Earth; GOG: usually C:\GOG Games\Empire Earth Gold Edition\Empire Earth)."
+    Abort
+  ${EndIf}
+  Call FindForeign
+  ${If} $Foreign != ""
+    MessageBox MB_ICONEXCLAMATION "${EEP_FOREIGN_NAME} is installed in$\r$\n$Foreign$\r$\n$\r$\nIt left $\"$ForeignSign$\" there. Uninstall it first (Windows Settings > Apps, or the $\"Uninstall$\" file in the folder it was installed from), then run this Setup again. If you have uninstalled it already and only $\"${EEP_FOREIGN_TOOLS}$\" is left, delete that folder. Nothing was changed."
     Abort
   ${EndIf}
 FunctionEnd
@@ -576,7 +714,7 @@ FunctionEnd
 ; ------------------------------------------------------------------ install
 Section "Install"
   SetDetailsPrint both
-  DetailPrint "Unpacking Empire Earth Re-Vision ${VERSION}..."
+  DetailPrint "Unpacking ${EEP_TITLE} ${VERSION}..."
   SetDetailsPrint listonly
   SetOutPath "$PLUGINSDIR\pkg"
   File /r "${PKG}\*.*"
@@ -607,24 +745,33 @@ Section "Install"
   ${EndIf}
   SetOutPath "$TEMP"
   ${If} $Failed > 0
-    MessageBox MB_ICONSTOP "The installation did not finish in $Failed folder(s). The list says where it stopped.$\r$\nNothing that was already copied is lost: running Setup again continues it."
+    MessageBox MB_ICONSTOP "The installation did not finish in $Failed folder(s). The list says where it stopped.$\r$\nNothing that was already copied is lost: running Setup again continues it." /SD IDOK
+    StrCpy $2 "The installation did not finish in $Failed folder(s)."
+    Call WriteLog
+    SetErrorLevel 4
+    ${If} ${Silent}
+      Quit
+    ${EndIf}
     Abort
   ${EndIf}
-  DetailPrint "Done: Empire Earth Re-Vision installed ($Done of the game's folders)."
-  StrCpy $FinText "Start the game with its shortcut on the desktop:"
+  DetailPrint "Done: ${EEP_TITLE} installed ($Done of the game's folders)."
+  StrCpy $2 "Installed ($Done of the game's folders)."
+  Call WriteLog
+  ; 3.9.9: one shortcut and one launcher for every copy: pick the game at the top of the launcher
+  StrCpy $FinText "Start the game with the $\"${EEP_SHORTCUT}$\" shortcut on the desktop. At the top of the launcher, pick the game to play:"
   ${If} $UseGog == 1
-    StrCpy $FinText "$FinText$\r$\n  - $\"Empire Earth Re-Vision$\": your GOG game"
+    StrCpy $FinText "$FinText$\r$\n  - Empire Earth (${EEP_EDITIONS})"
   ${EndIf}
   ${If} $UseNeo == 1
-    StrCpy $FinText "$FinText$\r$\n  - $\"Empire Earth Re-Vision (NeoEE)$\": online play"
+    StrCpy $FinText "$FinText$\r$\n  - Empire Earth (NeoEE): online play"
   ${EndIf}
   ${If} $OtherDir != ""
-    StrCpy $FinText "$FinText$\r$\n  - the shortcut for $OtherDir"
+    StrCpy $FinText "$FinText$\r$\n  - Empire Earth in $OtherDir"
   ${EndIf}
   ${If} $UseAoc == 1
-    StrCpy $FinText "$FinText$\r$\n  - The Art of Conquest: start it as before - it now uses the Re-Vision Renderer"
+    StrCpy $FinText "$FinText$\r$\n  - The Art of Conquest: the new graphics"
   ${EndIf}
-  StrCpy $FinText "$FinText$\r$\n$\r$\nIn a game, F12 opens the Re-Vision settings."
+  StrCpy $FinText "$FinText$\r$\n$\r$\nIn a game, F12 opens the ${EEP_NAME} settings."
 SectionEnd
 
 Function InstallOne
@@ -636,7 +783,7 @@ Function InstallOne
   ${If} $Dgv != 1
     StrCpy $1 "$1 -SkipDgVoodoo"
   ${EndIf}
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pkg\ee2k_install.ps1" -GameDir "$INSTDIR" -HudSize $Hud -Screen $Screen $1'
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}install.ps1" -GameDir "$INSTDIR" -HudSize $Hud -Screen $Screen $1'
   Pop $0
   ${If} $0 != 0
     DetailPrint "Not finished in $INSTDIR (error $0): the list above says where it stopped."
@@ -646,33 +793,33 @@ Function InstallOne
 
   ; the maintenance tools stay next to the game: HUD size, renderer switches, README, the uninstaller
   DetailPrint "Adding the uninstaller..."
-  CreateDirectory "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\README.txt" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\ee2k_hudsize.ps1" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\ee2k_safe_renderer.ps1" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\ee2k_uninstall.ps1" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\dgVoodoo.ee2k.conf" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\Change HUD size.bat" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\Use Re-Vision Renderer.bat" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\Re-Vision Renderer - classic mode (dgVoodoo).bat" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\Safe Renderer (fixes crash on map start).bat" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\classic" "$INSTDIR\Empire-Earth-Re-Vision"
-  WriteUninstaller "$INSTDIR\Empire-Earth-Re-Vision\Uninstall Re-Vision.exe"
+  CreateDirectory "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\README.txt" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}hudsize.ps1" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}safe_renderer.ps1" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}uninstall.ps1" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\dgVoodoo.${EEP_ID}.conf" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\Change HUD size.bat" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\Use ${EEP_FILE_NAME} Renderer.bat" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_NAME} Renderer - classic mode (dgVoodoo).bat" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\Safe Renderer (fixes crash on map start).bat" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\classic" "$INSTDIR\${EEP_TOOLS_DIR}"
+  WriteUninstaller "$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"
 
   StrCpy $UnKey "${UNKEY}"
-  StrCpy $UnName "Empire Earth Re-Vision"
+  StrCpy $UnName "${EEP_TITLE}"
   IfFileExists "$INSTDIR\neoee.dll" 0 +3
     StrCpy $UnKey "${UNKEY}NeoEE"
-    StrCpy $UnName "Empire Earth Re-Vision (NeoEE)"
+    StrCpy $UnName "${EEP_TITLE} (NeoEE)"
 
   WriteRegStr HKLM "$UnKey" "DisplayName" "$UnName"
   WriteRegStr HKLM "$UnKey" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "$UnKey" "Publisher" "Empire Earth Re-Vision mod"
+  WriteRegStr HKLM "$UnKey" "Publisher" "${EEP_TITLE} mod"
   WriteRegStr HKLM "$UnKey" "Comments" "New menus and HUD, widescreen and modern Direct3D 11 graphics for Empire Earth"
   WriteRegStr HKLM "$UnKey" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "$UnKey" "DisplayIcon" "$INSTDIR\Re-Vision Launcher.exe,0"
-  WriteRegStr HKLM "$UnKey" "UninstallString" '"$INSTDIR\Empire-Earth-Re-Vision\Uninstall Re-Vision.exe"'
-  WriteRegStr HKLM "$UnKey" "QuietUninstallString" '"$INSTDIR\Empire-Earth-Re-Vision\Uninstall Re-Vision.exe" /S'
+  WriteRegStr HKLM "$UnKey" "DisplayIcon" "$INSTDIR\${EEP_LAUNCHER_EXE},0"
+  WriteRegStr HKLM "$UnKey" "UninstallString" '"$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"'
+  WriteRegStr HKLM "$UnKey" "QuietUninstallString" '"$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe" /S'
   WriteRegDWORD HKLM "$UnKey" "NoModify" 1
   WriteRegDWORD HKLM "$UnKey" "NoRepair" 1
   ${If} $HD == 1
@@ -689,30 +836,30 @@ Function InstallOne
 FunctionEnd
 
 Function InstallAoc
-  ; 3.9: The Art of Conquest: the Re-Vision Renderer only (ee2k_aoc.ps1), with its own uninstaller
-  DetailPrint "The Art of Conquest: adding the Re-Vision Renderer in $INSTDIR..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pkg\ee2k_aoc.ps1" -GameDir "$INSTDIR"'
+  ; 3.9: The Art of Conquest: the ${EEP_RENDERER_NAME} only (${EEP_FILE_PREFIX}aoc.ps1), with its own uninstaller
+  DetailPrint "The Art of Conquest: adding the ${EEP_RENDERER_NAME} in $INSTDIR..."
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$INSTDIR"'
   Pop $0
   ${If} $0 != 0
     DetailPrint "Not finished in $INSTDIR (error $0)."
     IntOp $Failed $Failed + 1
     Return
   ${EndIf}
-  CreateDirectory "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\ee2k_aoc.ps1" "$INSTDIR\Empire-Earth-Re-Vision"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\README.txt" "$INSTDIR\Empire-Earth-Re-Vision"
-  WriteUninstaller "$INSTDIR\Empire-Earth-Re-Vision\Uninstall Re-Vision.exe"
+  CreateDirectory "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1" "$INSTDIR\${EEP_TOOLS_DIR}"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\README.txt" "$INSTDIR\${EEP_TOOLS_DIR}"
+  WriteUninstaller "$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"
   StrCpy $UnKey "${UNKEY}AoC"
-  StrCpy $UnName "Empire Earth Re-Vision Renderer (The Art of Conquest)"
+  StrCpy $UnName "${EEP_TITLE} Renderer (The Art of Conquest)"
   IfFileExists "$INSTDIR\neoee.dll" 0 +3
     StrCpy $UnKey "${UNKEY}AoCNeoEE"
-    StrCpy $UnName "Empire Earth Re-Vision Renderer (The Art of Conquest, NeoEE)"
+    StrCpy $UnName "${EEP_TITLE} Renderer (The Art of Conquest, NeoEE)"
   WriteRegStr HKLM "$UnKey" "DisplayName" "$UnName"
   WriteRegStr HKLM "$UnKey" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "$UnKey" "Publisher" "Empire Earth Re-Vision mod"
+  WriteRegStr HKLM "$UnKey" "Publisher" "${EEP_TITLE} mod"
   WriteRegStr HKLM "$UnKey" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "$UnKey" "UninstallString" '"$INSTDIR\Empire-Earth-Re-Vision\Uninstall Re-Vision.exe"'
-  WriteRegStr HKLM "$UnKey" "QuietUninstallString" '"$INSTDIR\Empire-Earth-Re-Vision\Uninstall Re-Vision.exe" /S'
+  WriteRegStr HKLM "$UnKey" "UninstallString" '"$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"'
+  WriteRegStr HKLM "$UnKey" "QuietUninstallString" '"$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe" /S'
   WriteRegDWORD HKLM "$UnKey" "NoModify" 1
   WriteRegDWORD HKLM "$UnKey" "NoRepair" 1
   WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 2000
@@ -724,24 +871,24 @@ Function RunLauncher
   ; 3.5.1: start the launcher from the folder Setup just installed into (it was started through
   ; Explorer before, and Explorer opened a folder window instead on some PCs)
   ${If} $RunDir == ""
-  ${OrUnless} ${FileExists} "$RunDir\Re-Vision Launcher.exe"
-    MessageBox MB_ICONEXCLAMATION "Setup could not find the Re-Vision launcher to start it.$\r$\nStart the game with its $\"Empire Earth Re-Vision$\" shortcut on the desktop."
+  ${OrUnless} ${FileExists} "$RunDir\${EEP_LAUNCHER_EXE}"
+    MessageBox MB_ICONEXCLAMATION "Setup could not find the ${EEP_NAME} launcher to start it.$\r$\nStart the game with its $\"${EEP_SHORTCUT}$\" shortcut on the desktop."
     Return
   ${EndIf}
   SetOutPath "$RunDir"
-  ExecShell "open" "$RunDir\Re-Vision Launcher.exe"
+  ExecShell "open" "$RunDir\${EEP_LAUNCHER_EXE}" "--here"
   SetOutPath "$TEMP"
 FunctionEnd
 
 ; ------------------------------------------------------------------ uninstall
 Section "Uninstall"
   SetDetailsPrint both
-  ; the uninstaller lives in <game>\Empire-Earth-Re-Vision
+  ; the uninstaller lives in <game>\${EEP_TOOLS_DIR}
   ${GetParent} "$INSTDIR" $R0
   ${If} ${FileExists} "$R0\EE-AOC.exe"
-    ; 3.9: The Art of Conquest had the Re-Vision Renderer only
-    DetailPrint "Removing the Re-Vision Renderer from $R0..."
-    nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\ee2k_aoc.ps1" -GameDir "$R0" -Uninstall'
+    ; 3.9: The Art of Conquest had the ${EEP_RENDERER_NAME} only
+    DetailPrint "Removing the ${EEP_RENDERER_NAME} from $R0..."
+    nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$R0" -Uninstall'
     Pop $0
     SetOutPath "$TEMP"
     RMDir /r "$INSTDIR"
@@ -751,11 +898,11 @@ Section "Uninstall"
     DeleteRegKey HKLM "${UNKEY}AoC"
     Return
   ${EndIf}
-  DetailPrint "Removing Empire Earth Re-Vision from $R0..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\ee2k_uninstall.ps1" -GameDir "$R0"'
+  DetailPrint "Removing ${EEP_TITLE} from $R0..."
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\${EEP_FILE_PREFIX}uninstall.ps1" -GameDir "$R0"'
   Pop $0
   ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION "The uninstall script reported a problem (error $0). The list above says what happened."
+    MessageBox MB_ICONEXCLAMATION "The uninstall script reported a problem (error $0). The list above says what happened." /SD IDOK
   ${EndIf}
   SetOutPath "$TEMP"
   RMDir /r "$INSTDIR"

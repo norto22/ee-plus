@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Re-Vision rules (3.5): the German campaign's Engineer in random maps and multiplayer.
+"""EE+ rules (3.5): the German campaign's Engineer in random maps and multiplayer.
 
 The Engineer (tech 10016, unit 'x10 Engineer') is already in the Barracks' build list; the game
 hides it outside scenarios with the tech's 'Only in scenario' flag. The same holds for the two
@@ -16,24 +16,32 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import techtree as tt  # noqa: E402
 
-src, dst = sys.argv[1], sys.argv[2]
-g = tt.read(src)
-N = tt.NAMES
-I = {k: N.index(k) for k in ('ID', 'Ending epoch', 'Only in scenario', 'Stone cost', 'Iron cost', 'Build time')}
-done = set()
-for recs in g:
-    for v, b in recs:
-        tid = v[I['ID']]
-        if tid not in (10016, 10011, 10019):
-            continue
-        v[I['Only in scenario']] = 0
-        if tid == 10016:
-            v[I['Ending epoch']] = 14
-        if tid == 10019:
-            v[I['Stone cost']] = 100
-            v[I['Iron cost']] = 30
-            v[I['Build time']] = 45000
-        done.add(tid)
-assert done == {10016, 10011, 10019}, done
-tt.write(g, dst)
-print('rules: Engineer, Barbed Wire and Pillbox available in random maps and multiplayer ->', dst)
+
+def engineer_rules(src, dst):
+    g = tt.read(src)
+    N = [f[0] for f in tt.fields()]
+    I = {k: N.index(k) for k in ('ID', 'Ending epoch', 'Only in scenario', 'Stone cost', 'Iron cost', 'Build time')}
+    done = set()
+    for recs in g:
+        for v, b in recs:
+            tid = v[I['ID']]
+            if tid not in (10016, 10011, 10019):
+                continue
+            v[I['Only in scenario']] = 0
+            if tid == 10016:
+                v[I['Ending epoch']] = 14
+            if tid == 10019:
+                v[I['Stone cost']] = 100
+                v[I['Iron cost']] = 30
+                v[I['Build time']] = 45000
+            done.add(tid)
+    assert done == {10016, 10011, 10019}, done
+    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+    tt.write(g, dst)
+    print('rules: Engineer, Barbed Wire and Pillbox available in random maps and multiplayer ->', dst)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 3:
+        raise SystemExit('usage: rules_mod.py <original dbtechtree.dat> <output dbtechtree.dat>')
+    engineer_rules(sys.argv[1], sys.argv[2])

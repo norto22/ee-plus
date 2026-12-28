@@ -1,6 +1,18 @@
 # Changelog
 
-All versions of Empire Earth Re-Vision (called "Empire Earth 2K" before 3.0).
+## EE+ 3.10.0
+
+Built on Empire Earth Re-Vision 3.10.0. The game plays and looks the same; the names are new.
+
+- New name: **EE+** on screen, **EE Plus** in file names. The launcher is `EE Plus Launcher.exe`, the renderer `EEPlusDisplay.dll` ("EE+ Renderer" in the game's settings), the settings file `eeplus_renderer.ini`, the folders `EEPlus`, `EEPlus-backup` and `EE-Plus`.
+- Setup and the install scripts stop, before they change anything, when Empire Earth Re-Vision is still installed. Uninstall it first.
+- Setup finds the Steam copy of Empire Earth Gold Edition by itself.
+- The update check is off until EE+ has a download page (`[Update] Repo=` in the settings file is empty).
+- The source builds, tests and checks itself with one command: see BUILDING.md.
+
+## Before EE+
+
+Everything below is the changelog of Empire Earth Re-Vision (called "Empire Earth 2K" before 3.0), unchanged. **The source in this repository is 3.10.0**: the versions above it in this list are not part of EE+.
 
 ## v4.0.0 - Empire Earth Re-Vision 4.0
 

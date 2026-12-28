@@ -1,6 +1,6 @@
-/* graphs.c - Re-Vision 3.5: the match report (graphs at the end of a match)
+/* graphs.c - EE+ 3.5: the match report (graphs at the end of a match)
  *
- * The game keeps a history of only a few statistics (army size, citizens, ages), so Re-Vision records
+ * The game keeps a history of only a few statistics (army size, citizens, ages), so EE+ records
  * its own: every 10 seconds of game time, for every player, the game's counters (EEPlayerStatistics
  * at player + 0x4a8, see matchinfo.c) - resources gathered, units killed and lost, buildings razed and
  * lost, army, citizens, ages, research, wonders - and the score. In multiplayer every PC runs the same
@@ -49,6 +49,7 @@ static int s_ns;
 static float s_last_ms = -1, s_next_ms;
 static void *s_last_world;
 static unsigned s_present;              /* bit p: player p took part */
+int graphs_player_count(void) { return __builtin_popcount(s_present); }   /* 3.9.7: discord.c */
 static int s_start_age = 1;             /* the age that the "ages advanced" counter starts from */
 static int s_me;
 static char s_name[NP][32];             /* the players' names (the game's statistics keep them) */
@@ -75,7 +76,7 @@ static int check_build(void)
            *(DWORD *)0x5d53e4 == 0x0378c069 &&                                               /* final data */
            *(DWORD *)0x5d3143 == 0x83ec8b55 && *(WORD *)0x5d3147 == 0x7cec;              /* Exit: no use of its arguments */                                                   /* final data */
     char ini[MAX_PATH];
-    snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+    snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
     if (!GetPrivateProfileIntA("Renderer", "MatchReport", 1, ini)) s_ok = 0;
     ee_log("match report: %s", s_ok ? "on" : "off (MatchReport=0 or another game build)");
     return s_ok;
@@ -416,22 +417,22 @@ static void load_fonts(void)
 {
     if (s_fonts) return;
     s_fonts = -1;
-    static const char *f[2] = { "RVReportTitle.ttf", "RVReportLabel.ttf" };
+    static const char *f[2] = { EEP_FONT_REPORT_TITLE_FILE, EEP_FONT_REPORT_LABEL_FILE };
     int ok = 0;
     for (int i = 0; i < 2; i++) {
         char p[MAX_PATH];
-        snprintf(p, sizeof p, "%s\\EE2K\\fonts\\%s", g_dir, f[i]);
+        snprintf(p, sizeof p, "%s\\" EEP_DIR "\\fonts\\%s", g_dir, f[i]);
         if (AddFontResourceExA(p, FR_PRIVATE, 0) > 0) ok++;
     }
     if (ok == 2) s_fonts = 1;
-    ee_log("match report: fonts %s", ok == 2 ? "loaded" : "missing (EE2K\\fonts): using Georgia and Segoe UI");
+    ee_log("match report: fonts %s", ok == 2 ? "loaded" : "missing (" EEP_DIR "\\fonts): using Georgia and Segoe UI");
 }
 enum { F_UI, F_TITLE, F_LABEL };
 static HFONT mkfont(float px, int bold, int kind)
 {
     const wchar_t *face = L"Segoe UI";
-    if (kind == F_TITLE) { face = s_fonts > 0 ? L"RV Report Title" : L"Georgia"; bold = s_fonts > 0 ? 0 : 1; }
-    if (kind == F_LABEL) { face = s_fonts > 0 ? L"RV Report Label" : L"Segoe UI"; bold = s_fonts > 0 ? 0 : 1; }
+    if (kind == F_TITLE) { face = s_fonts > 0 ? EEP_W(EEP_FONT_REPORT_TITLE) : L"Georgia"; bold = s_fonts > 0 ? 0 : 1; }
+    if (kind == F_LABEL) { face = s_fonts > 0 ? EEP_W(EEP_FONT_REPORT_LABEL) : L"Segoe UI"; bold = s_fonts > 0 ? 0 : 1; }
     return CreateFontW(-(int)(px + 0.5f), 0, 0, 0, bold == 2 ? FW_SEMIBOLD : bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
                        ANTIALIASED_QUALITY, 0, face);
 }
@@ -459,10 +460,20 @@ static void fill(HDC dc, float s, float x, float y, float w, float h, COLORREF c
 static void txt(HDC dc, float s, HFONT f, COLORREF c, float x, float y, float w, float h, UINT fmt, const wchar_t *t, float sp)
 {
     RECT r = { (LONG)(x * s), (LONG)(y * s), (LONG)((x + w) * s), (LONG)((y + h) * s) };
-    if (sp > 0 && (fmt & DT_RIGHT)) r.right += (LONG)(sp * s);              /* the spacing after the last letter */
     SelectObject(dc, f);
     SetTextColor(dc, c);
     SetTextCharacterExtra(dc, (int)(sp * s + 0.5f));
+    if (sp > 0 && (fmt & (DT_RIGHT | DT_CENTER))) {
+        /* 3.9.9: DrawText places right-aligned or centred text by its width without the letter spacing, and then
+           cuts off what runs past the box ("DEFEAT" lost its last letters): placed here by its real width */
+        SIZE z = { 0, 0 };
+        GetTextExtentPoint32W(dc, t, (int)wcslen(t), &z);
+        int wd = z.cx - (int)(sp * s + 0.5f);                                /* without the spacing after the last letter */
+        if (fmt & DT_RIGHT) r.left = r.right - wd;
+        else r.left = (r.left + r.right - wd) / 2;
+        r.right = r.left + z.cx + 2;
+        fmt = (fmt & ~(DT_RIGHT | DT_CENTER)) | DT_LEFT | DT_NOCLIP;
+    }
     DrawTextW(dc, t, -1, &r, fmt | DT_NOPREFIX);
     SetTextCharacterExtra(dc, 0);
 }
@@ -959,7 +970,7 @@ static void opened(void)
     read_final();
     {
         char ini[MAX_PATH];
-        snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
         int d = GetPrivateProfileIntA("Debug", "MatchReportDemo", 0, ini);
         if (d) demo(d);
     }

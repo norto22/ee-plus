@@ -1,7 +1,7 @@
 /*
- * EE2K Renderer, stage 2: DirectDraw 7 / Direct3D 7 implemented on Direct3D 11.
+ * EE+ Renderer, stage 2: DirectDraw 7 / Direct3D 7 implemented on Direct3D 11.
  *
- * The original "Direct3D Hardware TnL" plugin (a private copy, EE2K\ee2k_tnl_base.dll) still does
+ * The original "Direct3D Hardware TnL" plugin (a private copy, EEPlus\eeplus_tnl_base.dll) still does
  * all of the game-side work. Its three DDRAW.dll imports are pointed at this backend, so every
  * DirectDraw / Direct3D 7 object it creates is ours and is drawn with Direct3D 11:
  *   - surfaces, textures and mip chains live in system memory and are uploaded on change
@@ -11,8 +11,9 @@
  *     borderless full-screen window (no real display-mode changes, instant Alt+Tab)
  * No dgVoodoo or other wrapper is needed with this backend.
  */
-#ifndef EE2K_D3D11_BACKEND_H
-#define EE2K_D3D11_BACKEND_H
+#ifndef EEPLUS_D3D11_BACKEND_H
+#define EEPLUS_D3D11_BACKEND_H
+#include "product.h"
 
 #define CINTERFACE
 #define COBJMACROS
@@ -27,7 +28,7 @@
 #include <string.h>
 #include <math.h>
 
-/* ---- shared with ee2k_renderer.c */
+/* ---- shared with eeplus_renderer.c */
 void ee_log(const char *fmt, ...);
 extern char g_dir[MAX_PATH];
 const char *ee_regkey(void);              /* 3.5: the game's registry key (GOG / Gold or NeoEE) */
@@ -50,7 +51,7 @@ typedef struct {
     int msaa;              /* stage 5: multisampling sample count (0 = off) */
     int a2c;               /* stage 5: alpha to coverage for cut-out leaves */
     int hud_skip_test;     /* debug: leave out the unit panel in 4 of 6 frames, like the game at high frame rates */
-    int hud_protect;       /* v2.7.3: keep the 3D view off the whole EE2K unit panel */
+    int hud_protect;       /* v2.7.3: keep the 3D view off the whole EE+ unit panel */
     int text_light;        /* v2.7.2: dark text on a dark panel is drawn light */
     int dialog_skin;       /* v2.7.1/2.7.2: message boxes, tooltips and controls in navy and cyan */
     int text_mode;         /* 0 original GDI pixels, 1 smooth (grayscale), 2 ClearType */
@@ -90,12 +91,12 @@ typedef struct {
     float cloud_shadows;   /* cloud shadows drift across the map (0 = off) */
     int ground_weather;    /* 1 = snow settles on roofs, trees and rocks; the ground gets wet in the rain */
     float terrain_detail;  /* bumps on the ground, lit by the sun (0 = off) */
-} ee2k_cfg_t;
-extern ee2k_cfg_t cfg;
+} eeplus_cfg_t;
+extern eeplus_cfg_t cfg;
 
-/* entry points used by ee2k_renderer.c */
-int ee2k_d3d11_available(void);
-void ee2k_d3d11_patch_imports(HMODULE base);
+/* entry points used by eeplus_renderer.c */
+int eeplus_d3d11_available(void);
+void eeplus_d3d11_patch_imports(HMODULE base);
 
 /* ---- internal */
 #define LOCK() EnterCriticalSection(&G.cs)
@@ -143,7 +144,7 @@ struct Surf {
     int keyed;                /* uploaded with colour-key pixels made transparent */
     int blob;                 /* stage 3: a small all-black, partly transparent texture = a blob shadow */
     int minimap;              /* 3.9: the game's minimap (128 x 128): shown from a 4x sharper copy */
-    int hd;                   /* 3.9: shown as a sharper picture from EE2K\hd (dd_main.c hd_swap) */
+    int hd;                   /* 3.9: shown as a sharper picture from EEPlus\hd (dd_main.c hd_swap) */
     double mm_t;              /* 3.9: when that copy was last made */
     int avg_ok;               /* stage 6: average colour of level 0 (ground textures: the map's climate) */
     float avg[3];

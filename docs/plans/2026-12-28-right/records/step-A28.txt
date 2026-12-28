@@ -1,0 +1,4 @@
+$ bash -c ' grep -E -m1 -- '\''^powershell: ok'\'' build/logs/A12.txt && grep -E -m1 -- '\''^script_names: ok'\'' build/logs/A12.txt && true'
+powershell: ok
+script_names: ok
+exit 0

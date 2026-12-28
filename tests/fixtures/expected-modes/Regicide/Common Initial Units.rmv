@@ -1,0 +1,9 @@
+// a made-up map script
+#ifdef UNITS
+// Initial units
+PlaceUnit				(bCapitol,	0,	0)
+PlaceUnit				(uCitizen,	1,	2)
+
+// Re-Vision Regicide: the king. If he falls, his player is out.
+PlaceUnit				(h1-4AlexandertheGreat(heal),	-2.5,	1.5,	180)
+#endif

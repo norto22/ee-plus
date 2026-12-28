@@ -1,5 +1,5 @@
 /*
- * EE2K Renderer stage 6 (EE2K 2.8) - the look of the 3D world, applied to the 3D view only (the HUD,
+ * EE+ Renderer stage 6 (EE+ 2.8) - the look of the 3D world, applied to the 3D view only (the HUD,
  * health bars, text and cursor are drawn afterwards and stay untouched):
  *  - colour per epoch: every epoch has its own light (warm amber in the Stone Age, golden in the
  *    Bronze Age, grey in the Dark Age, smoggy in the Industrial Age, cool blue in the Digital and
@@ -348,7 +348,7 @@ static const Look looks[15] = {
 };
 
 int g_epoch;                                 /* 1..14 from the top bar (text.c), 0 unknown */
-int g_world_off;                             /* debug A/B: a file "ee2k_world_off" next to the game turns 2.8's look off */
+int g_world_off;                             /* debug A/B: a file "eeplus_world_off" next to the game turns 2.8's look off */
 static int s_force_epoch = -1, s_force_weather = -2, s_fire_test;
 static Look s_cur;                           /* the look on screen (fades towards the epoch's) */
 static int s_cur_ok;
@@ -557,27 +557,27 @@ static void lerp_look(Look *a, const Look *b, float k)
 void post_apply(void)
 {
     static unsigned s_rl;
-    if (++s_rl % 24 == 0) {        /* a file "ee2k_reload" next to the game: read the settings again (tests, tools) */
+    if (++s_rl % 24 == 0) {        /* a file "eeplus_reload" next to the game: read the settings again (tests, tools) */
         char p[MAX_PATH];
-        snprintf(p, sizeof p, "%s\\ee2k_reload", g_dir);
-        if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) { extern void ee2k_reload_config(void); DeleteFileA(p); ee2k_reload_config(); }
+        snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "reload", g_dir);
+        if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) { extern void eeplus_reload_config(void); DeleteFileA(p); eeplus_reload_config(); }
     }
     if (cfg.debug && G.frames % 4 == 0) {
         char p[MAX_PATH];
-        snprintf(p, sizeof p, "%s\\ee2k_world_off", g_dir);
+        snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "world_off", g_dir);
         int off = GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
         if (off != g_world_off) ee_log("world look %s (debug switch)", off ? "off" : "on");
         g_world_off = off;
         s_force_epoch = -1;
         s_force_weather = -2;
-        snprintf(p, sizeof p, "%s\\ee2k_weather_snow", g_dir);
+        snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "weather_snow", g_dir);
         if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) s_force_weather = 1;
-        snprintf(p, sizeof p, "%s\\ee2k_weather_rain", g_dir);
+        snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "weather_rain", g_dir);
         if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) s_force_weather = 2;
-        snprintf(p, sizeof p, "%s\\ee2k_fire_test", g_dir);
+        snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "fire_test", g_dir);
         s_fire_test = GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
         for (int e = 0; e <= 14; e++) {
-            snprintf(p, sizeof p, "%s\\ee2k_epoch_%d", g_dir, e);
+            snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "epoch_%d", g_dir, e);
             if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) s_force_epoch = e;
         }
     }

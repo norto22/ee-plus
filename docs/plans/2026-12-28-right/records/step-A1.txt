@@ -1,0 +1,4 @@
+$ bash -c 'set -o pipefail; tools/ci/pierre.sh tree-check 2>&1 | tee build/logs/A1.txt'
+python3 tools/ci/checks.py tree-check
+tree-check: ok
+exit 0

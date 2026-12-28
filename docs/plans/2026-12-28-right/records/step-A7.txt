@@ -1,0 +1,8 @@
+$ bash -c ' grep -E -m1 -- '\''resource font 102: only its own name'\'' build/logs/A6.txt && grep -E -m1 -- '\''resource font 103: only its own name'\'' build/logs/A6.txt && grep -E -m1 -- '\''resource font 104: only its own name'\'' build/logs/A6.txt && grep -E -m1 -- '\''resource icon: the redrawn icon'\'' build/logs/A6.txt && grep -E -m1 -- '\''resource version: only the version number'\'' build/logs/A6.txt && grep -E -m1 -- '\''code and data are the same bytes'\'' build/logs/A6.txt && true'
+launcher resource font 102: only its own name differs
+launcher resource font 103: only its own name differs
+launcher resource font 104: only its own name differs
+launcher resource icon: the redrawn icon
+launcher resource version: only the version number differs
+verify-identical: the code and data are the same bytes
+exit 0

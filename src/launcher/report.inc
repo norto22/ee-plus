@@ -1,16 +1,16 @@
 /* ------------------------------------------------------------------ 3.6: the problem report */
 /* "Report a problem" (top right) writes one text file to the Desktop that can be attached to a message:
    what the PC and the game are, the settings, how the last game ended and the end of the logs
-   (ee2k_renderer.log; NeoEE: dreXmod's log). The Windows user name and the PC's name are replaced by
+   (eeplus_renderer.log; NeoEE: dreXmod's log). The Windows user name and the PC's name are replaced by
    <user> and <pc>. Nothing is sent anywhere: the file is only saved and shown in File Explorer.
-   The game writes EE2K-backup\session.txt when it starts and removes it when it closes normally, so a
+   The game writes EEPlus-backup\session.txt when it starts and removes it when it closes normally, so a
    file left over means the last game crashed or was ended in Task Manager: the link then shows in gold. */
 static char g_last_session[512];
 
 static void last_session_check(void)
 {
     wchar_t p[MAX_PATH];
-    path(p, L"EE2K-backup\\session.txt");
+    path(p, EEP_W(EEP_BACKUP_DIR) L"\\session.txt");
     FILE *f = _wfopen(p, L"rb");
     if (!f) return;
     size_t n = fread(g_last_session, 1, sizeof g_last_session - 1, f);
@@ -114,9 +114,9 @@ static void make_report(HWND h)
     char t[1024];
     SYSTEMTIME st;
     GetLocalTime(&st);
-    bprintf(&b, "Empire Earth Re-Vision - problem report\r\n");
-    bprintf(&b, "Made %04d-%02d-%02d %02d:%02d by the Re-Vision launcher (%s). Names on this PC are replaced by <user> and <pc>.\r\n\r\n",
-            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, "3.9.6");
+    bprintf(&b, EEP_TITLE " - problem report\r\n");
+    bprintf(&b, "Made %04d-%02d-%02d %02d:%02d by the " EEP_NAME " launcher (%s). Names on this PC are replaced by <user> and <pc>.\r\n\r\n",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, EEP_VERSION);
     /* the PC */
     typedef LONG (WINAPI *rtl_fn)(OSVERSIONINFOW *);
     rtl_fn rtl = (rtl_fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
@@ -127,16 +127,16 @@ static void make_report(HWND h)
     bprintf(&b, "== PC\r\nWindows %lu.%lu build %lu\r\n", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
     bprintf(&b, "Monitor %d x %d, %d Hz, launcher scale %.2f\r\n", g_mon_w, g_mon_h, g_refresh, g_scale);
     utf8(g_dir, t, sizeof t);
-    bprintf(&b, "Game folder: %s\r\nGame: %s\r\n", t, game_is_neoee() ? "NeoEE's copy (online play)" : "GOG / Gold");
+    bprintf(&b, "Game folder: %s\r\nGame: %s\r\n", t, game_is_neoee() ? "NeoEE's copy (online play)" : EEP_EDITIONS);
     wchar_t p[MAX_PATH];
-    path(p, L"EE2K-backup\\screen.txt");
+    path(p, EEP_W(EEP_BACKUP_DIR) L"\\screen.txt");
     FILE *f = _wfopen(p, L"rb");
     if (f) { size_t n = fread(t, 1, 60, f); fclose(f); t[n] = 0; for (size_t i = 0; i < n; i++) if (t[i] == '\r' || t[i] == '\n') t[i] = ' '; bprintf(&b, "Menus and HUD made for: %s\r\n", t); }
     /* the last game */
     bprintf(&b, "\r\n== The last game\r\n%s\r\n", g_last_bad ? g_last_session : "closed normally (or still running)\r\n");
     /* what stands out in the log */
-    path(p, L"ee2k_renderer.log");
-    bprintf(&b, "== Problems in ee2k_renderer.log\r\n");
+    path(p, EEP_W(EEP_LOG));
+    bprintf(&b, "== Problems in " EEP_LOG "\r\n");
     Buf x = { 0 };
     put_tail(&x, p, 40, "CRASH");
     if (x.p && strncmp(x.p, "(nothing)", 9)) bput(&b, x.p, x.n);
@@ -148,7 +148,7 @@ static void make_report(HWND h)
     if (x.p && strncmp(x.p, "(nothing)", 9)) bput(&b, x.p, x.n);
     free(x.p);
     /* the settings */
-    bprintf(&b, "\r\n== Settings (ee2k_renderer.ini, without the comments)\r\n");
+    bprintf(&b, "\r\n== Settings (" EEP_INI ", without the comments)\r\n");
     f = _wfopen(g_ini, L"rb");
     if (f) {
         while (fgets(t, sizeof t, f)) {
@@ -159,7 +159,7 @@ static void make_report(HWND h)
         }
         fclose(f);
     }
-    bprintf(&b, "\r\n== ee2k_renderer.log (the last 500 lines)\r\n");
+    bprintf(&b, "\r\n== " EEP_LOG " (the last 500 lines)\r\n");
     put_tail(&b, p, 500, NULL);
     if (game_is_neoee()) {
         path(p, L"Data\\dxm\\logs\\drexmod.txt");
@@ -175,7 +175,7 @@ static void make_report(HWND h)
     /* to the Desktop */
     wchar_t desk[MAX_PATH], out[MAX_PATH];
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desk))) wcscpy(desk, g_dir);
-    _snwprintf(out, MAX_PATH, L"%s\\Re-Vision problem report %04d-%02d-%02d %02d-%02d.txt", desk, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+    _snwprintf(out, MAX_PATH, L"%s\\" EEP_W(EEP_FILE_NAME) L" problem report %04d-%02d-%02d %02d-%02d.txt", desk, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
     f = _wfopen(out, L"wb");
     if (!f) {
         _snwprintf(g_status, 256, L"Could not save the report on the Desktop.");
@@ -190,8 +190,8 @@ static void make_report(HWND h)
     /* the notice is done with */
     if (g_last_bad) {
         wchar_t s[MAX_PATH], r[MAX_PATH];
-        path(s, L"EE2K-backup\\session.txt");
-        path(r, L"EE2K-backup\\session-reported.txt");
+        path(s, EEP_W(EEP_BACKUP_DIR) L"\\session.txt");
+        path(r, EEP_W(EEP_BACKUP_DIR) L"\\session-reported.txt");
         MoveFileExW(s, r, MOVEFILE_REPLACE_EXISTING);
         g_last_bad = 0;
     }

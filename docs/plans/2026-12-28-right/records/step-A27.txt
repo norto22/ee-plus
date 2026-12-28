@@ -1,0 +1,8 @@
+$ bash -c ' grep -E -m1 -- '\''ok .*install.ps1 -CheckOnly on clean.*: exit code 0'\'' build/logs/A25.txt && grep -E -m1 -- '\''ok .*install.ps1 -CheckOnly on eeplus.*: exit code 0'\'' build/logs/A25.txt && grep -E -m1 -- '\''ok .*install.ps1 on revision-dll.*: exit code 2'\'' build/logs/A25.txt && grep -E -m1 -- '\''ok .*install.ps1 on revision-tools.*: exit code 2'\'' build/logs/A25.txt && grep -E -m1 -- '\''ok .*aoc.ps1 -CheckOnly on eeplus.*: exit code 0'\'' build/logs/A25.txt && grep -E -m1 -- '\''ok .*aoc.ps1 on revision-dll.*: exit code 2'\'' build/logs/A25.txt && true'
+ok   install.ps1 -CheckOnly on clean it's a test: exit code 0
+ok   install.ps1 -CheckOnly on eeplus it's a test: exit code 0
+ok   install.ps1 on revision-dll it's a test: exit code 2
+ok   install.ps1 on revision-tools it's a test: exit code 2
+ok   aoc.ps1 -CheckOnly on eeplus it's a test: exit code 0
+ok   aoc.ps1 on revision-dll it's a test: exit code 2
+exit 0

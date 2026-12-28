@@ -1,0 +1,8 @@
+$ bash -c 'set -o pipefail; tools/ci/pierre.sh test 2>&1 | tee build/logs/A8.txt'
+EEP_DATS=tests/fixtures/dats python3 -m pytest -q -p no:cacheprovider tests/python
+....................................................                     [100%]
+52 passed in 4.80s
+python3 tools/ci/run_c_tests.py src/renderer/eeplus_renderer.c src/renderer/dd_main.c src/renderer/d3d_device.c src/renderer/text.c src/renderer/shadow.c src/renderer/msaa.c src/renderer/post.c src/renderer/panel.c src/renderer/matchinfo.c src/renderer/lang.c src/renderer/graphs.c src/renderer/diag.c src/renderer/techtree.c src/renderer/discord.c src/renderer/gamemodes.c src/renderer/computer.c
+test_launcher: 16 passed, 0 failed
+test_net: 13 passed, 0 failed
+exit 0

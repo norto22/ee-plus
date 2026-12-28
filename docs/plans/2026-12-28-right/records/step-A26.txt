@@ -1,0 +1,3 @@
+$ bash -c ' grep -E -m1 -- '\''ok .*one clean copy and one with Re-Vision: exit code 2, folders unchanged: True'\'' build/logs/A25.txt && true'
+ok   Setup /S, one clean copy and one with Re-Vision: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\one clean copy and one with Re-Vision\neoee games\Empire Earth (EE2KDisplay.dll). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+exit 0

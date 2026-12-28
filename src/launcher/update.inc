@@ -1,16 +1,15 @@
-/* update.inc - Re-Vision 3.9: the launcher looks for a newer Re-Vision on GitHub.
+/* update.inc - EE+ 3.9: the launcher looks for a newer EE+ on GitHub.
  *
  * At every start (in the background) the launcher asks GitHub for the latest release of the repository
- * named in ee2k_renderer.ini, [Update] Repo=owner/name. If its version (the release's tag, "v4.0" or
+ * named in eeplus_renderer.ini, [Update] Repo=owner/name. If its version (the release's tag, "v4.0" or
  * "4.0") is newer than this one, the status line says so in gold; a click downloads the release's
- * "Re-Vision Setup.exe" into the temporary folder, starts it and closes the launcher (Setup replaces the
+ * "EE Plus Setup.exe" into the temporary folder, starts it and closes the launcher (Setup replaces the
  * launcher, finds every copy of the game again and starts the launcher when it is done).
  * Empty Repo, or [Update] Check=0: no check. Nothing is sent but the request for the release.
  */
 #include <winhttp.h>
 
-#define RV_VERSION L"3.9.6"
-#define WM_RV_UPDATE (WM_APP + 7)
+#define WM_EEP_UPDATE (WM_APP + 7)
 
 static volatile LONG g_update;            /* 0 nothing, 1 a newer version, 2 downloading, 3 failed */
 static wchar_t g_upd_tag[32], g_upd_url[1024];
@@ -27,8 +26,8 @@ static int https_get(const wchar_t *url, char **out, DWORD *outn, HANDLE file)
     uc.lpszHostName = host; uc.dwHostNameLength = 256;
     uc.lpszUrlPath = upath; uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(url, 0, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) return 0;
-    HINTERNET s = WinHttpOpen(L"Empire-Earth-Re-Vision-Launcher/" RV_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
-    if (!s) s = WinHttpOpen(L"Empire-Earth-Re-Vision-Launcher/" RV_VERSION, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
+    HINTERNET s = WinHttpOpen(EEP_W(EEP_LAUNCHER_AGENT) EEP_W(EEP_VERSION), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
+    if (!s) s = WinHttpOpen(EEP_W(EEP_LAUNCHER_AGENT) EEP_W(EEP_VERSION), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
     if (!s) return 0;
     WinHttpSetTimeouts(s, 8000, 8000, 15000, 30000);
     HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
@@ -87,8 +86,8 @@ static int https_location(const wchar_t *url, wchar_t *loc, DWORD n)
     uc.lpszHostName = host; uc.dwHostNameLength = 256;
     uc.lpszUrlPath = upath; uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(url, 0, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) return 0;
-    HINTERNET s = WinHttpOpen(L"Empire-Earth-Re-Vision-Launcher/" RV_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
-    if (!s) s = WinHttpOpen(L"Empire-Earth-Re-Vision-Launcher/" RV_VERSION, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
+    HINTERNET s = WinHttpOpen(EEP_W(EEP_LAUNCHER_AGENT) EEP_W(EEP_VERSION), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
+    if (!s) s = WinHttpOpen(EEP_W(EEP_LAUNCHER_AGENT) EEP_W(EEP_VERSION), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
     if (!s) return 0;
     WinHttpSetTimeouts(s, 8000, 8000, 15000, 15000);
     HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0), r = NULL;
@@ -166,7 +165,7 @@ static DWORD WINAPI update_thread(void *arg)
         const wchar_t *t = wcsstr(loc, L"/releases/tag/");
         if (!t) return 0;
         wcsncpy(g_upd_tag, t + 14, 31); g_upd_tag[31] = 0;
-        ini_str(L"Update", L"Asset", L"Re-Vision.Setup.exe", asset, 128);   /* GitHub writes the spaces of a file's name as dots */
+        ini_str(L"Update", L"Asset", EEP_W(EEP_SETUP_ASSET), asset, 128);   /* GitHub writes the spaces of a file's name as dots */
         _snwprintf(g_upd_url, 1024, L"https://github.com/%s/releases/download/%s/%s", repo, g_upd_tag, asset);
         _snwprintf(url, 256, L"https://github.com/%s/releases/expanded_assets/%s", repo, g_upd_tag);
         if (https_get(url, &body, &n, NULL)) {  /* the release's list of files, as GitHub's page shows it */
@@ -189,10 +188,10 @@ static DWORD WINAPI update_thread(void *arg)
             free(body);
         }
     }
-    if (!newer(g_upd_tag, RV_VERSION)) return 0;
+    if (!newer(g_upd_tag, EEP_W(EEP_VERSION))) return 0;
     InterlockedExchange(&g_update, 1);          /* the window may not be there yet: it looks too once it is */
     MemoryBarrier();
-    if (g_wnd) PostMessageW(g_wnd, WM_RV_UPDATE, 0, 0);
+    if (g_wnd) PostMessageW(g_wnd, WM_EEP_UPDATE, 0, 0);
     return 0;
 }
 
@@ -214,7 +213,7 @@ static DWORD WINAPI download_thread(void *arg)
     GetTempPathW(MAX_PATH, tmp);
     wcscpy(tag, g_upd_tag);
     for (wchar_t *c = tag; *c; c++) if (!iswalnum(*c) && *c != L'.') *c = L'_';
-    _snwprintf(g_upd_file, MAX_PATH, L"%sRe-Vision Setup %s.exe", tmp, tag);
+    _snwprintf(g_upd_file, MAX_PATH, L"%s" EEP_W(EEP_FILE_NAME) L" Setup %s.exe", tmp, tag);
     HANDLE f = CreateFileW(g_upd_file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     int ok = f != INVALID_HANDLE_VALUE && https_get(g_upd_url, NULL, NULL, f);
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
@@ -228,7 +227,7 @@ static DWORD WINAPI download_thread(void *arg)
     }
     if (!ok) DeleteFileW(g_upd_file);
     InterlockedExchange(&g_update, ok ? 4 : 3);
-    PostMessageW(g_wnd, WM_RV_UPDATE, 0, 0);
+    PostMessageW(g_wnd, WM_EEP_UPDATE, 0, 0);
     return 0;
 }
 
@@ -236,11 +235,11 @@ static void update_status(void)
 {
     if (g_repair) return;                       /* a repair comes first */
     const wchar_t *v = g_upd_tag[0] == L'v' || g_upd_tag[0] == L'V' ? g_upd_tag + 1 : g_upd_tag;
-    if (g_update == 1) _snwprintf(g_status, 256, L"Re-Vision %s is out: click here to update", v);
+    if (g_update == 1) _snwprintf(g_status, 256, EEP_W(EEP_NAME) L" %s is out: click here to update", v);
     else if (g_update == 2) {
         LONG p = g_upd_pct;
-        if (p >= 0) _snwprintf(g_status, 256, L"Downloading Re-Vision %s...  %ld%%", v, (long)p);
-        else _snwprintf(g_status, 256, L"Downloading Re-Vision %s...", v);
+        if (p >= 0) _snwprintf(g_status, 256, L"Downloading " EEP_W(EEP_NAME) L" %s...  %ld%%", v, (long)p);
+        else _snwprintf(g_status, 256, L"Downloading " EEP_W(EEP_NAME) L" %s...", v);
     } else if (g_update == 3) _snwprintf(g_status, 256, L"The download did not work: click here to try again");
 }
 

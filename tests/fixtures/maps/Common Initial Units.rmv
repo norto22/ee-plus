@@ -1,0 +1,6 @@
+// a made-up map script
+#ifdef UNITS
+// Initial units
+PlaceUnit				(bCapitol,	0,	0)
+PlaceUnit				(uCitizen,	1,	2)
+#endif

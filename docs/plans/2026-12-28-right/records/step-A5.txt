@@ -1,0 +1,4 @@
+$ bash -c 'set -o pipefail; tools/ci/pierre.sh paths-check 2>&1 | tee build/logs/A5.txt'
+python3 tools/ci/checks.py paths-check
+paths-check: ok
+exit 0

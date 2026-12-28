@@ -1,0 +1,75 @@
+$ tools/ci/pierre.sh game-smoke
+cwd: /home/norto22/bsl-projects/ee-improved
+exit: 0
+
+ERROR: driverInitFileInfo 599 result=11ERROR: init 685 result=11ERROR: init 254 result=11python3 src/product.py stamp src/renderer/eeplus_renderer.def build/gen/eeplus_renderer.def
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers -std=gnu11 -Ibuild/gen -Isrc -Isrc -shared -o build/EEPlusDisplay.dll src/renderer/eeplus_renderer.c src/renderer/dd_main.c src/renderer/d3d_device.c src/renderer/text.c src/renderer/shadow.c src/renderer/msaa.c src/renderer/post.c src/renderer/panel.c src/renderer/matchinfo.c src/renderer/net.c src/renderer/lang.c src/renderer/graphs.c src/renderer/diag.c src/renderer/techtree.c src/renderer/discord.c src/renderer/gamemodes.c src/renderer/computer.c build/gen/eeplus_renderer.def \
+	-ld3d11 -ldxguid -lgdi32 -luser32 -lwinmm -lws2_32 -static-libgcc -s
+python3 src/product.py stamp src/launcher/launcher.manifest build/gen/launcher.manifest
+i686-w64-mingw32-windres -Ibuild/gen -Isrc -Isrc -Isrc/launcher src/launcher/launcher.rc -O coff -o build/gen/launcher.res
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -municode -std=gnu11 -Ibuild/gen -Isrc -Isrc -mwindows -o "build/EE Plus Launcher.exe" src/launcher/launcher.c build/gen/launcher.res \
+	-lgdi32 -luser32 -lole32 -loleaut32 -luuid -lshell32 -lwinhttp -static-libgcc -s
+touch build/launcher.done
+python3 tools/ci/verify_identical.py
+EE2KDisplay.dll .text     382996   382996  identical
+EE2KDisplay.dll .data       2076     2076  identical
+EE2KDisplay.dll .rdata    112316   112316  identical
+EE2KDisplay.dll .edata       147      147  identical
+EE2KDisplay.dll .idata      7000     7000  identical
+Re-Vision Launcher.exe .text     131940   131940  identical
+Re-Vision Launcher.exe .data       1244     1244  identical
+Re-Vision Launcher.exe .rdata     36788    36788  identical
+Re-Vision Launcher.exe .idata      6344     6344  identical
+launcher resource data 101: identical
+launcher resource font 102: only its own name differs
+launcher resource font 103: only its own name differs
+launcher resource font 104: only its own name differs
+launcher resource icon: the redrawn icon
+launcher resource icon group: the sizes of the redrawn icon
+launcher resource manifest: identical
+launcher resource version: only the version number differs
+verify-identical: the code and data are the same bytes
+python3 tools/ci/game_smoke.py
+3.10.0 in software: started from the launcher; running after 90 s: True; reached: Direct3D 11 backend ready, game resolution, swap chain, frames/s at; 195655 colours; new files: 0_Error.log, EE2K-backup/Language.dll.original, EE2K-backup/lobby/ServerListCustomHeader.cfg, EE2K-backup/lobby/_GameResource.cfg, EE2K-backup/lobby/_LobbyResource.cfg, EE2K-backup/lobby/_LobbyResourceOrig.cfg, EE2K-backup/session.txt, EE2K/ee2k_tnl_base.dll, ee2k_renderer.log
+    [14:32:48] Direct3D 11 backend ready: NVIDIA GeForce GTX 470 (feature level b000, 4095 MB)
+    [14:32:56] game resolution 640x480
+    [14:33:16] swap chain 640x480 on window 00060062 (flip model, frames shown at once)
+    [14:33:26] 11.8 frames/s at 640x480 (window 640x480); ms per frame: draw 0.0 (0), upload 0.0 (0), gdi 0.0, present 11.0, blit 3.4 (0), cpu blit/lock 0.0 (2), gpu copy 0.0, keyed 0.0
+    [14:33:29] game resolution 1024x768
+    [14:33:38] 0.5 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 0.0 (4), upload 0.0 (2), gdi 0.0, present 51.1, blit 1.4 (0), cpu blit/lock 0.0 (44), gpu copy 0.0, keyed 0.0
+    [14:33:48] 6.5 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 0.0 (28), upload 0.0 (0), gdi 0.0, present 47.3, blit 0.0 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+    [14:33:58] 6.0 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 0.0 (29), upload 0.0 (0), gdi 0.0, present 64.0, blit 0.0 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+    [14:34:08] 5.5 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 4.6 (29), upload 0.0 (0), gdi 0.0, present 77.7, blit 0.0 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+EE+ in software: started from the launcher; running after 90 s: True; reached: Direct3D 11 backend ready, game resolution, swap chain, frames/s at; 195655 colours; new files: 0_Error.log, EEPlus-backup/Language.dll.original, EEPlus-backup/lobby/ServerListCustomHeader.cfg, EEPlus-backup/lobby/_GameResource.cfg, EEPlus-backup/lobby/_LobbyResource.cfg, EEPlus-backup/lobby/_LobbyResourceOrig.cfg, EEPlus-backup/session.txt, EEPlus/eeplus_tnl_base.dll, eeplus_renderer.log
+    [14:32:50] Direct3D 11 backend ready: NVIDIA GeForce GTX 470 (feature level b000, 4095 MB)
+    [14:33:04] game resolution 640x480
+    [14:33:26] swap chain 640x480 on window 000E0076 (flip model, frames shown at once)
+    [14:33:36] 14.4 frames/s at 640x480 (window 640x480); ms per frame: draw 0.0 (0), upload 0.0 (0), gdi 0.0, present 8.3, blit 3.1 (0), cpu blit/lock 0.0 (1), gpu copy 0.0, keyed 0.0
+    [14:33:39] game resolution 1024x768
+    [14:33:46] 0.5 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 0.0 (5), upload 0.0 (2), gdi 0.0, present 313.8, blit 1.3 (0), cpu blit/lock 0.0 (53), gpu copy 0.0, keyed 0.0
+    [14:33:57] 4.9 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 0.0 (28), upload 0.0 (0), gdi 0.0, present 81.9, blit 0.0 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+    [14:34:07] 5.6 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 0.0 (29), upload 0.0 (0), gdi 0.0, present 73.1, blit 0.0 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+3.10.0 on the card: started from the launcher; running after 90 s: True; reached: Direct3D 11 backend ready, game resolution, swap chain, frames/s at; 193230 colours; new files: 0_Error.log, EE2K-backup/Language.dll.original, EE2K-backup/lobby/ServerListCustomHeader.cfg, EE2K-backup/lobby/_GameResource.cfg, EE2K-backup/lobby/_LobbyResource.cfg, EE2K-backup/lobby/_LobbyResourceOrig.cfg, EE2K-backup/session.txt, EE2K/ee2k_tnl_base.dll, dump_tb_357.bmp, dump_tb_358.bmp, ee2k_renderer.log
+    [14:32:51] Direct3D 11 backend ready: NVIDIA GeForce RTX 3060 Ti (feature level b000, 3072 MB)
+    [14:32:59] game resolution 640x480
+    [14:33:20] swap chain 640x480 on window 0005005A (flip model, frames shown at once)
+    [14:33:30] 13.3 frames/s at 640x480 (window 640x480); ms per frame: draw 0.0 (0), upload 0.0 (0), gdi 0.0, present 5.4, blit 2.5 (0), cpu blit/lock 0.0 (1), gpu copy 0.0, keyed 0.0
+    [14:33:34] game resolution 1024x768
+    [14:33:40] 4.2 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 12.2 (15), upload 0.0 (0), gdi 0.0, present 8.2, blit 0.9 (0), cpu blit/lock 0.0 (6), gpu copy 0.0, keyed 0.0
+    [14:33:50] 7.0 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 36.1 (29), upload 0.0 (0), gdi 0.0, present 3.6, blit 3.6 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+    [14:34:00] 6.6 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 38.8 (29), upload 0.0 (0), gdi 0.0, present 3.9, blit 0.0 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+    [14:34:11] 4.3 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 108.1 (29), upload 0.0 (0), gdi 0.0, present 0.0, blit 0.0 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+    DXVK info:  Found device: NVIDIA GeForce RTX 3060 Ti (NVIDIA 620.73.4)
+EE+ on the card: started from the launcher; running after 90 s: True; reached: Direct3D 11 backend ready, game resolution, swap chain, frames/s at; 193230 colours; new files: 0_Error.log, EEPlus-backup/Language.dll.original, EEPlus-backup/lobby/ServerListCustomHeader.cfg, EEPlus-backup/lobby/_GameResource.cfg, EEPlus-backup/lobby/_LobbyResource.cfg, EEPlus-backup/lobby/_LobbyResourceOrig.cfg, EEPlus-backup/session.txt, EEPlus/eeplus_tnl_base.dll, dump_tb_321.bmp, dump_tb_322.bmp, eeplus_renderer.log
+    [14:32:51] Direct3D 11 backend ready: NVIDIA GeForce RTX 3060 Ti (feature level b000, 3072 MB)
+    [14:33:03] game resolution 640x480
+    [14:33:26] swap chain 640x480 on window 000D0076 (flip model, frames shown at once)
+    [14:33:36] 14.7 frames/s at 640x480 (window 640x480); ms per frame: draw 0.0 (0), upload 0.0 (0), gdi 0.0, present 4.8, blit 2.5 (0), cpu blit/lock 0.0 (1), gpu copy 0.0, keyed 0.0
+    [14:33:39] game resolution 1024x768
+    [14:33:46] 1.5 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 17.1 (9), upload 17.1 (0), gdi 0.0, present 20.1, blit 1.3 (0), cpu blit/lock 0.0 (18), gpu copy 0.0, keyed 0.0
+    [14:33:56] 7.5 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 20.2 (28), upload 0.0 (0), gdi 0.0, present 3.4, blit 3.4 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+    [14:34:06] 7.5 frames/s at 1024x768 (window 1920x1200); ms per frame: draw 27.3 (29), upload 0.0 (0), gdi 0.0, present 10.2, blit 3.4 (1), cpu blit/lock 0.0 (0), gpu copy 0.0, keyed 0.0
+    DXVK info:  Found device: NVIDIA GeForce RTX 3060 Ti (NVIDIA 620.73.4)
+the two pictures in software differ in 0.0% of the screen
+the two pictures on the card differ in 0.0% of the screen
+game-smoke: ok (look at build/smoke/*.png)

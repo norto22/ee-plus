@@ -1,4 +1,4 @@
-/* army.h - Re-Vision 3.8: which group each unit belongs to in the army overview, by the game's object ID
+/* army.h - EE+ 3.8: which group each unit belongs to in the army overview, by the game's object ID
    (dbobjects.dat "ID"; the unit type at unit type +0x4b8), made from the game's
    dbobjects.dat and dbfamily.dat: 1 infantry, 2 archers (and spear throwers), 3 cavalry, 4 siege and artillery,
    5 tanks, 6 mechs, 7 aircraft and helicopters, 8 ships, 10 heroes and priests, 0 not army. */

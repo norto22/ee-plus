@@ -1,5 +1,5 @@
 /*
- * EE2K Renderer stage 4 - sharp text.
+ * EE+ Renderer stage 4 - sharp text.
  *
  * The original renderer draws every word of the UI with GDI (ExtTextOutA) straight onto the back
  * buffer, once per frame. Stage 2 caught those pixels afterwards: the text was drawn on a black
@@ -270,6 +270,7 @@ static int on_tfill(const RECT *c)
 }
 
 static int title_seen;                  /* 3.9.6: the age name was drawn in this DC session */
+static int modes_seen;                  /* 3.9.8: the game setup screen's "Game Unit Limit" was drawn */
 static void text_flush(void);
 
 /* one ExtTextOut on the game's back-buffer DC */
@@ -308,6 +309,13 @@ static BOOL draw_text(HDC dc, int x, int y, UINT opts, const RECT *rc, const voi
     if ((ta & TA_BASELINE) == TA_BASELINE) cy = y - tm.tmAscent;
     else if (ta & TA_BOTTOM) cy = y - tm.tmHeight;
     if (title) { extern void mi_note_title(int, int, int, int); mi_note_title(cx, cy, adv, tm.tmHeight); title_seen = 1; }
+    if (n >= 4 && n < 24 && y > G.rt_h / 12) { /* 3.9.8: the game setup screen's labels (gamemodes.c, the Mode list) */
+        char a[32];
+        if (wide) { int k = WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)str, (int)n, a, 31, NULL, NULL); a[k > 0 ? k : 0] = 0; }
+        else { memcpy(a, str, n); a[n] = 0; }
+        extern int modes_note_text(const char *s, int x, int y, int w, int h);
+        if (modes_note_text(a, cx, cy, adv, tm.tmHeight)) modes_seen = 1;
+    }
     RECT clip = { 0, 0, G.rt_w, G.rt_h }, cb;
     int cbt = GetClipBox(dc, &cb);
     if (cbt > NULLREGION) IntersectRect(&clip, &clip, &cb);
@@ -394,17 +402,19 @@ void text_session_begin(HDC dc)
     ntfill = 0;
     session_dark = 0;
     title_seen = 0;
+    modes_seen = 0;
     active = cfg.text_mode != 0 && atlas;
 }
 
 void text_session_end(void)
 {
     active = 0;
-    if (title_seen) {                  /* 3.9.6: the top bar's match time and next-age tooltip, over this text */
-        title_seen = 0;
+    if (title_seen || modes_seen) {    /* 3.9.6: the top bar's match time and next-age tooltip, over this text;
+                                          3.9.8: the Mode list on the game setup screen */
         text_flush();
-        extern void mi_topbar_draw(void);
-        mi_topbar_draw();
+        if (title_seen) { extern void mi_topbar_draw(void); mi_topbar_draw(); }
+        if (modes_seen) { extern void modes_draw(void); modes_draw(); }
+        title_seen = modes_seen = 0;
         return;
     }
     text_flush();

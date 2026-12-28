@@ -1,4 +1,4 @@
-"""AI 2x upscaling of Empire Earth textures (HUD icons + world textures) for the 2K mod.
+"""AI 2x upscaling of Empire Earth textures (HUD icons + world textures) for EE+.
 
 - HUD icons (unit/building/command buttons): EDSR x2 (best quality, ~1 s per 64px icon)
 - world textures (terrain, units, ambient objects, ships, aircraft): FSRCNN x2 (fast)
@@ -17,12 +17,10 @@ from PIL import Image, ImageFilter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eedb import DB  # noqa: E402
+from paths import need  # noqa: E402
 from sst import sst_to_image  # noqa: E402
 from sstwrite import write_sst  # noqa: E402
 
-UNPACKED = '/home/claude/game/unpacked/data.ssa.decompressed'
-TEX = f'{UNPACKED}/textures'
-SR = '/home/claude/tools/sr'
 
 ICON_RE = re.compile(r'^(but_|act_|button_|mp_|genbut_)')
 WORLD_RE = re.compile(r'^(men_|amb_|gun_|air_|nav_|bld_|u_|res_|gen_|flag_|zut_)')
@@ -47,7 +45,7 @@ _models = {}
 def model(kind):
     if kind not in _models:
         m = cv2.dnn_superres.DnnSuperResImpl_create()
-        m.readModel(f'{SR}/{kind.upper()}_x2.pb')
+        m.readModel(f'{need("EEP_SR_MODELS")}/{kind.upper()}_x2.pb')
         m.setModel(kind, 2)
         _models[kind] = m
     return _models[kind]
@@ -83,15 +81,16 @@ def upscale(img: Image.Image, kind='fsrcnn', wrap=False):
 
 def coord_referenced():
     """textures the UI database addresses with explicit texel rectangles"""
+    db = need('EEP_UNPACKED') + '/db'
     refs = set()
-    c = DB(f'{UNPACKED}/db/dbuicontrols.dat')
+    c = DB(f'{db}/dbuicontrols.dat')
     for r in c.records():
         if any(r[39:47]):
             for k in (1, 2, 3, 4, 5):
                 s = DB.s(r[k]).lower()
                 if s.startswith('textures'):
                     refs.add(s.split('\\')[-1])
-    b = DB(f'{UNPACKED}/db/dbuiback.dat')
+    b = DB(f'{db}/dbuiback.dat')
     for r in b.records():
         s = DB.s(r[1]).lower()
         if s.startswith('textures'):
@@ -100,15 +99,16 @@ def coord_referenced():
 
 
 def plan():
+    tex = need('EEP_UNPACKED') + '/textures'
     refs = coord_referenced()
     icons, world = [], []
-    for f in sorted(os.listdir(TEX)):
+    for f in sorted(os.listdir(tex)):
         if not f.endswith('.sst'):
             continue
         name = f[:-4].lower()
         if SKIP_RE.match(name) or name in refs:
             continue
-        hdr = open(os.path.join(TEX, f), 'rb').read(15)
+        hdr = open(os.path.join(tex, f), 'rb').read(15)
         rev, nres, ntiles = hdr[0], hdr[1], hdr[2]
         w, h = struct.unpack('<II', hdr[6:14])
         if rev != 0 or hdr[14] != 0 or nres != 1 or ntiles != 1:
@@ -122,15 +122,16 @@ def plan():
 
 
 def run(out_tex, which=('icons', 'world'), log_every=50):
-    os.makedirs(out_tex, exist_ok=True)
     icons, world = plan()
+    os.makedirs(out_tex, exist_ok=True)
+    tex = need('EEP_UNPACKED') + '/textures'
     jobs = []
     if 'icons' in which:
         jobs += [(f, 'edsr', False) for f in icons]
     if 'world' in which:
         jobs += [(f, 'fsrcnn', is_terrain(f)) for f in world]
     for i, (f, kind, wrap) in enumerate(jobs):
-        img = sst_to_image(os.path.join(TEX, f))[1]
+        img = sst_to_image(os.path.join(tex, f))[1]
         write_sst(os.path.join(out_tex, f), upscale(img, kind, wrap))
         if i % log_every == 0:
             print(f'  [{i + 1}/{len(jobs)}] {f} {img.size} -> 2x ({kind}{", seamless" if wrap else ""})', flush=True)

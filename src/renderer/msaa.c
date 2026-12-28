@@ -1,5 +1,5 @@
 /*
- * EE2K Renderer stage 5 - anti-aliasing (Direct3D 11 backend).
+ * EE+ Renderer stage 5 - anti-aliasing (Direct3D 11 backend).
  *
  * The 3D part of a frame is drawn into a multisampled colour target with its own multisampled
  * depth buffer (and multisampled depth / normal targets for the stage 3 shadow pass):

@@ -1,5 +1,5 @@
 @echo off
-title Empire Earth Re-Vision - safe renderer
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0ee2k_safe_renderer.ps1" %*
+title @EEP_TITLE@ - safe renderer
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0@EEP_FILE_PREFIX@safe_renderer.ps1" %*
 echo.
 pause

@@ -1,6 +1,6 @@
 /* NeoEE's own changes to the game's dbuicontrols.dat (tributes and custom chat targets switched off in
    the diplomacy window): record, byte in the record, the 4-byte value - made from NeoEE 2.0.0.5 by comparing
-   its file with the game's (the records are the same in every Re-Vision screen and HUD size) */
+   its file with the game's (the records are the same in every EE+ screen and HUD size) */
 #define UIC_REC 860
 #define UIC_N 3376
 static const struct { WORD rec, off; DWORD v; } neo_ui[] = {

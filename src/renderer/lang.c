@@ -1,4 +1,4 @@
-/* lang.c - Re-Vision 3.4: "Age" instead of "Epoch" in the game's text
+/* lang.c - EE+ 3.4: "Age" instead of "Epoch" in the game's text
  *
  * Every text the game shows comes from the string table of Language.dll. The launcher changes the
  * file (see launcher.c); this is the backup for a Language.dll that came later (NeoEE, a language
@@ -101,7 +101,7 @@ void lang_patch(void)
     if (!h) return;
     s_done = 1;
     char ini[MAX_PATH];
-    snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+    snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
     if (!GetPrivateProfileIntA("Text", "AgeNotEpoch", 1, ini)) { ee_log("text: \"Epoch\" kept (AgeNotEpoch=0)"); return; }
     BYTE *b = (BYTE *)h;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
@@ -132,7 +132,7 @@ void lang_patch(void)
            and there: the launcher changes the file itself (Language.dll and the multiplayer room's
            texts), from the next start on. */
         char exe[MAX_PATH], cmd[MAX_PATH + 32];
-        snprintf(exe, sizeof exe, "%s\\Re-Vision Launcher.exe", g_dir);
+        snprintf(exe, sizeof exe, "%s\\" EEP_LAUNCHER_EXE, g_dir);
         snprintf(cmd, sizeof cmd, "\"%s\" --age-text", exe);
         STARTUPINFOA si;
         PROCESS_INFORMATION pi;

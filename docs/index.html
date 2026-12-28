@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Empire Earth Re-Vision</title>
+<title>EE+ for Empire Earth</title>
 <meta name="description" content="A fan-made remaster of Empire Earth (2001): a new DirectX 11 renderer, a redrawn interface, widescreen and 4K, real shadows, water, weather and online play.">
-<meta property="og:title" content="Empire Earth Re-Vision">
-<meta property="og:description" content="A fan-made remaster of Empire Earth (2001) for the GOG / Gold Edition.">
+<meta property="og:title" content="EE+ for Empire Earth">
+<meta property="og:description" content="A fan-made remaster of Empire Earth (2001) for the Gold Edition on Steam and GOG.">
 <meta property="og:image" content="images/hero.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -41,7 +41,7 @@ nav .links a { color: var(--ink2); }
 .hero .wrap { position: relative; z-index: 1; padding-bottom: 56px; }
 h1 { font-family: Cinzel, serif; font-weight: 800; font-size: clamp(40px, 8vw, 92px); letter-spacing: .12em; line-height: 1; color: var(--gold);
      text-shadow: 0 4px 30px rgba(0,0,0,.6); }
-.rv { font-family: "Josefin Sans", sans-serif; font-weight: 700; letter-spacing: .6em; font-size: clamp(16px, 2.6vw, 26px); margin: 14px 0 18px;
+.plus { font-family: "Josefin Sans", sans-serif; font-weight: 700; letter-spacing: .6em; font-size: clamp(16px, 2.6vw, 26px); margin: 14px 0 18px;
       background: linear-gradient(90deg, #e8a048, #c9c48a 40%, #5dc8d2 70%, #6a8cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .lead { max-width: 640px; font-size: 19px; color: var(--ink); text-shadow: 0 2px 12px rgba(0,0,0,.7); }
 .buttons { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 26px; }
@@ -89,23 +89,22 @@ footer p + p { margin-top: 10px; }
 </head>
 <body>
 <nav><div class="wrap">
-  <span class="brand">EMPIRE EARTH RE-VISION</span>
+  <span class="brand">EMPIRE EARTH PLUS</span>
   <div class="links"><a class="opt" href="#features">Features</a><a class="opt" href="#install">Install</a><a class="opt" href="#online">Online</a><a class="repo" href="#">GitHub</a></div>
 </div></nav>
 <div class="ages"></div>
 
 <header class="hero">
-  <img class="bg" src="images/hero.jpg" alt="Empire Earth Re-Vision: a Bronze Age harbour with the new water, lighting and interface">
+  <img class="bg" src="images/hero.jpg" alt="A Bronze Age harbour with the new water, lighting and interface">
   <div class="wrap">
     <h1>EMPIRE EARTH</h1>
-    <div class="rv">RE-VISION</div>
+    <div class="plus">PLUS</div>
     <p class="lead">A fan-made remaster of Empire Earth (2001): a new DirectX 11 renderer, a redrawn interface in widescreen and 4K,
       real shadows, water and weather, and online play with friends.</p>
     <div class="buttons">
-      <a class="btn primary dl" href="#">Download for Windows</a>
-      <a class="btn ghost repo" href="#">Source code on GitHub</a>
+      <a class="btn primary repo" href="#">Source code on GitHub</a>
     </div>
-    <p class="small">Free. Needs your own copy of Empire Earth (GOG / Gold Edition). <span class="ver"></span></p>
+    <p class="small">Free. Needs your own copy of Empire Earth (Gold Edition, Steam or GOG). <span class="ver"></span></p>
   </div>
 </header>
 
@@ -113,7 +112,7 @@ footer p + p { margin-top: 10px; }
 <section id="features">
   <h2>What's new</h2>
   <h3>The game you remember, the way you remember it</h3>
-  <p class="intro">Re-Vision keeps the original game and its rules. It replaces how the game is drawn and presented, and adds the comforts of a modern PC game.</p>
+  <p class="intro">EE+ keeps the original game and its rules. It replaces how the game is drawn and presented, and adds the comforts of a modern PC game.</p>
 
   <div class="feature">
     <div class="shot"><img src="images/renderer.jpg" alt="A Bronze Age coast in the rain: wet ground, reflections in the water, shadows"></div>
@@ -128,16 +127,6 @@ footer p + p { margin-top: 10px; }
   </div>
 
   <div class="feature rev">
-    <div class="shot"><img src="images/hud-before-after.jpg" alt="The in-game interface before and after"></div>
-    <div><h4>A redrawn interface</h4>
-      <ul>
-        <li>Every menu, panel and button redrawn in the navy and gold "Age Timeline" style.</li>
-        <li>Made for 1920×1080, 2560×1440, 3440×1440 ultrawide and 3840×2160, with HUD sizes 100, 115 and 130%.</li>
-        <li>Sharp, smooth text everywhere.</li>
-      </ul></div>
-  </div>
-
-  <div class="feature">
     <div class="shot"><img src="images/match-info.png" alt="Match time, statistics and game speed in the unit panel"></div>
     <div><h4>Match information and game speed</h4>
       <ul>
@@ -147,7 +136,7 @@ footer p + p { margin-top: 10px; }
       </ul></div>
   </div>
 
-  <div class="feature rev">
+  <div class="feature">
     <div class="shot"><img src="images/match-report.jpg" alt="The match report: score, ages, military and economy over the match"></div>
     <div><h4>The match report</h4>
       <ul>
@@ -157,8 +146,8 @@ footer p + p { margin-top: 10px; }
       </ul></div>
   </div>
 
-  <div class="feature">
-    <div class="shot"><img src="images/launcher.png" alt="The Re-Vision launcher"></div>
+  <div class="feature rev">
+    <div class="shot"><img src="images/launcher.png" alt="The EE+ launcher"></div>
     <div><h4>A launcher and in-game settings</h4>
       <ul>
         <li>Screen size, HUD size, frame-rate limit and quality presets before you play.</li>
@@ -170,7 +159,7 @@ footer p + p { margin-top: 10px; }
   <div class="cards">
     <div class="card"><b>The Engineer</b><span>The German campaign's World War I builder, now in random maps and multiplayer: builds Barbed Wire and Pillboxes.</span></div>
     <div class="card"><b>"Age", not "Epoch"</b><span>Starting Age, Bronze Age, Random Age: the game says Age everywhere.</span></div>
-    <div class="card"><b>Easy to install, easy to remove</b><span>One Setup file. Everything it changes is backed up; the uninstaller puts it all back.</span></div>
+    <div class="card"><b>Easy to install, easy to remove</b><span>One Setup file. The game's files it replaces are backed up; the uninstaller puts them back.</span></div>
   </div>
 </section>
 
@@ -178,12 +167,12 @@ footer p + p { margin-top: 10px; }
   <h2>Install</h2>
   <h3>Three steps</h3>
   <ol class="steps">
-    <li><b>Have Empire Earth installed.</b> The GOG / Gold Edition ("Empire Earth.exe", version 2.00). Re-Vision does not include any of the game's files.</li>
-    <li><b>Download and run <code>Re-Vision Setup.exe</code></b> from the <a class="dl" href="#">latest release</a>. It finds your game, asks for your screen and HUD size, and installs.</li>
-    <li><b>Play.</b> Start "Empire Earth Re-Vision" from the desktop. The launcher opens first: pick your settings and press Play.</li>
+    <li><b>Have Empire Earth installed.</b> The Gold Edition from Steam or GOG ("Empire Earth.exe", version 2.00). EE+ does not include any of the game's files.</li>
+    <li><b>Run <code>EE Plus Setup.exe</code>.</b> There is no ready-made download yet: the source explains how to make it. It finds your game, asks for your screen and HUD size, and installs.</li>
+    <li><b>Play.</b> Start "EE Plus" from the desktop. The launcher opens first: pick your settings and press Play.</li>
   </ol>
-  <p class="small">Prefer a zip? The release also has <code>Empire-Earth-Re-Vision.zip</code>: unzip it into your Empire Earth folder and run "Install Re-Vision.bat".
-    To remove: Windows Settings › Apps › Empire Earth Re-Vision › Uninstall.</p>
+  <p class="small">Empire Earth Re-Vision has to be uninstalled first: Setup says so when it finds it.
+    To remove EE+: Windows Settings › Apps › EE+ › Uninstall.</p>
 </section>
 
 <section id="online">
@@ -194,10 +183,10 @@ footer p + p { margin-top: 10px; }
     <div>
       <ul>
         <li><b>Find games online</b> with <a href="https://www.neoee.net/">NeoEE</a>, the community's replacement for the closed Sierra lobby (Multiplayer › Internet).</li>
-        <li><b>Re-Vision on NeoEE:</b> NeoEE installs its own copy of the game; Re-Vision Setup finds it and installs there too, in the same go. You can then join NeoEE players who don't have Re-Vision, and they can join you.</li>
+        <li><b>EE+ on NeoEE:</b> NeoEE installs its own copy of the game; EE+ Setup finds it and installs there too, in the same go. You can then join NeoEE players who don't have EE+, and they can join you.</li>
         <li><b>Or connect directly:</b> Multiplayer › Other Multiplayer › Direct Connect, with the host's address.</li>
-        <li><b>Hosting just works:</b> Re-Vision asks your router to open the game's ports and shows the address your friends type in.</li>
-        <li><b>Everyone can play together:</b> any screen or HUD size, and with the Engineer switched off also players without Re-Vision.</li>
+        <li><b>Hosting just works:</b> EE+ asks your router to open the game's ports and shows the address your friends type in.</li>
+        <li><b>Everyone can play together:</b> any screen or HUD size, and with the Engineer switched off also players without EE+.</li>
       </ul>
       <p class="small">Router refuses? Forward TCP and UDP 33334–33336 to your PC.</p>
     </div>
@@ -207,27 +196,27 @@ footer p + p { margin-top: 10px; }
 <section id="faq">
   <h2>Questions</h2>
   <details><summary>Which version of Empire Earth do I need?</summary>
-    <p>The GOG / Gold Edition of Empire Earth (2001), whose "Empire Earth.exe" is version 2.00. The Art of Conquest expansion is not supported yet.</p></details>
+    <p>Empire Earth Gold Edition (2001) from Steam or GOG, whose "Empire Earth.exe" is version 2.00. The Art of Conquest gets the new renderer; its menus and HUD stay the original ones.</p></details>
   <details><summary>Does it change the gameplay?</summary>
-    <p>No, apart from the optional Engineer unit (a switch in the launcher). Units, balance and AI are the original game's.</p></details>
+    <p>No, apart from the optional Engineer unit (a switch in the launcher). Units and balance are the original game's. In single-player random maps the computer players are stronger; the settings file can turn that off.</p></details>
   <details><summary>Something doesn't work.</summary>
-    <p>Open an <a class="issues" href="#">issue</a> and attach <code>ee2k_renderer.log</code> from your Empire Earth folder. In a match, Ctrl+Shift+F12 saves extra details for a bug report.</p></details>
+    <p>Open an <a class="issues" href="#">issue</a> and attach <code>eeplus_renderer.log</code> from your Empire Earth folder. In a match, Ctrl+Shift+F12 saves extra details for a bug report.</p></details>
   <details><summary>Is it safe? Can I go back?</summary>
-    <p>Setup backs up every file it changes into the <code>EE2K-backup</code> folder. Uninstalling restores the original game exactly.</p></details>
+    <p>Setup backs up the game's files it replaces in the <code>EEPlus-backup</code> folder, and uninstalling puts them back. One exception: with the dgVoodoo option, a <code>dgVoodoo.conf</code> of your own is overwritten, so save it first.</p></details>
 </section>
 </main>
 
 <footer><div class="wrap">
-  <p>Empire Earth Re-Vision is a free fan project. It is not affiliated with or endorsed by Sierra, Activision, Stainless Steel Studios, Rhino, or GOG.
+  <p>EE+ is a free fan project. It is not affiliated with or endorsed by Sierra, Activision, Stainless Steel Studios, Rhino, Valve or GOG.
      Empire Earth is a trademark of its owners. You need your own copy of the game; no game files are distributed here.</p>
-  <p>Thanks to the EE-modders community (DB Editor, Empire Earth Studio II), j-frei (EmpireEarthZoomChanger), Dege (dgVoodoo2) and the NeoEE team.</p>
-  <p><a class="repo" href="#">Source code</a> · <a class="issues" href="#">Report a problem</a> · <a class="rel" href="#">All releases</a></p>
+  <p>EE+ is built on Empire Earth Re-Vision by Muatasim Al Zadjali (MIT License). Thanks to the EE-modders community (DB Editor, Empire Earth Studio II), j-frei (EmpireEarthZoomChanger), Dege (dgVoodoo2) and the NeoEE team.</p>
+  <p><a class="repo" href="#">Source code</a> · <a class="issues" href="#">Report a problem</a></p>
 </div></footer>
 
 <script>
 /* Links work for any GitHub account: on GitHub Pages the address is <user>.github.io/<repo>/ */
 (function () {
-  var user = location.hostname.split('.')[0], repo = location.pathname.split('/')[1] || 'Empire-Earth-Re-Vision';
+  var user = location.hostname.split('.')[0], repo = location.pathname.split('/')[1] || 'EE-Plus';
   var base = /github\.io$/.test(location.hostname) ? 'https://github.com/' + user + '/' + repo : 'https://github.com/';
   function set(cls, url) { document.querySelectorAll('a.' + cls).forEach(function (a) { a.href = url; }); }
   set('repo', base);

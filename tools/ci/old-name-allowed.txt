@@ -1,0 +1,24 @@
+# Where the old project's name may stay: <path> [:: <what the line must match>]. Anything else fails names-check.
+# the project EE+ comes from: credit, history, licence
+LICENSE
+CHANGELOG.md
+docs/upstream/*
+docs/AUDIT.md
+README.md :: Empire Earth Re-Vision
+BUILDING.md :: Empire Earth Re-Vision
+docs/index.html :: Empire Earth Re-Vision
+# Setup and the install scripts stop when it is installed
+src/product.h :: EEP_FOREIGN_|Empire Earth Re-Vision, the project
+Makefile :: refuses a folder with Re-Vision
+tools/ci/setup_check.py
+# the comparison with 3.10.0
+tests/legacy/*
+tests/fixtures/expected-modes/*
+tests/python/test_data_tools.py
+tests/c/test_launcher.c :: tables with Re-Vision's textures are not
+tools/ci/checks.py
+tools/ci/expected-edits.txt
+tools/ci/game_smoke.py
+tools/ci/prove_checks.py :: Open Re-Vision
+tools/ci/verify_identical.py
+tools/ci/old-name-allowed.txt

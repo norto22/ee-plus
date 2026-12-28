@@ -1,4 +1,4 @@
-/* techtree.h - Re-Vision 3.9: the in-game tech tree, made by tools/gen_techtree.py from the mod's rules/dbtechtree.dat,
+/* techtree.h - 3.9: the in-game tech tree, made by tools/gen_techtree.py from the mod's rules/dbtechtree.dat,
    dbobjects.dat and Language.dll. kind: 0 research, 1 unit, 2 upgrade, 3 building, 4 wonder. The names are the
    player's own Language.dll text for the ID when it has one; the English text here otherwise. */
 typedef struct { unsigned char age, kind, place; unsigned short lang; const char *en; short cost[5]; } TTItem;

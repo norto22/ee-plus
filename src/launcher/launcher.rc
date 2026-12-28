@@ -1,22 +1,24 @@
 #include <winuser.h>
-1 ICON "ee2k.ico"
+#include "product.h"
+#include "version.h"
+1 ICON "eeplus.ico"
 101 RCDATA "bg.jpg"
-102 RCDATA "ee2k_title.ttf"
-103 RCDATA "ee2k_ui.ttf"
-104 RCDATA "ee2k_ui_bold.ttf"
+102 RCDATA "eeplus_title.ttf"
+103 RCDATA "eeplus_ui.ttf"
+104 RCDATA "eeplus_ui_bold.ttf"
 1 VERSIONINFO
-FILEVERSION 3,2,0,0
-PRODUCTVERSION 3,2,0,0
+FILEVERSION EEP_VERSION_NUMBERS
+PRODUCTVERSION EEP_VERSION_NUMBERS
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "Empire Earth Re-Vision Launcher"
-      VALUE "ProductName", "Empire Earth Re-Vision"
-      VALUE "FileVersion", "3.2"
-      VALUE "ProductVersion", "3.2"
-      VALUE "OriginalFilename", "Re-Vision Launcher.exe"
+      VALUE "FileDescription", EEP_TITLE " Launcher"
+      VALUE "ProductName", EEP_TITLE
+      VALUE "FileVersion", EEP_VERSION
+      VALUE "ProductVersion", EEP_VERSION
+      VALUE "OriginalFilename", EEP_LAUNCHER_EXE
     END
   END
   BLOCK "VarFileInfo"

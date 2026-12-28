@@ -1,0 +1,94 @@
+# what cppcheck says about the 3.10.0 code; new code must not add to it (tools/ci/lint.py)
+src/launcher/hotkeys.inc: shadowVariable: Local variable 'rows' shadows outer variable | int rows = (g_hk_n + 2) / 3;
+src/launcher/hotkeys.inc: shadowVariable: Local variable 'rows' shadows outer variable | int rows = (g_hk_n + 2) / 3;
+src/launcher/launcher.c: arrayIndexOutOfBoundsCond: Either the condition 'b>=20' is redundant or the array 'chips[7]' is accessed at index 9, which is out of bounds. | else if (b >= 10) { chips[b - 10].on ^= 1; detect_preset(); InvalidateRect(h, NULL, FALSE); }
+src/launcher/launcher.c: constVariable: Variable 'ids' can be declared as const array | int ids[3] = { IDR_FTITLE, IDR_FUI, IDR_FUIB };
+src/launcher/launcher.c: constVariable: Variable 'u' can be declared as const array | else if ((unsigned char)q[0] == 0xff) { char u[8] = { t[2], t[4], t[6], 0 }; hud = atoi(u); q = NULL; }   /* UTF-16 */
+src/launcher/launcher.c: constVariablePointer: Variable 'fh' can be declared as pointer to const | IMAGE_FILE_HEADER *fh = (IMAGE_FILE_HEADER *)(hdr + pe + 4);
+src/launcher/launcher.c: constVariablePointer: Variable 'jpg' can be declared as pointer to const | void *jpg = res(IDR_BG, &n);
+src/launcher/launcher.c: duplicateExpressionTernary: Same expression in both branches of ternary operator. | const char *nl = g_in && memchr(g_ib, '\r', g_in) ? "\r\n" : "\r\n";
+src/launcher/launcher.c: memleakOnRealloc: Common realloc mistake: 'g_ib' nulled but not freed upon failure | if (g_in - cut + k + 1 > g_icap) { g_icap = g_in - cut + k + 4096; g_ib = realloc(g_ib, g_icap); }
+src/launcher/launcher.c: shadowVariable: Local variable 'all' shadows outer variable | for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) if (*all[i]) { DeleteObject(*all[i]); *all[i] = NULL; }
+src/launcher/launcher.c: variableScope: The scope of the variable 'p' can be reduced. | wchar_t p[MAX_PATH], from[MAX_PATH], to[MAX_PATH];
+src/launcher/launcher.c: variableScope: The scope of the variable 'tl' can be reduced. | size_t fl = strlen(from[k]), tl = strlen(to[k]);
+src/launcher/update.inc: constVariablePointer: Variable 'e' can be declared as pointer to const | char *e = strchr(p, '"');
+src/launcher/update.inc: variableScope: The scope of the variable 'tag' can be reduced. | char tag[64] = "", dl[1024] = "";
+src/renderer/computer.c: arrayIndexThenCheck: Array index 'n' is used before limits check. | for (; text[n] && n < sizeof low - 1; n++) low[n] = (char)tolower((unsigned char)text[n]);
+src/renderer/computer.c: constVariablePointer: Variable 'mp' can be declared as pointer to const | BYTE *mp = player(me), *al[16];
+src/renderer/computer.c: constVariablePointer: Variable 'mp' can be declared as pointer to const | BYTE *mp = player(me);
+src/renderer/computer.c: constVariablePointer: Variable 'mp' can be declared as pointer to const | BYTE *mp = player(me);
+src/renderer/computer.c: constVariablePointer: Variable 'u' can be declared as pointer to const | BYTE *u = *(BYTE **)(e + 0x30), *t = *(BYTE **)(e + 0x2c);
+src/renderer/computer.c: unreadVariable: Variable '((int*)(mp+0xaf8))[r]' is assigned a value that is never used. | ((int *)(mp + 0xaf8))[r] += give;
+src/renderer/computer.c: unusedStructMember: struct member 'Tune::what' is never used. | typedef struct { int id, at; int iv; float fv; const char *what; int mode; } Tune;   /* at: 0x10, 0x1c or 0x30 (float) */
+src/renderer/d3d_device.c: constVariable: Variable 'e1' can be declared as const array | float e1[3] = { wp[1][0] - wp[0][0], wp[1][1] - wp[0][1], wp[1][2] - wp[0][2] };
+src/renderer/d3d_device.c: constVariable: Variable 'e2' can be declared as const array | float e2[3] = { wp[2][0] - wp[0][0], wp[2][1] - wp[0][1], wp[2][2] - wp[0][2] };
+src/renderer/d3d_device.c: constVariable: Variable 'key' can be declared as const array | DWORD key[4] = { cull, fill, zb, 0 };
+src/renderer/d3d_device.c: constVariable: Variable 'key' can be declared as const array | DWORD key[4] = { mag | min << 4 | mip << 8 | (DWORD)aniso << 12 | t[D3DTSS_MAXMIPLEVEL] << 20,
+src/renderer/d3d_device.c: constVariable: Variable 'n' can be declared as const array | float n[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+src/renderer/d3d_device.c: constVariablePointer: Variable 'b' can be declared as pointer to const | VBuf *b = (VBuf *)This;
+src/renderer/d3d_device.c: constVariablePointer: Variable 'n' can be declared as pointer to const | signed char *n = (signed char *)row + x * 4;
+src/renderer/d3d_device.c: memleak: Memory leak: b.mem | return D3D_OK;
+src/renderer/d3d_device.c: selfAssignment: Redundant assignment of 'c.fogt[0]' to itself. | c.fogt[0] = c.fogt[0]; c.fogt[1] = c.fogt[1];
+src/renderer/d3d_device.c: selfAssignment: Redundant assignment of 'c.fogt[1]' to itself. | c.fogt[0] = c.fogt[0]; c.fogt[1] = c.fogt[1];
+src/renderer/d3d_device.c: shadowVariable: Local variable 'full' shadows outer variable | RECT full = { 0, 0, G.rt_w, G.rt_h };
+src/renderer/d3d_device.c: unusedStructMember: struct member 'Layout::pos' is never used. | typedef struct { int stride, pos, posn, nrm, dif, spc, ntex, tex[8], tsz[8]; } Layout;
+src/renderer/d3d_device.c: variableScope: The scope of the variable 'c' can be reduced. | float wp[3][3], c[3] = { 0, 0, 0 };
+src/renderer/d3d_device.c: variableScope: The scope of the variable 'dumped' can be reduced. | static Surf *dumped[64]; static int nd;
+src/renderer/dd_main.c: clarifyCalculation: Clarify calculation precedence for '-' and '?'. | DWORD nf = G.frames - f0 ? G.frames - f0 : 1;
+src/renderer/dd_main.c: constParameterPointer: Parameter 'd' can be declared as pointer to const | static DWORD fill_to_bgra(Surf *d, DWORD c)
+src/renderer/dd_main.c: constParameterPointer: Parameter 'dd' can be declared as pointer to const | static int display_fmt(DDraw *dd) { return dd->mode_bpp == 16 ? FMT_R5G6B5 : FMT_X8R8G8B8; }
+src/renderer/dd_main.c: constVariable: Variable 'raw' can be declared as const array | BYTE raw[4] = { (BYTE)c, (BYTE)(c >> 8), (BYTE)(c >> 16), (BYTE)(c >> 24) };
+src/renderer/dd_main.c: constVariablePointer: Variable 'a' can be declared as pointer to const | Surf *s = surf_from(This), *a = surf_from(att);
+src/renderer/dd_main.c: constVariablePointer: Variable 's' can be declared as pointer to const | Surf *s = surf_from(This);
+src/renderer/dd_main.c: constVariablePointer: Variable 's' can be declared as pointer to const | Surf *s = surf_from(This);
+src/renderer/dd_main.c: redundantCondition: Redundant condition: The condition 'fmt == 0' is redundant since 'fmt < 11' is sufficient. | if (fmt == FMT_UNKNOWN || fmt < FMT_Z16) fmt = FMT_Z24S8;
+src/renderer/dd_main.c: shadowVariable: Local variable 'G' shadows outer variable | const int G = 1, E = 2;                            /* grow and edge, in texels of the 512 picture (8 per dot) */
+src/renderer/dd_main.c: unassignedVariable: Variable 'wt' is not assigned a value. | static float wt[2][8][4];
+src/renderer/dd_main.c: variableScope: The scope of the variable 'said' can be reduced. | static int run, said;
+src/renderer/discord.c: constVariablePointer: Variable 'cut' can be declared as pointer to const | char *cut = strstr(act, "\"nonce\"");
+src/renderer/eeplus_renderer.c: constVariablePointer: Variable 'nt' can be declared as pointer to const | IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+src/renderer/eeplus_renderer.c: negativeIndex: Array 'at[8]' accessed at index at[*][-1], which is out of bounds. | if (!at[i] || at[i][-1] != 0x68) { ee_log("menu screen size: not this game build, left as it is"); return; }
+src/renderer/gamemodes.c: constParameterPointer: Parameter 'want' can be declared as pointer to const | static BYTE *find_hero(BYTE *pl, BYTE *want)
+src/renderer/gamemodes.c: shadowVariable: Local variable 'g_panel_hwnd' shadows outer variable | extern HWND g_panel_hwnd;
+src/renderer/gamemodes.c: shadowVariable: Local variable 'g_panel_hwnd' shadows outer variable | extern HWND g_panel_hwnd;
+src/renderer/graphs.c: constVariable: Variable 'bg' can be declared as const array | float bg[4] = { 0.027f, 0.051f, 0.094f, 1.0f };
+src/renderer/graphs.c: constVariable: Variable 'lc' can be declared as const array | float lc[4] = { 0.66f, 0.72f, 0.80f, 0.55f };
+src/renderer/graphs.c: constVariablePointer: Variable 'b' can be declared as pointer to const | BYTE *r = st + 24 * k + 0x18, *b = *(BYTE **)(r + 4), *en = *(BYTE **)(r + 8);
+src/renderer/graphs.c: constVariablePointer: Variable 'en' can be declared as pointer to const | BYTE *r = st + 24 * k + 0x18, *b = *(BYTE **)(r + 4), *en = *(BYTE **)(r + 8);
+src/renderer/lang.c: constVariablePointer: Variable 'end' can be declared as pointer to const | WORD *p = (WORD *)data, *end = (WORD *)(data + size);
+src/renderer/matchinfo.c: constVariable: Variable 'gold' can be declared as const array | float gold[4] = { 0xf0 / 255.0f, 0xc1 / 255.0f, 0x6a / 255.0f, 0.85f };
+src/renderer/matchinfo.c: constVariable: Variable 'u' can be declared as const array | if (n >= 2 && (BYTE)t[0] == 0xff && (BYTE)t[1] == 0xfe) { char u[4] = { t[2], t[4], t[6], 0 }; v = atoi(u); }
+src/renderer/matchinfo.c: constVariablePointer: Variable 'b' can be declared as pointer to const | BYTE *b = *(BYTE **)(e + 4), *en = *(BYTE **)(e + 8);
+src/renderer/matchinfo.c: constVariablePointer: Variable 'b' can be declared as pointer to const | BYTE *b = *(BYTE **)(e + 4), *en = *(BYTE **)(e + 8);
+src/renderer/matchinfo.c: constVariablePointer: Variable 'e' can be declared as pointer to const | BYTE *b = mi.BaseAddress, *e = b + mi.RegionSize;
+src/renderer/matchinfo.c: constVariablePointer: Variable 'e' can be declared as pointer to const | BYTE *b = mi.BaseAddress, *e = b + mi.RegionSize;
+src/renderer/matchinfo.c: constVariablePointer: Variable 'e2' can be declared as pointer to const | BYTE *b2 = m2.BaseAddress, *e2 = b2 + m2.RegionSize;
+src/renderer/matchinfo.c: constVariablePointer: Variable 'en' can be declared as pointer to const | BYTE *b = *(BYTE **)(e + 4), *en = *(BYTE **)(e + 8);
+src/renderer/matchinfo.c: constVariablePointer: Variable 'en' can be declared as pointer to const | BYTE *b = *(BYTE **)(e + 4), *en = *(BYTE **)(e + 8);
+src/renderer/matchinfo.c: duplicateCondition: The if condition is the same as the previous if condition | if (in_match) age_update(ms); else memset(&s_age, 0, sizeof s_age);
+src/renderer/matchinfo.c: shadowVariable: Local variable 'g' shadows outer variable | BYTE *g = *(BYTE **)0x917bb8;
+src/renderer/matchinfo.c: variableScope: The scope of the variable 'guard' can be reduced. | int me = dbg > 0 && dbg < 9 ? dbg : *(int *)EE_ME, n[11] = { 0 }, tot = 0, guard = 0;
+src/renderer/matchinfo.c: variableScope: The scope of the variable 't' can be reduced. | char p[MAX_PATH], t[16] = { 0 };
+src/renderer/net.c: constParameterPointer: Parameter 'real' can be declared as pointer to const | static int patch_slots(HMODULE m, void *real, void *repl)
+src/renderer/net.c: constVariablePointer: Variable 'ed' can be declared as pointer to const | IMAGE_EXPORT_DIRECTORY *ed = (IMAGE_EXPORT_DIRECTORY *)(b + dd.VirtualAddress);
+src/renderer/net.c: constVariablePointer: Variable 'names' can be declared as pointer to const | DWORD *names = (DWORD *)(b + ed->AddressOfNames), *funcs = (DWORD *)(b + ed->AddressOfFunctions);
+src/renderer/net.c: variableScope: The scope of the variable 'c1' can be reduced. | int ok = fa && fb, i = 0, c1, c2;
+src/renderer/net.c: variableScope: The scope of the variable 'c2' can be reduced. | int ok = fa && fb, i = 0, c1, c2;
+src/renderer/net.c: variableScope: The scope of the variable 'ini' can be reduced. | char ini[MAX_PATH];
+src/renderer/panel.c: constVariable: Variable 'dim' can be declared as const array | float dim[4] = { 0.0f, 0.02f, 0.06f, 0.45f };       /* the game, darkened behind the panel */
+src/renderer/panel.c: memleakOnRealloc: Common realloc mistake: 'ib' nulled but not freed upon failure | if (in_ - cut + k + 1 > icap) { icap = in_ - cut + k + 4096; ib = realloc(ib, icap); }
+src/renderer/post.c: constVariable: Variable 'dv' can be declared as const array | float dv[3] = { V[2], V[6], V[10] };
+src/renderer/post.c: constVariable: Variable 'o' can be declared as const array | float o[3] = { tv[0] * V[0] + tv[1] * V[1] + tv[2] * V[2], tv[0] * V[4] + tv[1] * V[5] + tv[2] * V[6],
+src/renderer/post.c: constVariable: Variable 't' can be declared as const array | float t[3] = { -P[12], -P[13], zc - P[14] };
+src/renderer/post.c: constVariable: Variable 'tv' can be declared as const array | float tv[3] = { -V[12], -V[13], -V[14] };
+src/renderer/post.c: constVariable: Variable 'w' can be declared as const array | float w[3] = { t[0] * P[0] + t[1] * P[1] + t[2] * P[2], t[0] * P[4] + t[1] * P[5] + t[2] * P[6],
+src/renderer/shadow.c: constVariable: Variable 'p' can be declared as const array | float p[3] = { c & 1 ? s_rmax[0] : s_rmin[0], c & 2 ? s_rmax[1] : s_rmin[1], c & 4 ? s_rmax[2] : s_rmin[2] };
+src/renderer/shadow.c: constVariable: Variable 'pf' can be declared as const array | float pf[3] = { (nx - s_proj[2]) * z / s_proj[0], (ny - s_proj[3]) * z / s_proj[1], z };
+src/renderer/shadow.c: constVariable: Variable 'q' can be declared as const array | float q[3] = { dot3(p, r), dot3(p, u), dot3(p, f) };
+src/renderer/shadow.c: constVariable: Variable 'q' can be declared as const array | float q[3] = { p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12],
+src/renderer/shadow.c: constVariable: Variable 'q' can be declared as const array | float q[3] = { x * r[0] + y * r[1] + z * r[2], x * u[0] + y * u[1] + z * u[2], x * f[0] + y * f[1] + z * f[2] };
+src/renderer/shadow.c: constVariable: Variable 'qf' can be declared as const array | float qf[3] = { dot3(pf, r), dot3(pf, u), dot3(pf, f) };
+src/renderer/shadow.c: unusedStructMember: struct member 'Anonymous2::col' is never used. | struct { float dst[4], src[4], col[4]; int mode[4]; } q;
+src/renderer/shadow.c: unusedStructMember: struct member 'Anonymous2::mode' is never used. | struct { float dst[4], src[4], col[4]; int mode[4]; } q;
+src/renderer/text.c: memleakOnRealloc: Common realloc mistake: 'verts' nulled but not freed upon failure | verts = realloc(verts, (size_t)capverts * sizeof *verts);
+src/renderer/text.c: unusedStructMember: struct member 'TEntry::nd' is never used. | int font, wide, len, nd;

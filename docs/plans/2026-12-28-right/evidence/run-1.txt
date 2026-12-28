@@ -1,0 +1,6 @@
+$ make docs-check
+cwd: /home/norto22/bsl-projects/ee-improved
+exit: 0
+
+python3 tools/ci/checks.py docs-check
+docs-check: ok

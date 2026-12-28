@@ -1,23 +1,23 @@
-"""Build the 'Empire Earth 2K' mod from an unpacked copy of the original game data.
+"""Build EE+'s interface data from an unpacked copy of the original game data.
 
 Produces a folder that is copied over the game directory:
   Data/db/dbuiback.dat, dbuicontrols.dat, dbuiforms.dat, dbuifonts.dat   (loose files override data.ssa)
-  Data/Textures/ee2k_*.sst                                             (16:9 2560x1440 menu backgrounds)
+  Data/Textures/eepl_*.sst                                             (16:9 2560x1440 menu backgrounds)
   Empire Earth.exe                                                     (menus at 2K + wider zoom)
 """
 import argparse
 import os
-import shutil
 import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eedb import DB  # noqa: E402
+from paths import need  # noqa: E402
+from product import NAMES  # noqa: E402
 from sst import sst_to_image  # noqa: E402
 from sstwrite import write_tiles  # noqa: E402
 
-GAME = '/home/claude/game/Empire Earth'
-UNPACKED = '/home/claude/game/unpacked/data.ssa.decompressed'
+TEX, TEX_WIDE, TEX_STEM = NAMES['EEP_TEX_PREFIX'], NAMES['EEP_TEX_WIDE_PREFIX'], NAMES['EEP_TEX_STEM']
 
 # --- layout constants -------------------------------------------------------
 SCREEN_W, SCREEN_H = 2560, 1440
@@ -48,7 +48,7 @@ def sq(x):
 
 
 CIV_FORM, CIV_SQUEEZE = 7, 0.88
-BG_PREFIX = 'ee2k_'                               # 3.1: ultrawide backgrounds are 'ee2kuw_' (both sets installed)
+BG_PREFIX = TEX                                   # 3.1: ultrawide backgrounds have their own (both sets installed)
 
 
 def set_screen(w, h):
@@ -61,7 +61,7 @@ def set_screen(w, h):
     FONT_SCALE = 1.65 * h / 1440
     CIV_SQUEEZE = 0.88 * (16 / 9) / (w / h)
     if abs(w / h - 16 / 9) > 0.01:
-        BG_PREFIX = 'ee2kuw_' if w / h > 16 / 9 else 'ee2k%dx%d_' % (w, h)
+        BG_PREFIX = TEX_WIDE if w / h > 16 / 9 else '%s%dx%d_' % (TEX_STEM, w, h)
 
 
 def sqw(x):
@@ -77,7 +77,7 @@ def is_fullscreen_back(r):
 
 def load_atlas(name, cols, rows, max_x, max_y):
     from PIL import Image
-    tiles = [[sst_to_image(f'{UNPACKED}/{name}_{rr}_{cc}.sst')[1] for cc in range(1, cols + 1)]
+    tiles = [[sst_to_image(f'{need("EEP_UNPACKED")}/{name}_{rr}_{cc}.sst')[1] for cc in range(1, cols + 1)]
              for rr in range(1, rows + 1)]
     tw, th = tiles[0][0].size
     img = Image.new('RGB', (cols * tw, rows * th))
@@ -98,7 +98,7 @@ def build_backgrounds(back, out, only=None, preview_dir=None, theme_pngs=None):
         key = atlas.lower()
         if only and key not in only:
             continue
-        if 'demo outro' in key or not os.path.exists(f"{UNPACKED}/{key.replace(chr(92), '/')}_1_1.sst"):
+        if 'demo outro' in key or not os.path.exists(f"{need('EEP_UNPACKED')}/{key.replace(chr(92), '/')}_1_1.sst"):
             continue                     # demo-only screens are never shown in the full game
         if key not in done:
             src = key.replace('\\', '/')
@@ -277,24 +277,24 @@ THEME_SELECT = (44, 74, 118)        # list selection bar
 CIV_LIST_FONT = 25                  # 'Tahoma 10' (scaled to 17 px)
 
 
-def rv_buttons(out, ctrls, theme_pngs):
-    """Re-Vision: the last painted buttons as line icons (theme/rv_icons.py). Each control is pointed at
+def eep_buttons(out, ctrls, theme_pngs):
+    """The last painted buttons as line icons (theme/eep_icons.py). Each control is pointed at
     a new texture drawn at twice the size, with its texel rectangles doubled; the original textures stay
     as they are for anything the engine draws from them by itself."""
     from PIL import Image
     from sstwrite import write_sst
     tex = f'{out}/Data/Textures'
-    names = ('rv_topbar', 'rv_scenario_map', 'rv_scenario_history', 'rv_scenario_movie', 'rv_scenario_cancel',
-             'rv_civbuttons_01', 'rv_civbuttons_02', 'rv_hud', 'rv_ring')
+    names = ('eep_topbar', 'eep_scenario_map', 'eep_scenario_history', 'eep_scenario_movie', 'eep_scenario_cancel',
+             'eep_civbuttons_01', 'eep_civbuttons_02', 'eep_hud', 'eep_ring')
     for n in names:
         write_sst(f'{tex}/{n}.sst', Image.open(theme_pngs[n]).convert('RGBA'))
 
     def dbl(v):
         return v * 2 + (1 if v % 2 else 0)
-    direct = {'textures\\topbuttons': 'rv_topbar', 'textures\\scenario_map': 'rv_scenario_map',
-              'textures\\scenario_history': 'rv_scenario_history', 'textures\\scenario_movie': 'rv_scenario_movie',
-              'textures\\scenario_cancel': 'rv_scenario_cancel', 'textures\\civ buttons_01': 'rv_civbuttons_01',
-              'textures\\civ buttons_02': 'rv_civbuttons_02'}
+    direct = {'textures\\topbuttons': 'eep_topbar', 'textures\\scenario_map': 'eep_scenario_map',
+              'textures\\scenario_history': 'eep_scenario_history', 'textures\\scenario_movie': 'eep_scenario_movie',
+              'textures\\scenario_cancel': 'eep_scenario_cancel', 'textures\\civ buttons_01': 'eep_civbuttons_01',
+              'textures\\civ buttons_02': 'eep_civbuttons_02'}
     hud = {(0, 40, 0, 40, 40, 0, 40, 0): (0, 80, 0, 80, 80, 0, 80, 0),            # command / group button frame
            (0, 40, 0, 40, 0, 0, 0, 0): (0, 80, 0, 80, 0, 0, 0, 0),                # unit icon bar
            (95, 152, 0, 57, 153, 210, 0, 57): (96, 210, 0, 114, 212, 326, 0, 114),   # idle citizen
@@ -312,11 +312,11 @@ def rv_buttons(out, ctrls, theme_pngs):
         if t1 in direct:
             new = direct[t1], tuple(dbl(v) for v in rect)
         elif t1 == 'textures\\mgbevels' and rect in hud:
-            new = 'rv_hud', hud[rect]
+            new = 'eep_hud', hud[rect]
         elif t1 == 'textures\\se buttons' and rect == (0, 32, 82, 114, 32, 64, 82, 114):      # idle military
-            new = 'rv_hud', (140, 204, 256, 320, 204, 268, 256, 320)
+            new = 'eep_hud', (140, 204, 256, 320, 204, 268, 256, 320)
         elif t1 == 'textures\\act_borderup' and t2 == 'textures\\act_borderdown':            # ring of the round buttons
-            new = 'rv_ring', (0, 127, 0, 127, 128, 255, 0, 127)
+            new = 'eep_ring', (0, 127, 0, 127, 128, 255, 0, 127)
         if not new:
             continue
         name, rr = new
@@ -325,7 +325,7 @@ def rv_buttons(out, ctrls, theme_pngs):
             r[2] = DB.mk('textures\\' + name)
         r[39:47] = list(rr)
         n += 1
-    print(f'  Re-Vision: {n} buttons redrawn (top bar, briefing, Civilization Builder, command frames, minimap buttons)')
+    print(f'  {n} buttons redrawn (top bar, briefing, Civilization Builder, command frames, minimap buttons)')
 
 
 def navy_fills(back, ctrls):
@@ -355,7 +355,7 @@ def navy_fills(back, ctrls):
 
 def apply_theme(out, ctrls, theme_pngs):
     """Epoch Timeline theme: new button plates, recoloured frame borders, readable text colours."""
-    from PIL import Image, ImageOps
+    from PIL import Image
     from sstwrite import write_sst
     tex = f'{out}/Data/Textures'
     os.makedirs(tex, exist_ok=True)
@@ -371,7 +371,7 @@ def apply_theme(out, ctrls, theme_pngs):
     # reduced: the engine computes the cell coordinates from the texture's own size, so it stays
     # 128x128); the white blocks the engine samples for flat fills are kept from the original
     from theme import UIC_CELLS
-    uic = sst_to_image(f'{UNPACKED}/textures/uicontrols.sst')[1].convert('RGBA')
+    uic = sst_to_image(f'{need("EEP_UNPACKED")}/textures/uicontrols.sst')[1].convert('RGBA')
     clear = Image.new('RGBA', (20, 20), (0, 0, 0, 0))
     for (c, r) in UIC_CELLS:
         uic.paste(clear, (c * 20, r * 20))
@@ -404,7 +404,7 @@ def apply_theme(out, ctrls, theme_pngs):
         if lum < 110 and r[22] in (13, 15, 17, 20):    # labels / numbers / list text drawn on the backdrop
             r[35], r[36], r[37] = THEME_LABEL if r[37] >= 90 and r[35] == 0 else THEME_TEXT
             n += 1
-    write_sst(f'{tex}/ee2k_dlgbutton.sst', Image.open(theme_pngs['dlgbutton']).convert('RGBA'))
+    write_sst(f'{tex}/{TEX}dlgbutton.sst', Image.open(theme_pngs['dlgbutton']).convert('RGBA'))
     nb = 0
     for r in ctrls.records():
         if r[20] <= 0 or r[20] in (INGAME_FORM, 22, 39) or r[22] not in DIALOG_BUTTON_TYPES:
@@ -413,7 +413,7 @@ def apply_theme(out, ctrls, theme_pngs):
             continue                                         # icon buttons and unlabelled hot spots keep theirs
         if r[14] > 1.01 or (r[15] - r[14]) * 2560 < 60 or (r[16] - r[17]) * 1440 < 20:
             continue
-        r[1] = r[2] = DB.mk('textures\\ee2k_dlgbutton')
+        r[1] = r[2] = DB.mk(f'textures\\{TEX}dlgbutton')
         r[39], r[40], r[41], r[42] = 0, 256, 0, 64           # normal   x0 x1 y0 y1
         r[43], r[44], r[45], r[46] = 0, 256, 128, 192        # pressed
         r[24] = 0                                            # no flat engine border
@@ -432,7 +432,7 @@ def apply_theme(out, ctrls, theme_pngs):
     Image.open(theme_pngs['lobby_banner']).convert('RGB').save(f'{lob}/DefaultBanner.jpg', quality=95)
     # lobby colours: navy panels, gold titles (the WON skin's ColorScheme block)
     import re as _re
-    skin = open(f'{GAME}/Data/WONLobby Resources/_LobbySkin.cfg', 'rb').read().decode('latin-1')
+    skin = open(f'{need("EEP_GAME")}/Data/WONLobby Resources/_LobbySkin.cfg', 'rb').read().decode('latin-1')
     for key, val in (('Scrollbar', '2C4A76'), ('Back', '0A1222'), ('Hilight', '2C4A76'), ('3DFace', '14223A'),
                      ('3DShadow', '3A5070'), ('3DHilight', 'C9B27A'), ('3DDarkShadow', '0A1222'),
                      ('GrayText', '7A8AA0'), ('ToolTipBack', '0A1222')):
@@ -454,7 +454,7 @@ def apply_hud(out, back, ctrls):
     tex = f'{out}/Data/Textures'
     os.makedirs(tex, exist_ok=True)
     pngs = render(os.path.join(out, '_hud_png'))
-    write_sst(f'{tex}/ee2k_hudfill.sst', Image.open(pngs.pop('hudfill')).convert('RGB'))
+    write_sst(f'{tex}/{TEX}hudfill.sst', Image.open(pngs.pop('hudfill')).convert('RGB'))
     for (skin, kind), path in pngs.items():
         img = Image.open(path)
         write_sst(f'{tex}/ingamebackground_0{skin}{kind}.sst', img.convert('RGBA' if kind == 'a' else 'RGB'))
@@ -618,8 +618,8 @@ def write_lobby_cfg(src, dst):
     'Other Multiplayer' (LAN / Direct Connect), which still works."""
     import re
     t = open(src, 'rb').read().decode('latin-1')
-    t = re.sub(r'(?m)^DirServer:.*$', 'DirServer: 127.0.0.1:15101\t// EE2K: Sierra servers are offline', t)
-    t = re.sub(r'(?m)^CheckForInternet:.*$', 'CheckForInternet: false\t// EE2K', t)
+    t = re.sub(r'(?m)^DirServer:.*$', 'DirServer: 127.0.0.1:15101\t// ' + NAMES['EEP_SHORT'] + ': Sierra servers are offline', t)
+    t = re.sub(r'(?m)^CheckForInternet:.*$', 'CheckForInternet: false\t// ' + NAMES['EEP_SHORT'], t)
     open(dst, 'wb').write(t.encode('latin-1'))
 
 
@@ -658,10 +658,10 @@ def main():
     print(f'  screen {sw}x{sh}: menus squeezed to {SQUEEZE:.3f}, fonts x{FONT_SCALE:.3f}')
     out = a.out
     os.makedirs(f'{out}/Data/db', exist_ok=True)
-    back = DB(f'{UNPACKED}/db/dbuiback.dat')
-    ctrls = DB(f'{UNPACKED}/db/dbuicontrols.dat')
-    forms = DB(f'{UNPACKED}/db/dbuiforms.dat')
-    fonts = DB(f'{UNPACKED}/db/dbuifonts.dat')
+    back = DB(f'{need("EEP_UNPACKED")}/db/dbuiback.dat')
+    ctrls = DB(f'{need("EEP_UNPACKED")}/db/dbuicontrols.dat')
+    forms = DB(f'{need("EEP_UNPACKED")}/db/dbuiforms.dat')
+    fonts = DB(f'{need("EEP_UNPACKED")}/db/dbuifonts.dat')
     theme_pngs = None
     global EPOCH_HUD
     EPOCH_HUD = a.theme == 'epoch'
@@ -669,7 +669,7 @@ def main():
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'theme'))
         import theme as _th
         import widescreen as _ws
-        _th.W, _th.H, _th.CIV_SQUEEZE = SCREEN_W if BG_PREFIX == 'ee2kuw_' else 2560, 1440, CIV_SQUEEZE
+        _th.W, _th.H, _th.CIV_SQUEEZE = SCREEN_W if BG_PREFIX == TEX_WIDE else 2560, 1440, CIV_SQUEEZE
         _ws.W, _ws.H = _th.W, 1440
         _th.L, _th.R = (_th.W - 1920) // 2, _th.W - (_th.W - 1920) // 2     # the 4:3 area of the menus
         from theme import render_all
@@ -679,7 +679,7 @@ def main():
     if theme_pngs:
         apply_theme(out, ctrls, theme_pngs)
         navy_fills(back, ctrls)
-        rv_buttons(out, ctrls, theme_pngs)
+        eep_buttons(out, ctrls, theme_pngs)
     squeeze_ui(back, ctrls, forms)
     fix_ingame_hud(back, ctrls)
     if theme_pngs:
@@ -699,8 +699,8 @@ def main():
         print(f'  Ultra HD: {k} AI-upscaled icons and world textures added')
     for d, n in ((back, 'dbuiback'), (ctrls, 'dbuicontrols'), (forms, 'dbuiforms'), (fonts, 'dbuifonts')):
         d.save(f'{out}/Data/db/{n}.dat')
-    patch_exe(f'{GAME}/Empire Earth.exe', f'{out}/Empire Earth.exe')
-    write_lobby_cfg(f'{GAME}/WONLobby.cfg', f'{out}/WONLobby.cfg')
+    patch_exe(f'{need("EEP_GAME")}/Empire Earth.exe', f'{out}/Empire Earth.exe')
+    write_lobby_cfg(f'{need("EEP_GAME")}/WONLobby.cfg', f'{out}/WONLobby.cfg')
     if theme_pngs:
         import shutil as _sh
         _sh.rmtree(os.path.join(out, '_theme_png'), ignore_errors=True)

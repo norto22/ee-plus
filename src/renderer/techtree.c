@@ -1,4 +1,4 @@
-/* techtree.c - Re-Vision 3.9: the tech tree in the game
+/* techtree.c - EE+ 3.9: the tech tree in the game
  *
  * F11 (in a match) shows what each age brings and where: for every building the new units, research,
  * buildings and wonders of that age, with their price. It opens on the player's own age; Left / Right
@@ -38,7 +38,7 @@ static int tt_on(void)
     static int v = -1;
     if (v < 0) {
         char ini[MAX_PATH];
-        snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
         v = GetPrivateProfileIntA("Renderer", "TechTree", 1, ini) != 0;
     }
     return v;
@@ -49,7 +49,7 @@ int techtree_key_code(int *vk)
     static int dik = -1, v;
     if (dik < 0) {
         char ini[MAX_PATH], k[16];
-        snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
         GetPrivateProfileStringA("Renderer", "TechTreeKey", "F11", k, sizeof k, ini);
         dik = 0x57; v = VK_F11;
         if (!_stricmp(k, "F9")) { dik = 0x43; v = VK_F9; }

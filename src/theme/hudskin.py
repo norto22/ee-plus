@@ -16,9 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 from theme import era_color, icon, _fonts  # noqa: E402
+from paths import need  # noqa: E402
 from sst import sst_to_image  # noqa: E402
 
-UNPACKED = '/home/claude/game/unpacked/data.ssa.decompressed'
 S = 2                                      # atlas scale factor (256 -> 512)
 UNIT_PANEL = '#0c1628'                     # flat colour of the unit info panel and the panel right of the minimap
 TOP_TILE = (4, 164 * S, 28 * S)            # x, y, width of the top bar's tile in the 'a' atlas (v2.7.1)
@@ -207,11 +207,11 @@ def atlas_b(skin):
 
 def upscale_icons(skin):
     """resource icons (stone, gold, wood / food, iron, population) from the original atlas, EDSR 2x"""
-    src = sst_to_image(f'{UNPACKED}/textures/ingamebackground_0{skin}a.sst')[1].convert('RGBA')
+    src = sst_to_image(f'{need("EEP_UNPACKED")}/textures/ingamebackground_0{skin}a.sst')[1].convert('RGBA')
     box = (95, 0, 251, 70)
     crop = src.crop(box)
     m = cv2.dnn_superres.DnnSuperResImpl_create()
-    m.readModel('/home/claude/tools/sr/EDSR_x2.pb')
+    m.readModel(os.path.join(need('EEP_SR_MODELS'), 'EDSR_x2.pb'))
     m.setModel('edsr', 2)
     rgb = np.pad(np.array(crop.convert('RGB')), ((4, 4), (4, 4), (0, 0)), mode='edge')
     up = m.upsample(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
@@ -233,6 +233,7 @@ def hudfill_svg():
 
 
 def render(out_dir):
+    need('EEP_UNPACKED'), need('EEP_SR_MODELS')           # before the browser starts
     from playwright.sync_api import sync_playwright
     os.makedirs(out_dir, exist_ok=True)
     W = 256 * S
@@ -259,7 +260,7 @@ def render(out_dir):
                 paths[(skin, kind)] = path
         pg.set_content('<html><body style="margin:0">' + hudfill_svg() + '</body></html>')
         pg.wait_for_timeout(80)
-        path = os.path.join(out_dir, 'ee2k_hudfill.png')
+        path = os.path.join(out_dir, 'hudfill.png')
         pg.screenshot(path=path, clip={'x': 0, 'y': 0, 'width': 256, 'height': 256})
         paths['hudfill'] = path
         b.close()

@@ -1,5 +1,5 @@
 /*
- * EE2K Renderer stage 2 - Direct3D 7 on Direct3D 11: IDirect3D7, IDirect3DDevice7, vertex buffers
+ * EE+ Renderer stage 2 - Direct3D 7 on Direct3D 11: IDirect3D7, IDirect3DDevice7, vertex buffers
  * and the fixed-function pipeline as shaders.
  */
 #include "d3d11_backend.h"
@@ -294,7 +294,7 @@ ID3DBlob *ee_compile(const char *src, const char *entry, const char *target)
 {
     ID3DBlob *code = NULL, *err = NULL;
     if (!g_compile) return NULL;
-    HRESULT hr = g_compile(src, strlen(src), "ee2k_ffp", NULL, NULL, entry, target,
+    HRESULT hr = g_compile(src, strlen(src), EEP_FILE_PREFIX "ffp", NULL, NULL, entry, target,
                            D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
     if (FAILED(hr)) {
         ee_log("shader %s failed: %s", entry, err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "?");
@@ -1350,7 +1350,7 @@ static void dialog_skin(Dev *d, CVert *v, int nv)
 /* v2.7.3: the game keeps its 3D view off the HUD by clearing the depth to 0 under two fixed
    rectangles (the unit panel and the minimap, sized for the original HUD) and does not redraw
    the unit panel's background and stats in every frame: at high frame rates the 3D view drew
-   over the part of the wider EE2K unit panel outside that rectangle (a box of map or black over
+   over the part of the wider EE+ unit panel outside that rectangle (a box of map or black over
    the stats). Every HUD panel that covers most of such a rectangle and reaches the bottom of the
    view is remembered, and from the next frame on its area is protected as well. */
 #define MAX_ZPROT 4
@@ -1756,12 +1756,12 @@ static void draw_(Dev *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, int str
         static int nlog;
         static D3DMATRIX last_view;
         if (!g_log_frame && d->tr[2]._34 != 0.0f && G.frames > 0) g_log_frame = G.frames + 60;   /* ~10 s into the match */
-        {   /* a file "ee2k_dump_now" next to the game dumps the next frame again */
+        {   /* a file "eeplus_dump_now" next to the game dumps the next frame again */
             static DWORD checked;
             if (G.frames != checked && G.frames % 8 == 0) {
                 checked = G.frames;
                 char p[MAX_PATH];
-                snprintf(p, sizeof p, "%s\\ee2k_dump_now", g_dir);
+                snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "dump_now", g_dir);
                 if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) { DeleteFileA(p); g_log_frame = G.frames + 2; nlog = 0; ee_log("dump of frame %lu", g_log_frame); }
             }
         }
@@ -2231,7 +2231,7 @@ static HRESULT WINAPI v_Clear(IDirect3DDevice7 *This, DWORD n, LPD3DRECT rects, 
                     if (G.ms_dsv) depth_rect_clear(G.ms_dsv, &r, z, (flags & D3DCLEAR_STENCIL) != 0, (UINT8)stencil);
                     RECT e;
                     if ((flags & D3DCLEAR_ZBUFFER) && z <= 0.0f && zprot_clear(&r, &e) && IntersectRect(&e, &e, &vpr)) {
-                        depth_rect_clear(G.dsv, &e, z, 0, 0);       /* the rest of the EE2K panel (see zprot_note) */
+                        depth_rect_clear(G.dsv, &e, z, 0, 0);       /* the rest of the EE+ panel (see zprot_note) */
                         if (G.ms_dsv) depth_rect_clear(G.ms_dsv, &e, z, 0, 0);
                         shadow_lz_clear(&e);
                     }

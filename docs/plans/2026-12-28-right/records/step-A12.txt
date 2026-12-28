@@ -1,0 +1,9 @@
+$ bash -c 'set -o pipefail; tools/ci/pierre.sh lint 2>&1 | tee build/logs/A12.txt'
+python3 tools/ci/lint.py
+ruff: ok
+shellcheck: ok
+powershell: ok
+script_names: ok
+cppcheck: ok
+compiler: ok
+exit 0

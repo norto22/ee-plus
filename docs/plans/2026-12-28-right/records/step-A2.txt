@@ -1,0 +1,3 @@
+$ bash -c ' grep -E -m1 -- '\''^tree-check: ok'\'' build/logs/A1.txt && true'
+tree-check: ok
+exit 0

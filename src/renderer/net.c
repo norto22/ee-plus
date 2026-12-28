@@ -1,12 +1,12 @@
-/* net.c - Re-Vision 3.4: multiplayer helpers
+/* net.c - EE+ 3.4: multiplayer helpers
  *
  * 1. Who is the host. The game's network plugin "TCP Protocol.dll" does all of the game's own
  *    connections. Its Winsock imports (listen, accept, connect, closesocket) are pointed here, so
- *    Re-Vision knows when this PC hosts a game (it listens; only NPIMPublish, the host's call,
+ *    EE+ knows when this PC hosts a game (it listens; only NPIMPublish, the host's call,
  *    makes listening sockets) and when it plays as a client (it connected to a host). Nothing is
  *    changed in what the plugin does. The same works for any build of the plugin (NeoEE too).
  *
- * 2. The router. While this PC hosts, Re-Vision asks the router (UPnP Internet Gateway Device) to
+ * 2. The router. While this PC hosts, EE+ asks the router (UPnP Internet Gateway Device) to
  *    forward the game's ports to it: TCP and UDP 33334 and 33335 (the game) and 33336 (the room
  *    before the start on LAN and Direct Connect), the ones the host listens on.
  *    The mapping has a lease of one hour and is renewed while hosting, and removed when hosting
@@ -24,6 +24,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "d3d11_backend.h"
+#include <math.h>
 #include <stdlib.h>
 #include <ctype.h>
 
@@ -62,10 +63,32 @@ void toast_show(const wchar_t *line1, const wchar_t *line2, double ms)
 /* The notice is a small window of its own above the game's window (a layered, click-through
    window that never takes the focus). The game's multiplayer room is drawn with plain Windows
    drawing over the game's picture, so a notice drawn into the picture would not be seen there. */
+/* 3.9.9: sized to its text, rounded corners, a little smaller */
+static float corner_cover(int x, int y, int w, int h, float r)        /* 0..1: inside the rounded rectangle */
+{
+    float cx = x + 0.5f, cy = y + 0.5f, dx = 0, dy = 0;
+    if (cx < r) dx = r - cx; else if (cx > w - r) dx = cx - (w - r);
+    if (cy < r) dy = r - cy; else if (cy > h - r) dy = cy - (h - r);
+    if (dx <= 0 || dy <= 0) return 1.0f;
+    float d = sqrtf(dx * dx + dy * dy) - r;                           /* < 0 inside */
+    return d <= -0.5f ? 1.0f : d >= 0.5f ? 0.0f : 0.5f - d;
+}
 static DWORD *toast_pixels(float k, const wchar_t *l1, const wchar_t *l2, int *pw, int *ph, HDC dc, HBITMAP *pbm)
 {
     int two = l2[0] != 0;
-    int tw = (int)(1180 * k) & ~1, th = (int)((two ? 78 : 46) * k);
+    HFONT f1 = CreateFontW(-(int)(20 * k), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    HFONT f2 = CreateFontW(-(int)(17 * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    SIZE s1 = { 0, 0 }, s2 = { 0, 0 };
+    HGDIOBJ of = SelectObject(dc, f1);
+    GetTextExtentPoint32W(dc, l1, (int)wcslen(l1), &s1);
+    SelectObject(dc, f2);
+    if (two) GetTextExtentPoint32W(dc, l2, (int)wcslen(l2), &s2);
+    SelectObject(dc, of);
+    int tw = (s1.cx > s2.cx ? s1.cx : s2.cx) + (int)(56 * k);
+    if (tw < (int)(360 * k)) tw = (int)(360 * k);
+    if (tw > (int)(1100 * k)) tw = (int)(1100 * k);
+    tw &= ~1;
+    int th = (int)((two ? 64 : 40) * k);
     BITMAPINFO bi;
     memset(&bi, 0, sizeof bi);
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -73,36 +96,40 @@ static DWORD *toast_pixels(float k, const wchar_t *l1, const wchar_t *l2, int *p
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     void *bits = NULL;
     HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!bm) return NULL;
+    if (!bm) { DeleteObject(f1); DeleteObject(f2); return NULL; }
     SelectObject(dc, bm);
     memset(bits, 0, (size_t)tw * th * 4);
-    HFONT f1 = CreateFontW(-(int)(23 * k), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
-    HFONT f2 = CreateFontW(-(int)(20 * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
     SetBkMode(dc, TRANSPARENT);
     /* the two lines in different colours: each drawn into its own channel (red = line 1, green = line 2) */
-    HGDIOBJ of = SelectObject(dc, f1);
+    of = SelectObject(dc, f1);
     SetTextColor(dc, RGB(255, 0, 0));
-    RECT r1 = { (LONG)(16 * k), (LONG)(8 * k), tw - (LONG)(16 * k), (LONG)(38 * k) };
+    RECT r1 = { (LONG)(14 * k), (LONG)(6 * k), tw - (LONG)(14 * k), (LONG)(two ? 34 * k : th - 6 * k) };
     DrawTextW(dc, l1, -1, &r1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     if (two) {
         SelectObject(dc, f2);
         SetTextColor(dc, RGB(0, 255, 0));
-        RECT r2 = { (LONG)(16 * k), (LONG)(40 * k), tw - (LONG)(16 * k), (LONG)(70 * k) };
+        RECT r2 = { (LONG)(14 * k), (LONG)(33 * k), tw - (LONG)(14 * k), (LONG)(58 * k) };
         DrawTextW(dc, l2, -1, &r2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     GdiFlush();
     SelectObject(dc, of); DeleteObject(f1); DeleteObject(f2);
     DWORD *px = bits;
-    int e = k >= 0.75f ? 2 : 1;
+    float rad = 12 * k, e = k >= 0.75f ? 2.0f : 1.0f;
     for (int y = 0; y < th; y++)
         for (int x = 0; x < tw; x++) {
             DWORD c = px[y * tw + x];
             int a1 = c >> 16 & 255, a2 = c >> 8 & 255;
-            int edge = x < e || y < e || x >= tw - e || y >= th - e;
-            int R = edge ? 0x5d : 10, Gc = edge ? 0xc8 : 20, B = edge ? 0xd2 : 36, A = edge ? 245 : 238;
+            float out = corner_cover(x, y, tw, th, rad);
+            if (out <= 0) { px[y * tw + x] = 0; continue; }
+            /* the edge: inside the outer shape but not the one e pixels in */
+            float in = (x >= e && y >= e && x < tw - e && y < th - e) ? corner_cover((int)(x - e), (int)(y - e), (int)(tw - 2 * e), (int)(th - 2 * e), rad - e) : 0.0f;
+            float edge = 1.0f - in;
+            int R = (int)(10 + (0x5d - 10) * edge), Gc = (int)(20 + (0xc8 - 20) * edge), B = (int)(36 + (0xd2 - 36) * edge);
+            int A = (int)(238 + (245 - 238) * edge);
             R += (0xff - R) * a1 / 255; Gc += (0xff - Gc) * a1 / 255; B += (0xff - B) * a1 / 255;      /* line 1 white */
             R += (0xb8 - R) * a2 / 255; Gc += (0xd4 - Gc) * a2 / 255; B += (0xe6 - B) * a2 / 255;      /* line 2 light grey-cyan */
             A += (255 - A) * (a1 > a2 ? a1 : a2) / 255;
+            A = (int)(A * out);
             /* premultiplied, as layered windows want it */
             px[y * tw + x] = (DWORD)A << 24 | (DWORD)(R * A / 255) << 16 | (DWORD)(Gc * A / 255) << 8 | (DWORD)(B * A / 255);
         }
@@ -118,7 +145,7 @@ static DWORD WINAPI toast_thread(void *arg)
     wc.cbSize = sizeof wc;
     wc.lpfnWndProc = DefWindowProcW;
     wc.hInstance = GetModuleHandleW(NULL);
-    wc.lpszClassName = L"ReVisionNotice";
+    wc.lpszClassName = EEP_W(EEP_WINDOW_CLASS);
     RegisterClassExW(&wc);
     HWND w = NULL;
     unsigned shown = ~0u;
@@ -146,7 +173,7 @@ static DWORD WINAPI toast_thread(void *arg)
         }
         if (!w) {
             w = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
-                                L"ReVisionNotice", L"Re-Vision", WS_POPUP, 0, 0, 10, 10, game, NULL, wc.hInstance, NULL);
+                                EEP_W(EEP_WINDOW_CLASS), EEP_W(EEP_NAME), WS_POPUP, 0, 0, 10, 10, game, NULL, wc.hInstance, NULL);
             if (!w) continue;
         }
         if (id != shown || !visible) {
@@ -407,7 +434,7 @@ static int bind_as_the_game(SOCKET s, DWORD stub_ebp)
     if (bind(s, (struct sockaddr *)&sa, sizeof sa)) { ee_log("network: binding the single-player game's port %d failed (%d)", ntohs(sa.sin_port), WSAGetLastError()); return 0; }
     return 1;
 }
-__attribute__((optimize("no-omit-frame-pointer"), noinline)) static int __cdecl rv_punch(void *a)
+__attribute__((optimize("no-omit-frame-pointer"), noinline)) static int __cdecl eep_punch(void *a)
 {
     DWORD stub_ebp = *(DWORD *)__builtin_frame_address(0);  /* our caller's (the stub's) ebp */
     if (!s_mp && s_mode != 2 && s_mode != 3 && bind_as_the_game((SOCKET)(UINT_PTR)a, stub_ebp)) {
@@ -419,10 +446,10 @@ __attribute__((optimize("no-omit-frame-pointer"), noinline)) static int __cdecl 
 }
 /* NeoEE's plugin may load neoee.dll just for the call (LoadLibrary, GetProcAddress, call, FreeLibrary) through the
    game's own import of GetProcAddress: that import is watched too */
-static FARPROC WINAPI rv_gpa(HMODULE m, LPCSTR n)
+static FARPROC WINAPI eep_gpa(HMODULE m, LPCSTR n)
 {
     FARPROC f = GetProcAddress(m, n);
-    if (f && ((UINT_PTR)n >> 16) && !strcmp(n, "punch_hole") && (void *)f != (void *)rv_punch) { o_punch = (punch_fn)(void *)f; return (FARPROC)(void *)rv_punch; }
+    if (f && ((UINT_PTR)n >> 16) && !strcmp(n, "punch_hole") && (void *)f != (void *)eep_punch) { o_punch = (punch_fn)(void *)f; return (FARPROC)(void *)eep_punch; }
     return f;
 }
 static void hook_neoee(void)
@@ -431,11 +458,11 @@ static void hook_neoee(void)
     char ini[MAX_PATH];
     if (!gpa_done) {
         gpa_done = 1;
-        snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
         if (GetPrivateProfileIntA("Network", "NeoEESinglePlayerCheck", 0, ini)) { done = 1; return; }
         if (strstr(ee_regkey(), "\\Neo\\")) {
             void *real = (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetProcAddress");
-            int n = patch_slots(GetModuleHandleA(NULL), real, (void *)rv_gpa);
+            int n = patch_slots(GetModuleHandleA(NULL), real, (void *)eep_gpa);
             ee_log("network: NeoEE's port check: the game's GetProcAddress watched (%d)", n);
         }
     }
@@ -455,7 +482,7 @@ static void hook_neoee(void)
         DWORD *slot = &funcs[ords[i]], old;
         o_punch = (punch_fn)(void *)(b + *slot);
         if (!VirtualProtect(slot, 4, PAGE_READWRITE, &old)) return;
-        *slot = (DWORD)((UINT_PTR)(void *)rv_punch - (UINT_PTR)b);
+        *slot = (DWORD)((UINT_PTR)(void *)eep_punch - (UINT_PTR)b);
         VirtualProtect(slot, 4, old, &old);
         ee_log("network: NeoEE's port check is skipped in single player");
         return;
@@ -533,7 +560,7 @@ static int http(const Url *u, const char *method, const char *soap_action, const
     }
     static char req[4096];
     int bl = body ? (int)strlen(body) : 0;
-    int n = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\nUser-Agent: Windows UPnP/1.0 Re-Vision/3.4\r\n",
+    int n = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\nUser-Agent: Windows UPnP/1.0 " EEP_SLUG "/3.4\r\n",
                      method, u->path, u->host, u->port);
     if (soap_action)
         n += snprintf(req + n, sizeof req - n, "Content-Type: text/xml; charset=\"utf-8\"\r\nSOAPAction: \"%s\"\r\nContent-Length: %d\r\n",
@@ -695,7 +722,7 @@ static int add_mapping(int port, const char *proto, int lease)
     snprintf(args, sizeof args,
              "<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>%s</NewProtocol>"
              "<NewInternalPort>%d</NewInternalPort><NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"
-             "<NewPortMappingDescription>Empire Earth Re-Vision</NewPortMappingDescription><NewLeaseDuration>%d</NewLeaseDuration>",
+             "<NewPortMappingDescription>" EEP_TITLE "</NewPortMappingDescription><NewLeaseDuration>%d</NewLeaseDuration>",
              port, proto, port, s_gw.local_ip, lease);
     return soap("AddPortMapping", args, out, sizeof out);
 }
@@ -799,9 +826,9 @@ static DWORD WINAPI upnp_thread(void *arg)
     for (;;) {
         WaitForSingleObject(s_wake, 500);
         double now = ee_now();
-        {   /* test: a file "ee2k_toast_test" next to the game shows a notice */
+        {   /* test: a file "eeplus_toast_test" next to the game shows a notice */
             char p[MAX_PATH];
-            snprintf(p, sizeof p, "%s\\ee2k_toast_test", g_dir);
+            snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "toast_test", g_dir);
             if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) {
                 DeleteFileA(p);
                 toast_show(L"Hosting: your router now forwards the game's ports to this PC.", L"Players can also join with Direct Connect: 203.0.113.7", 30000);
@@ -838,9 +865,9 @@ static DWORD WINAPI upnp_thread(void *arg)
    startup, 0x5382ca -> 0x919868): the byte sums of Low-Level Engine.dll, TCP Protocol.dll, every
    Data\Db\*.dat, the AI scripts and models, plus the archives' time stamps. A different number
    means "To join this game you need version ...". The last part of the version in the main menu
-   is this number too. Re-Vision's menu and HUD files (Data\Db\dbui*.dat) only change the screen,
-   never the game, but they are different for every HUD and screen size - so Re-Vision players
-   with different sizes, or without Re-Vision, could not join each other. Their byte sums are
+   is this number too. EE+'s menu and HUD files (Data\Db\dbui*.dat) only change the screen,
+   never the game, but they are different for every HUD and screen size - so EE+ players
+   with different sizes, or without EE+, could not join each other. Their byte sums are
    taken out of the number again; rules files (dbtechtree.dat for the Engineer) still count, so
    players with different rules are still kept apart. GOG / Gold exe only (the code is checked). */
 static DWORD byte_sum(const char *path)
@@ -872,7 +899,7 @@ static int hotkeys_only(const char *a, const char *b)
     if (fb) fclose(fb);
     return ok;
 }
-static DWORD cs_delta(int *nfiles, int *norig)            /* what Re-Vision's menu and HUD files add to the number */
+static DWORD cs_delta(int *nfiles, int *norig)            /* what EE+'s menu and HUD files add to the number */
 {
     DWORD delta = 0;
     char pat[MAX_PATH], p[MAX_PATH];
@@ -889,25 +916,25 @@ static DWORD cs_delta(int *nfiles, int *norig)            /* what Re-Vision's me
         FindClose(h);
     }
     /* NeoEE brings its own dbuicontrols.dat (NeoEE players' number counts it): the installer keeps it in
-       EE2K-backup, and the check counts it as NeoEE would without Re-Vision. (The GOG game has no such
+       EEPlus-backup, and the check counts it as NeoEE would without EE+. (The GOG game has no such
        files of its own: anything kept there came from another mod and is not counted.) */
     {   /* 3.9.3: the launcher's hotkeys (Data\Db\dbButtons.dat): a copy of the game's own (or of the file another mod
            had put there) with only the unit commands' keys changed - checked byte by byte, then counted as before */
         char act[MAX_PATH], cur[MAX_PATH], base[MAX_PATH];
-        snprintf(act, sizeof act, "%s\\EE2K\\hotkeys\\active.txt", g_dir);
+        snprintf(act, sizeof act, "%s\\" EEP_DIR "\\hotkeys\\active.txt", g_dir);
         snprintf(cur, sizeof cur, "%s\\Data\\Db\\dbButtons.dat", g_dir);
-        snprintf(base, sizeof base, "%s\\EE2K\\hotkeys\\dbbuttons.base.dat", g_dir);
+        snprintf(base, sizeof base, "%s\\" EEP_DIR "\\hotkeys\\dbbuttons.base.dat", g_dir);
         int base_loose = GetFileAttributesA(base) != INVALID_FILE_ATTRIBUTES;
-        if (!base_loose) snprintf(base, sizeof base, "%s\\EE2K\\hotkeys\\dbbuttons.original.dat", g_dir);
+        if (!base_loose) snprintf(base, sizeof base, "%s\\" EEP_DIR "\\hotkeys\\dbbuttons.original.dat", g_dir);
         if (GetFileAttributesA(act) != INVALID_FILE_ATTRIBUTES && hotkeys_only(cur, base)) {
             delta += byte_sum(cur) - (base_loose ? byte_sum(base) : 0);
             ++*nfiles;
         }
     }
-    snprintf(pat, sizeof pat, "%s\\EE2K-backup\\files\\Data\\db\\dbui*.dat", g_dir);
+    snprintf(pat, sizeof pat, "%s\\" EEP_BACKUP_DIR "\\files\\Data\\db\\dbui*.dat", g_dir);
     if (strstr(ee_regkey(), "\\Neo\\") && (h = FindFirstFileA(pat, &fd)) != INVALID_HANDLE_VALUE) {
         do {
-            snprintf(p, sizeof p, "%s\\EE2K-backup\\files\\Data\\db\\%s", g_dir, fd.cFileName);
+            snprintf(p, sizeof p, "%s\\" EEP_BACKUP_DIR "\\files\\Data\\db\\%s", g_dir, fd.cFileName);
             delta -= byte_sum(p);
             ++*norig;
         } while (FindNextFileA(h, &fd));
@@ -926,13 +953,13 @@ static int cs_build_ok(void)
 /* 3.5: the number is put right where the game makes it (the plugin is loaded before that), so everything that
    reads it - the version text, NeoEE's dreXmod - sees the corrected number. The stub replaces the game's
    "mov [0x919868], eax" (5 bytes) with a call. */
-DWORD rv_cs_delta __asm__("rv_cs_delta");
-volatile LONG rv_cs_hits __asm__("rv_cs_hits");
+DWORD eep_cs_delta __asm__("eep_cs_delta");
+volatile LONG eep_cs_hits __asm__("eep_cs_hits");
 __attribute__((naked)) static void cs_stub(void)
 {
-    __asm__ volatile("subl rv_cs_delta, %eax\n\t"
+    __asm__ volatile("subl eep_cs_delta, %eax\n\t"
                      "movl %eax, 0x919868\n\t"
-                     "lock incl rv_cs_hits\n\t"
+                     "lock incl eep_cs_hits\n\t"
                      "ret");
 }
 void net_early(void)
@@ -940,8 +967,8 @@ void net_early(void)
     static int done;
     if (done++ || !cs_build_ok() || *(const BYTE *)0x5382ca != 0xa3) return;
     int n, m;
-    rv_cs_delta = cs_delta(&n, &m);
-    if (!rv_cs_delta) return;
+    eep_cs_delta = cs_delta(&n, &m);
+    if (!eep_cs_delta) return;
     BYTE *at = (BYTE *)0x5382ca;
     DWORD old;
     if (!VirtualProtect(at, 5, PAGE_EXECUTE_READWRITE, &old)) return;
@@ -963,18 +990,18 @@ static void checksum_fix(void)
             return;
         }
         int n, m;
-        delta = rv_cs_hits ? rv_cs_delta : cs_delta(&n, &m);
+        delta = eep_cs_hits ? eep_cs_delta : cs_delta(&n, &m);
         state = 1;
-        if (!rv_cs_hits) ee_log("multiplayer: %d menu and HUD files are left out of the data check%s", n, m ? " (the game's own counted instead)" : "");
+        if (!eep_cs_hits) ee_log("multiplayer: %d menu and HUD files are left out of the data check%s", n, m ? " (the game's own counted instead)" : "");
     }
     DWORD v = *(volatile DWORD *)0x919868;
     if (!v || !delta) return;
-    if (rv_cs_hits) written = v;                          /* put right already where the game made it */
+    if (eep_cs_hits) written = v;                          /* put right already where the game made it */
     else if (v != written) {
         written = v - delta;
         *(volatile DWORD *)0x919868 = written;
     } else if (GetTickCount() - last_check < 1000) return; /* then every second: the text still right? */
-    if (rv_cs_hits && GetTickCount() - last_check < 1000) return;
+    if (eep_cs_hits && GetTickCount() - last_check < 1000) return;
     last_check = GetTickCount();
     /* the version text ("v2.00." + the number's low 13 bits) goes with every join request and is the
        version in the main menu: made again from the corrected number. Anything after the number stays
@@ -995,7 +1022,7 @@ static void checksum_fix(void)
     }
     snprintf(ver, sizeof ver, "%s%.70s", want, rest);
     if (assign) assign((void *)0x913260, ver);
-    ee_log("multiplayer: data check %lu, version %s (as without Re-Vision's menu and HUD files)", (unsigned long)written, ver);
+    ee_log("multiplayer: data check %lu, version %s (as without " EEP_NAME "'s menu and HUD files)", (unsigned long)written, ver);
 }
 
 /* ------------------------------------------------------------------ every frame */
@@ -1004,7 +1031,7 @@ void net_poll(void)
     checksum_fix();
     if (cfg_auto_port < 0) {
         char ini[MAX_PATH];
-        snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
         cfg_auto_port = GetPrivateProfileIntA("Network", "AutoOpenPort", 1, ini);
         GetPrivateProfileStringA("Network", "UPnPGateway", "", cfg_gateway, sizeof cfg_gateway, ini);
     }

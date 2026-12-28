@@ -1,4 +1,4 @@
-"""'Epoch Timeline' UI theme for Empire Earth 2K.
+"""'Epoch Timeline' UI theme.
 
 Renders 2560x1440 menu backgrounds and button textures as SVG in headless Chromium.
 Every screen shares a deep-night backdrop, a planet horizon whose atmosphere runs from
@@ -6,9 +6,12 @@ amber (the past) to cyan (the future), and a timeline of the 14 epochs; each scr
 highlights its own epoch.
 """
 import os
-from playwright.sync_api import sync_playwright
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from product import NAMES  # noqa: E402
+
 W, H = 2560, 1440
 L, R = 320, 2240            # the 4:3 area where the game's own controls live
 
@@ -201,12 +204,12 @@ def title(y=150, size=150, sub=True):
            f'font-size="{size}" letter-spacing="{size * 0.12:.0f}" fill="url(#gold)" stroke="#3a2408" '
            f'stroke-width="1.5">EMPIRE EARTH</text>')
     if sub:
-        # Empire Earth Re-Vision: the name in the colours of the age timeline
-        rs, ty = size * 0.235, y + size * 0.42
+        # the name in the colours of the age timeline
+        rs, ty, name = size * 0.235, y + size * 0.42, NAMES['EEP_NAME_CAPS']
         out += (f'<text x="{W / 2}" y="{ty:.0f}" text-anchor="middle" font-family="Josefin" font-weight="700" '
-                f'font-size="{rs:.0f}" letter-spacing="{rs * 0.62:.0f}" fill="url(#ages)" opacity="0.35" filter="url(#glow)">RE-VISION</text>'
+                f'font-size="{rs:.0f}" letter-spacing="{rs * 0.62:.0f}" fill="url(#ages)" opacity="0.35" filter="url(#glow)">{name}</text>'
                 f'<text x="{W / 2}" y="{ty:.0f}" text-anchor="middle" font-family="Josefin" font-weight="700" '
-                f'font-size="{rs:.0f}" letter-spacing="{rs * 0.62:.0f}" fill="url(#ages)">RE-VISION</text>')   # 3.4: no tagline
+                f'font-size="{rs:.0f}" letter-spacing="{rs * 0.62:.0f}" fill="url(#ages)">{name}</text>')   # 3.4: no tagline
     return out
 
 
@@ -264,14 +267,14 @@ def civbuilder_panels():
            rect(0.495, 0.188, 0.855, 0.865, '#0a1322', 0.85, 10, 'url(#ages)'),         # available frame
            rect(0.29, 0.872, 0.72, 0.988, '#0a1322', 0.85, 16, 'url(#ages)')]           # button tray
     for x0, x1, c0 in ((0.162, 0.492, 0.384), (0.498, 0.85, 0.738)):
-        if os.environ.get('EE2K_CIV_LIGHT') == '1':           # for renderers without the light text
+        if os.environ.get('EEP_CIV_LIGHT') == '1':           # for renderers without the light text
             out.append(rect(x0, 0.238, x1, 0.787, '#ece5d3'))                           # light list area
             out.append(rect(c0, 0.238, x1, 0.787, '#d9cfb6'))                           # cost column
             out.append(rect(x0, 0.238, x1, 0.243, '#b89a5a'))                           # top hairline
             out.append(rect(x0, 0.782, x1, 0.787, '#b89a5a'))
             continue
         # v2.7.2: dark list areas like the rest of the HUD look (they were light parchment because
-        # the engine writes the rows in black; the EE2K Renderer now lightens dark text on dark panels)
+        # the engine writes the rows in black; the EE+ Renderer now lightens dark text on dark panels)
         out.append(rect(x0, 0.238, x1, 0.787, '#0b1628', 0.92))                         # list area
         out.append(rect(c0, 0.238, x1, 0.787, '#10203a', 0.92))                         # cost column
         out.append(rect(x0, 0.238, x1, 0.2405, HUD_LINE, 0.8))                          # top hairline
@@ -475,7 +478,7 @@ def uicontrols_svg(scale=2):
         elif kind == 'thumb':
             g.append(f'<path d="M10 1.4 L18.6 10 L10 18.6 L1.4 10 Z" fill="url(#pn)" stroke="{ln}" stroke-width="1.3" stroke-linejoin="round"/>')
             g.append(f'<path d="M10 5.8 L14.2 10 L10 14.2 L5.8 10 Z" fill="{ln}" {glow}/>')
-            g.append(f'<path d="M10 6.6 L13.4 10 L10 13.4 L6.6 10 Z" fill="#9fe6ec"/>')
+            g.append('<path d="M10 6.6 L13.4 10 L10 13.4 L6.6 10 Z" fill="#9fe6ec"/>')
         elif kind == 'sort':
             g.append(f'<rect x="1.2" y="1.2" width="17.6" height="17.6" rx="3" fill="url(#pn)" stroke="{ln}" stroke-width="1.2"/>')
             g.append(f'<text x="7" y="9" text-anchor="middle" font-family="DejaVu Sans" font-weight="700" font-size="6.6" fill="{ln}">A</text>')
@@ -498,8 +501,8 @@ def render_all(out_dir, keys=None):
     jobs.append(('button_silver', button_svg('#7fb6d6', '#58d4c4'), (256, 256)))
     jobs.append(('dlgbutton', dialog_button_svg(), (256, 256)))
     jobs.append(('uicontrols', uicontrols_svg(), (256, 256)))
-    from rv_icons import all_svgs as rv_svgs              # Re-Vision: the redrawn painted buttons
-    for k, (svg, w, h) in rv_svgs().items():
+    from eep_icons import all_svgs as eep_svgs            # the redrawn painted buttons
+    for k, (svg, w, h) in eep_svgs().items():
         jobs.append((k, svg, (w, h)))
     def small_logo(w, h, size, sub):
         return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">{defs()}'
@@ -515,6 +518,7 @@ def render_all(out_dir, keys=None):
         SCREENS[key] = (kind, None)
         jobs.append((key, svg_for(key), (W, H)))
     paths = {}
+    from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         b = p.chromium.launch()
         pg = b.new_page()
@@ -535,5 +539,4 @@ def render_all(out_dir, keys=None):
 
 
 if __name__ == '__main__':
-    import sys
-    print(render_all(sys.argv[1] if len(sys.argv) > 1 else '/home/claude/work/theme/out'))
+    print(render_all(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'out')))

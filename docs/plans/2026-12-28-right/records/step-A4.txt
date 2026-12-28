@@ -1,0 +1,4 @@
+$ bash -c ' grep -E -m1 -- '\''EE Plus Test Setup.exe'\'' build/logs/A25.txt && grep -E -m1 -- '\''^setup-check: ok'\'' build/logs/A25.txt && true'
+make setup PKG="build/package-test/EE-Plus" SETUP="build/package-test/EE Plus Test Setup.exe"
+setup-check: ok
+exit 0

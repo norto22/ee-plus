@@ -1,0 +1,47 @@
+== Hostile libraryfolders.vdf, Setup of this tree in Wine (scratch copy, changed test only; the last case, 20000 lines, was cut off by my 580 s limit)
+cjk emoji: 1.2 s
+no line end: 1.2 s
+crlf: 1.2 s
+control: 1.2 s
+ok   Setup /S /CHECK, control: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\control\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+ok   Setup /S /CHECK, cjk emoji: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\cjk emoji\ゲーム スチーム Ж 🎮 ソ\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+ok   Setup /S /CHECK, no line end: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\no line end\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+ok   Setup /S /CHECK, crlf: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\crlf\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+bad bytes: 1.4 s
+ok   Setup /S /CHECK, bad bytes: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\bad bytes\Bibliothèque\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+edge lengths: 3.6 s
+ok   Setup /S /CHECK, edge lengths: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\edge lengths\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+nul bytes: 2.5 s
+ok   Setup /S /CHECK, nul bytes: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\nul bytes\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+no value: 2.1 s
+ok   Setup /S /CHECK, no value: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\no value\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+long line of path: 58.4 s
+ok   Setup /S /CHECK, long line of path: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\long line of path\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+empty: 1.2 s
+ok   Setup /S /CHECK, empty: exit code 3, folders unchanged: True, log: Empire Earth was not found on this PC. Nothing was changed.
+random: 15.1 s
+ok   Setup /S /CHECK, random: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\random\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+long line: 196.5 s
+ok   Setup /S /CHECK, long line: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\long line\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+rc 124
+== 500/1000/4000 path lines
+empty: 0.9 s
+ok   Setup /S /CHECK, empty: exit code 3, folders unchanged: True, log: Empire Earth was not found on this PC. Nothing was changed.
+lines 500: 8.7 s
+ok   Setup /S /CHECK, lines 500: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\lines 500\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+lines 1000: 16.1 s
+ok   Setup /S /CHECK, lines 1000: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\lines 1000\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+lines 4000: 72.9 s
+ok   Setup /S /CHECK, lines 4000: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\lines 4000\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+rc 0
+== Same tree without the second read (old code), project's own test
+ok   Setup /S, Re-Vision in the Steam copy: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\Re-Vision in the Steam copy\steam games\Empire Earth (EE2K-backup). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup /S, one clean copy and one with Re-Vision: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\one clean copy and one with Re-Vision\neoee games\Empire Earth (EE2KDisplay.dll). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup's first two pages
+ok   Setup /S, Re-Vision in The Art of Conquest only: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\Re-Vision in The Art of Conquest only\steam games\Empire Earth - The Art of Conquest (EE2KDisplay.dll). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup /S, the tools folder in one of two copies: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\the tools folder in one of two copies\neoee games\Empire Earth (Empire-Earth-Re-Vision). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup's window refuses a folder with Re-Vision
+ok   Setup /S /CHECK, a clean Steam copy: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\a clean Steam copy\steam games\Empire Earth |  |  |
+ok   Setup /S, no game at all: exit code 3, folders unchanged: True, log: Empire Earth was not found on this PC. Nothing was changed.
+FAIL Setup /S /CHECK, a clean copy in a second Steam library: exit code 3, folders unchanged: True, log: Empire Earth was not found on this PC. Nothing was changed.
+setup-check: FAILED (1)

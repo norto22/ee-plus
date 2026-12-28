@@ -1,0 +1,58 @@
+"""make prove-checks: break the code on purpose, once for each check, and see that the check fails and says where.
+
+Works on copies of the tree in build/scratch; the tree itself is not touched."""
+import concurrent.futures
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRATCH = os.path.join(ROOT, 'build', 'scratch', 'broken')
+# (what is broken, file, text, replacement, make target, what the check must say)
+CASES = (
+    ('one expected value in a test', 'tests/python/test_product.py', "== 'a EEPlusDisplay.dll", "== 'b EEPlusDisplay.dll", 'test-python', r'FAILED tests/python/test_product\.py::\w+'),
+    ('an unused variable in the C code', 'src/launcher/launcher.c', 'int WINAPI wWinMain(', 'static void broken(void) { int never_used = 1; }\nint WINAPI wWinMain(', 'lint', r'launcher\.c:\d+.*never_used'),
+    ('an unused import in a script', 'src/package.py', 'import argparse\n', 'import argparse\nimport json\n', 'lint', r'src/package\.py:\d+.*json'),
+    ('the old name in a launcher text', 'src/launcher/launcher.c', 'L"Open the launcher when the game starts"', 'L"Open Re-Vision when the game starts"', 'names-check',
+     r'src/launcher/launcher\.c:\d+: .*Open Re-Vision'),
+    ('a file missing from the package list', 'tools/ci/package-manifest.txt', 'built      files/EEPlusDisplay.dll\n', '', 'package-test', r'not in package-manifest\.txt: files/EEPlusDisplay\.dll'),
+    ('the ultrawide textures missing from the package list', 'tools/ci/package-manifest.txt', 'generated  files/Data/Textures/eeplw_*.sst\n', '', 'package-test',
+     r'not in package-manifest\.txt: files/Data/Textures/eeplw_'),
+    ('a misspelled texture in the launcher', 'src/launcher/launcher.c', 'L"civbuilder_back_*.sst"', 'L"civbilder_back_*.sst"', 'names-check', r'launcher\.c asks for the texture "eepl_civbilder'),
+    ('a misspelled folder in an install script', 'src/installer/eeplus_install.ps1', "$here 'files-hd'", "$here 'file-hd'", 'names-check', r'eeplus_install\.ps1 looks for "file-hd"'),
+    ('another registry path in an install script', 'src/installer/eeplus_install.ps1', r'HKCU:\@EEP_REG_KEY@', r'HKCU:\Software\Other', 'lint', r'eeplus_install\.ps1:\d+: registry path "Software.Other'),
+)
+
+
+def broken(case):
+    what, path, text, replacement, target, says = case
+    copy = os.path.join(SCRATCH, re.sub(r'\W+', '-', what))
+    shutil.copytree(ROOT, copy, ignore=lambda d, names: [n for n in names if n in ('scratch', 'smoke', 'data', '.git', 'package-test')])
+    with open(os.path.join(copy, path), encoding='utf-8', newline='') as f:
+        source = f.read()
+    if text not in source:
+        return f'{what}: "{text.strip()}" is no longer in {path}: change the case in prove_checks.py'
+    with open(os.path.join(copy, path), 'w', encoding='utf-8', newline='') as f:
+        f.write(source.replace(text, replacement, 1))
+    p = subprocess.run(['make', target], cwd=copy, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    line = next((x for x in p.stdout.splitlines() if re.search(says, x)), None)
+    if p.returncode == 0 or not line:
+        return f'{what}: make {target} ended with {p.returncode} and did not name it:\n{p.stdout[-1500:]}'
+    print(f'ok   {what}: make {target} fails: {line.strip()[:170]}')
+    return None
+
+
+def main():
+    shutil.rmtree(SCRATCH, ignore_errors=True)
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        bad = [b for b in pool.map(broken, CASES) if b]
+    if bad:
+        print('\n'.join(bad))
+        sys.exit(f'prove-checks: FAILED ({len(bad)})')
+    print('prove-checks: ok')
+
+
+if __name__ == '__main__':
+    main()

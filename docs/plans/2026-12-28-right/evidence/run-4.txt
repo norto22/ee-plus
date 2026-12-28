@@ -1,0 +1,15 @@
+$ tools/ci/pierre.sh prove-checks
+cwd: /home/norto22/bsl-projects/ee-improved
+exit: 0
+
+python3 tools/ci/prove_checks.py
+ok   the old name in a launcher text: make names-check fails: src/launcher/launcher.c:72: { L"Open Re-Vision when the game starts", L"On: starting \"Empire Earth.exe\" directly (GOG Galaxy, the game's own "
+ok   one expected value in a test: make test-python fails: FAILED tests/python/test_product.py::test_stamp_fills_in_names_and_keeps_line_ends
+ok   an unused import in a script: make lint fails: src/package.py:15:8: F401 [*] `json` imported but unused
+ok   an unused variable in the C code: make lint fails: src/launcher/launcher.c:1753: unreadVariable: Variable 'never_used' is assigned a value that is never used.
+ok   a misspelled texture in the launcher: make names-check fails: src/launcher/launcher.c asks for the texture "eepl_civbilder_back_*.sst", which the build scripts do not make
+ok   a file missing from the package list: make package-test fails: not in package-manifest.txt: files/EEPlusDisplay.dll
+ok   a misspelled folder in an install script: make names-check fails: eeplus_install.ps1 looks for "file-hd": not in the package (tools/ci/package-manifest.txt)
+ok   the ultrawide textures missing from the package list: make package-test fails: not in package-manifest.txt: files/Data/Textures/eeplw_civbuilder_back_1_1.sst
+ok   another registry path in an install script: make lint fails: src/installer/eeplus_install.ps1:271: registry path "Software\Other\Copies" is neither @EEP_REG_KEY@ (src/product.h) nor the game's
+prove-checks: ok

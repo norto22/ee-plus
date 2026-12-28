@@ -1,5 +1,5 @@
 /*
- * EE2K Renderer stage 3 - sun shadows and ambient occlusion (Direct3D 11 backend).
+ * EE+ Renderer stage 3 - sun shadows and ambient occlusion (Direct3D 11 backend).
  *
  * The game lights its units and buildings with one directional "sun" light and paints a round
  * dark blob under each of them. This file replaces the blobs with real shadows:

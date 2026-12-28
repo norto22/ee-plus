@@ -1,11 +1,20 @@
-"""renderer/techtree.h for the in-game tech tree (Re-Vision 3.9): what each age brings, where, and its price.
+"""renderer/techtree.h for the in-game tech tree (3.9): what each age brings, where, and its price.
 From the mod's rules/dbtechtree.dat (one group per age), the game's dbobjects.dat (the buildings' names) and
-Language.dll (English names, used only when the player's own Language.dll has no text for the ID)."""
-import struct, sys, pefile
-sys.path.insert(0, '/home/claude/work')
-import techtree as T, eedb
+Language.dll (English names, used only when the player's own Language.dll has no text for the ID).
+usage: gen_techtree.py <the mod's rules/dbtechtree.dat>"""
+import collections
+import os, struct, sys
 
-GAME = '/home/claude/testgame'
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+from paths import need  # noqa: E402
+
+if len(sys.argv) != 2:
+    raise SystemExit(__doc__.splitlines()[-1])
+GAME, UNPACKED = need('EEP_GAME'), need('EEP_UNPACKED')
+import pefile  # noqa: E402
+import techtree as T, eedb  # noqa: E402
+
 pe = pefile.PE(f'{GAME}/Language.dll')
 S = {}
 for t in pe.DIRECTORY_ENTRY_RESOURCE.entries:
@@ -17,12 +26,12 @@ for t in pe.DIRECTORY_ENTRY_RESOURCE.entries:
                     n = struct.unpack_from('<H', d, o)[0]; o += 2
                     if n: S[(e.id - 1) * 16 + i] = d[o:o + 2 * n].decode('utf-16le')
                     o += 2 * n
-db = eedb.DB('/home/claude/game/unpacked/data.ssa.decompressed/db/dbobjects.dat')
+db = eedb.DB(f'{UNPACKED}/db/dbobjects.dat')
 OBJ = {}
 for recs in db.groups:
     for v in recs:
         OBJ.setdefault(v[5], (v[0].split(b'\0', 1)[0].decode('latin-1'), v[88]))
-G = T.read('/home/claude/work/rules/dbtechtree.dat')
+G = T.read(sys.argv[1])
 
 # where things are made: the first builder names the place (Town Center for [Town Center, Capitol])
 PLACE_ORDER = [35, 32, 52, 34, 54, 38, 40, 37, 36, 39, 60, 62, 46, 270]
@@ -59,7 +68,7 @@ for k in places:
     on, ol = OBJ.get(k, ('?', 0))
     pl.append((k, ol, S.get(ol, on)))
 def cs(s): return '"' + s.replace('\\', '\\\\').replace('"', '\\"').encode('ascii', 'replace').decode() + '"'
-out = ['/* techtree.h - Re-Vision 3.9: the in-game tech tree, made by tools/gen_techtree.py from the mod\'s rules/dbtechtree.dat,',
+out = ['/* techtree.h - 3.9: the in-game tech tree, made by tools/gen_techtree.py from the mod\'s rules/dbtechtree.dat,',
        '   dbobjects.dat and Language.dll. kind: 0 research, 1 unit, 2 upgrade, 3 building, 4 wonder. The names are the',
        '   player\'s own Language.dll text for the ID when it has one; the English text here otherwise. */',
        'typedef struct { unsigned char age, kind, place; unsigned short lang; const char *en; short cost[5]; } TTItem;',
@@ -67,7 +76,6 @@ out = ['/* techtree.h - Re-Vision 3.9: the in-game tech tree, made by tools/gen_
        f'#define TT_NPLACE {len(pl)}', 'static const TTPlace tt_place[TT_NPLACE] = {']
 out += [f'    {{ {k}, {ol}, {cs(n)} }},' for k, ol, n in pl] + ['};', f'#define TT_NITEM {len(items)}', 'static const TTItem tt_item[TT_NITEM] = {']
 out += [f'    {{ {a}, {k}, {p}, {l}, {cs(t)}, {{ {", ".join(str(max(0, x)) for x in c)} }} }},' for a, k, l, t, p, c in items] + ['};', '']
-open('/home/claude/work/renderer/techtree.h', 'w').write('\n'.join(out))
-import collections
+open(os.path.join(HERE, '..', 'renderer', 'techtree.h'), 'w').write('\n'.join(out))
 print(len(items), 'items', len(pl), 'places'); print(collections.Counter((i[0]) for i in items))
 for k, ol, n in pl: print(k, n)

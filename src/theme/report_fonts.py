@@ -7,9 +7,12 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from product import NAMES  # noqa: E402
+
 OUT = sys.argv[1] if len(sys.argv) > 1 else '.'
-JOBS = [('Cinzel.ttf', 800, 'RV Report Title', 'RVReportTitle.ttf'),
-        ('JosefinSans.ttf', 700, 'RV Report Label', 'RVReportLabel.ttf')]
+JOBS = [('Cinzel.ttf', 800, NAMES['EEP_FONT_REPORT_TITLE'], NAMES['EEP_FONT_REPORT_TITLE_FILE']),
+        ('JosefinSans.ttf', 700, NAMES['EEP_FONT_REPORT_LABEL'], NAMES['EEP_FONT_REPORT_LABEL_FILE'])]
 for src, wght, family, out in JOBS:
     f = TTFont(os.path.join(HERE, 'fonts', src))
     f = instancer.instantiateVariableFont(f, {'wght': wght}, updateFontNames=False)

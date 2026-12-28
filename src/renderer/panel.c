@@ -1,9 +1,9 @@
-/* panel.c - Re-Vision 3.1: the settings panel inside the game (F12)
+/* panel.c - EE+ 3.1: the settings panel inside the game (F12)
  *
  * F12 opens a panel over the game to change the frame-rate limit and counter, vertical sync,
  * anti-aliasing, shadows, ambient occlusion, the world look, water and weather, and (3.3) the
  * living-world switches: fire light, heat shimmer, soft smoke, wind, cloud shadows, wet & snow, terrain detail. Every change is
- * seen at once; closing the panel (Done, F12 or Esc) saves the settings in ee2k_renderer.ini,
+ * seen at once; closing the panel (Done, F12 or Esc) saves the settings in eeplus_renderer.ini,
  * changing only the values (comments stay), the same way the launcher does.
  *
  * Input: the game reads the mouse and keyboard with DirectInput. While the panel is open the
@@ -25,7 +25,7 @@ static const PRow rows[P_ROWS] = {
     { L"Frame rate counter", 2, { L"Off", L"On" }, L"Shows the frame rate in the top-left corner while you play." },
     { L"Vertical sync", 2, { L"Off", L"On" }, L"Waits for each refresh of the monitor: no tearing, and never faster than the monitor." },
     { L"Quality preset", 4, { L"Low", L"Medium", L"High", L"Ultra" },
-      L"Low for older PCs, Medium without the costly extras, High is the normal Re-Vision look, Ultra adds 8x anti-aliasing and sharper shadows." },
+      L"Low for older PCs, Medium without the costly extras, High is the normal " EEP_W(EEP_NAME) L" look, Ultra adds 8x anti-aliasing and sharper shadows." },
     { L"Anti-aliasing", 4, { L"Off", L"2x", L"4x", L"8x" }, L"Smooths the stair-stepped edges of units, buildings, walls and trees." },
     { L"Shadows", 3, { L"Off", L"On", L"Ultra" }, L"Real sun shadows of units, buildings and trees. Ultra: a sharper shadow map with softer edges." },
     { L"Ambient occlusion", 2, { L"Off", L"On" }, L"Soft contact shading on the ground around everything that stands on it." },
@@ -114,7 +114,8 @@ static int capturing(void) { return s_open || graphs_capture() || techtree_captu
 int mi_alert_click(int gx, int gy);
 int mi_alert_key(void);
 static int home_was;
-static int ui_click(void) { return mi_click() || graphs_button_click(g_cursor_x, g_cursor_y) || mi_alert_click(g_cursor_x, g_cursor_y); }
+int modes_click(int gx, int gy);         /* gamemodes.c: the Mode list on the game setup screen (3.9.8) */
+static int ui_click(void) { return modes_click(g_cursor_x, g_cursor_y) || mi_click() || graphs_button_click(g_cursor_x, g_cursor_y) || mi_alert_click(g_cursor_x, g_cursor_y); }
 static int s_eat_up, s_eat_state;
 
 static CRITICAL_SECTION s_qcs;
@@ -392,7 +393,7 @@ static void ini_setf(const char *sec, const char *key, float v) { char b[32]; sn
 static void save_settings(void)
 {
     char p[MAX_PATH];
-    snprintf(p, sizeof p, "%s\\ee2k_renderer.ini", g_dir);
+    snprintf(p, sizeof p, "%s\\" EEP_INI, g_dir);
     ini_load(p);
     if (s_sel[P_FPS] >= 0) ini_seti("Renderer", "FrameRateLimit", fps_vals[s_sel[P_FPS]]);
     ini_seti("Renderer", "FrameRateCounter", cfg.fps_counter);
@@ -468,7 +469,7 @@ static void sync_from_cfg(void)
     detect_preset();
     if (s_preset_base < 0) {
         char ini[MAX_PATH], b[16];
-        snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
         GetPrivateProfileStringA("Launcher", "Preset", "", b, sizeof b, ini);
         for (int p = 0; p < 4; p++) { char n[16]; WideCharToMultiByte(CP_ACP, 0, preset_names[p], -1, n, 16, NULL, NULL); if (!_stricmp(b, n)) s_preset_base = p; }
     }
@@ -667,7 +668,7 @@ static void render_panel(void)
         COLORREF c[4] = { C(0xf0c16a), C(0xc9c48a), C(0x8fc8b8), C(0x5dc8d2) };
         rrect(dc, s, 40 + i * (PW - 80) / 4.0f, 84, (PW - 80) / 4.0f + 1, 2, 0, c[i], (COLORREF)-1, 0);
     }
-    txt(dc, s, f_title, C(0xf0c16a), 40, 22, 400, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"RE-VISION");
+    txt(dc, s, f_title, C(0xf0c16a), 40, 22, 400, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, EEP_W(EEP_NAME_CAPS));
     txt(dc, s, f_sub, C(0x5dc8d2), 236, 22, 300, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"SETTINGS");
     txt(dc, s, f_sub, C(0x7d8ea6), PW - 440, 22, 400, 44, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, L"F12 or Esc closes  \x00b7  arrow keys work too");
     for (int r = 0; r < P_ROWS; r++) {
@@ -716,7 +717,7 @@ static void render_panel(void)
         int k = s_hover_row == P_CHIPS && s_hover_opt >= 0 ? s_hover_opt : s_chip_foc;
         _snwprintf(chint, 256, L"%s  %s", chips[k].hint, s_chip[k] ? L"(On: click to turn off.)" : L"(Off: click to turn on.)");
     }
-    const wchar_t *hint = s_hover_done ? L"Saves these settings in ee2k_renderer.ini and goes back to the game."
+    const wchar_t *hint = s_hover_done ? L"Saves these settings in " EEP_W(EEP_INI) L" and goes back to the game."
                                        : hr == P_CHIPS ? chint : rows[hr].hint;
     rrect(dc, s, 24, PH - 92, DONE_X - 40, 78, 10, C(0x0e1c30), C(0x22384f), (int)s);
     txt(dc, s, f_hint, C(0xb8c7dc), 38, PH - 84, DONE_X - 68, 64, DT_LEFT | DT_WORDBREAK, hint);

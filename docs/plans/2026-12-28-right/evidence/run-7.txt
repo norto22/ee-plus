@@ -1,0 +1,101 @@
+$ make check
+cwd: /home/norto22/bsl-projects/ee-improved
+exit: 0
+
+tools/ci/pierre.sh check
+python3 tools/ci/checks.py tree-check
+tree-check: ok
+python3 tools/ci/checks.py paths-check
+paths-check: ok
+python3 tools/ci/checks.py names-check
+names-check: ok
+python3 tools/ci/checks.py docs-check
+docs-check: ok
+python3 src/product.py stamp src/renderer/eeplus_renderer.def build/gen/eeplus_renderer.def
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers -std=gnu11 -Ibuild/gen -Isrc -Isrc -shared -o build/EEPlusDisplay.dll src/renderer/eeplus_renderer.c src/renderer/dd_main.c src/renderer/d3d_device.c src/renderer/text.c src/renderer/shadow.c src/renderer/msaa.c src/renderer/post.c src/renderer/panel.c src/renderer/matchinfo.c src/renderer/net.c src/renderer/lang.c src/renderer/graphs.c src/renderer/diag.c src/renderer/techtree.c src/renderer/discord.c src/renderer/gamemodes.c src/renderer/computer.c build/gen/eeplus_renderer.def \
+	-ld3d11 -ldxguid -lgdi32 -luser32 -lwinmm -lws2_32 -static-libgcc -s
+python3 src/product.py stamp src/launcher/launcher.manifest build/gen/launcher.manifest
+i686-w64-mingw32-windres -Ibuild/gen -Isrc -Isrc -Isrc/launcher src/launcher/launcher.rc -O coff -o build/gen/launcher.res
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -municode -std=gnu11 -Ibuild/gen -Isrc -Isrc -mwindows -o "build/EE Plus Launcher.exe" src/launcher/launcher.c build/gen/launcher.res \
+	-lgdi32 -luser32 -lole32 -loleaut32 -luuid -lshell32 -lwinhttp -static-libgcc -s
+touch build/launcher.done
+python3 tools/ci/package_test.py
+rules: Engineer, Barbed Wire and Pillbox available in random maps and multiplayer -> /work/src/build/package-test/data/rules/dbtechtree.dat
+written to /work/src/build/package-test/data/modes
+package-test: 100 files, all in package-manifest.txt
+make setup PKG="build/package-test/EE-Plus" SETUP="build/package-test/EE Plus Test Setup.exe"
+make[1]: Entering directory '/work/src'
+mkdir -p build/gen && python3 src/product.py nsh build/gen/product.nsh
+makensis -V2 "-DGEN=/work/src/build/gen" "-DPKG=/work/src/build/package-test/EE-Plus" "-DOUT=/work/src/build/package-test/EE Plus Test Setup.exe" src/setup/setup.nsi
+make[1]: Leaving directory '/work/src'
+python3 tools/ci/setup_check.py
+ok   install.ps1 -CheckOnly on clean it's a test: exit code 0
+ok   install.ps1 -CheckOnly on eeplus it's a test: exit code 0
+ok   install.ps1 -CheckOnly on revision-backup it's a test: exit code 2
+ok   install.ps1 on revision-backup it's a test: exit code 2
+ok   install.ps1 -CheckOnly on revision-dll it's a test: exit code 2
+ok   install.ps1 on revision-dll it's a test: exit code 2
+ok   install.ps1 -CheckOnly on revision-tools it's a test: exit code 2
+ok   install.ps1 on revision-tools it's a test: exit code 2
+ok   aoc.ps1 -CheckOnly on clean it's a test: exit code 0
+ok   aoc.ps1 -CheckOnly on eeplus it's a test: exit code 0
+ok   aoc.ps1 -CheckOnly on revision-backup it's a test: exit code 2
+ok   aoc.ps1 on revision-backup it's a test: exit code 2
+ok   aoc.ps1 -CheckOnly on revision-dll it's a test: exit code 2
+ok   aoc.ps1 on revision-dll it's a test: exit code 2
+ok   aoc.ps1 -CheckOnly on revision-tools it's a test: exit code 2
+ok   aoc.ps1 on revision-tools it's a test: exit code 2
+ok   aoc.ps1 -Uninstall -CheckOnly on both: exit code 1
+ok   Setup /S, Re-Vision in the Steam copy: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\Re-Vision in the Steam copy\steam games\Empire Earth (EE2K-backup). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup /S, one clean copy and one with Re-Vision: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\one clean copy and one with Re-Vision\neoee games\Empire Earth (EE2KDisplay.dll). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup's first two pages
+ok   Setup /S, Re-Vision in The Art of Conquest only: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\Re-Vision in The Art of Conquest only\steam games\Empire Earth - The Art of Conquest (EE2KDisplay.dll). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup /S, the tools folder in one of two copies: exit code 2, folders unchanged: True, log: Empire Earth Re-Vision is installed in Z:\work\src\build\scratch\setup\the tools folder in one of two copies\neoee games\Empire Earth (Empire-Earth-Re-Vision). Uninstall it first (or, if you have, delete what is left of it: Empire-Earth-Re-Vision), then run Setup again. Nothing was changed.
+ok   Setup's window refuses a folder with Re-Vision
+ok   Setup /S /CHECK, a clean Steam copy: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\a clean Steam copy\steam games\Empire Earth |  |  |
+ok   Setup /S /CHECK, a clean copy in a second Steam library: exit code 0, folders unchanged: True, log: Ready to install: no Empire Earth Re-Vision in the folders found: Z:\work\src\build\scratch\setup\a clean copy in a second Steam library\Bibliothèque Steam\steamapps\common\Empire Earth Gold Edition\Empire Earth |  |  |
+ok   Setup /S, no game at all: exit code 3, folders unchanged: True, log: Empire Earth was not found on this PC. Nothing was changed.
+setup-check: ok
+python3 tools/ci/verify_identical.py
+EE2KDisplay.dll .text     382996   382996  identical
+EE2KDisplay.dll .data       2076     2076  identical
+EE2KDisplay.dll .rdata    112316   112316  identical
+EE2KDisplay.dll .edata       147      147  identical
+EE2KDisplay.dll .idata      7000     7000  identical
+Re-Vision Launcher.exe .text     131940   131940  identical
+Re-Vision Launcher.exe .data       1244     1244  identical
+Re-Vision Launcher.exe .rdata     36788    36788  identical
+Re-Vision Launcher.exe .idata      6344     6344  identical
+launcher resource data 101: identical
+launcher resource font 102: only its own name differs
+launcher resource font 103: only its own name differs
+launcher resource font 104: only its own name differs
+launcher resource icon: the redrawn icon
+launcher resource icon group: the sizes of the redrawn icon
+launcher resource manifest: identical
+launcher resource version: only the version number differs
+verify-identical: the code and data are the same bytes
+EEP_DATS=tests/fixtures/dats python3 -m pytest -q -p no:cacheprovider tests/python
+....................................................                     [100%]
+52 passed in 4.27s
+python3 tools/ci/run_c_tests.py src/renderer/eeplus_renderer.c src/renderer/dd_main.c src/renderer/d3d_device.c src/renderer/text.c src/renderer/shadow.c src/renderer/msaa.c src/renderer/post.c src/renderer/panel.c src/renderer/matchinfo.c src/renderer/lang.c src/renderer/graphs.c src/renderer/diag.c src/renderer/techtree.c src/renderer/discord.c src/renderer/gamemodes.c src/renderer/computer.c
+test_launcher: 16 passed, 0 failed
+test_net: 13 passed, 0 failed
+python3 tools/ci/lint.py
+ruff: ok
+shellcheck: ok
+powershell: ok
+script_names: ok
+cppcheck: ok
+compiler: ok
+python3 tools/ci/prove_checks.py
+ok   the old name in a launcher text: make names-check fails: src/launcher/launcher.c:72: { L"Open Re-Vision when the game starts", L"On: starting \"Empire Earth.exe\" directly (GOG Galaxy, the game's own "
+ok   a file missing from the package list: make package-test fails: not in package-manifest.txt: files/EEPlusDisplay.dll
+ok   the ultrawide textures missing from the package list: make package-test fails: not in package-manifest.txt: files/Data/Textures/eeplw_civbuilder_back_1_1.sst
+ok   one expected value in a test: make test-python fails: FAILED tests/python/test_product.py::test_stamp_fills_in_names_and_keeps_line_ends
+ok   a misspelled texture in the launcher: make names-check fails: src/launcher/launcher.c asks for the texture "eepl_civbilder_back_*.sst", which the build scripts do not make
+ok   a misspelled folder in an install script: make names-check fails: eeplus_install.ps1 looks for "file-hd": not in the package (tools/ci/package-manifest.txt)
+ok   an unused import in a script: make lint fails: src/package.py:15:8: F401 [*] `json` imported but unused
+ok   an unused variable in the C code: make lint fails: src/launcher/launcher.c:1753: unreadVariable: Variable 'never_used' is assigned a value that is never used.
+ok   another registry path in an install script: make lint fails: src/installer/eeplus_install.ps1:271: registry path "Software\Other\Copies" is neither @EEP_REG_KEY@ (src/product.h) nor the game's
+prove-checks: ok

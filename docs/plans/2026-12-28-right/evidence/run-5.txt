@@ -1,0 +1,56 @@
+$ tools/ci/pierre.sh tree-check paths-check names-check docs-check all package-test verify-identical test lint
+cwd: /home/norto22/bsl-projects/ee-improved
+exit: 0
+
+python3 tools/ci/checks.py tree-check
+tree-check: ok
+python3 tools/ci/checks.py paths-check
+paths-check: ok
+python3 tools/ci/checks.py names-check
+names-check: ok
+python3 tools/ci/checks.py docs-check
+docs-check: ok
+python3 src/product.py stamp src/renderer/eeplus_renderer.def build/gen/eeplus_renderer.def
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -Wno-missing-field-initializers -std=gnu11 -Ibuild/gen -Isrc -Isrc -shared -o build/EEPlusDisplay.dll src/renderer/eeplus_renderer.c src/renderer/dd_main.c src/renderer/d3d_device.c src/renderer/text.c src/renderer/shadow.c src/renderer/msaa.c src/renderer/post.c src/renderer/panel.c src/renderer/matchinfo.c src/renderer/net.c src/renderer/lang.c src/renderer/graphs.c src/renderer/diag.c src/renderer/techtree.c src/renderer/discord.c src/renderer/gamemodes.c src/renderer/computer.c build/gen/eeplus_renderer.def \
+	-ld3d11 -ldxguid -lgdi32 -luser32 -lwinmm -lws2_32 -static-libgcc -s
+python3 src/product.py stamp src/launcher/launcher.manifest build/gen/launcher.manifest
+i686-w64-mingw32-windres -Ibuild/gen -Isrc -Isrc -Isrc/launcher src/launcher/launcher.rc -O coff -o build/gen/launcher.res
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -municode -std=gnu11 -Ibuild/gen -Isrc -Isrc -mwindows -o "build/EE Plus Launcher.exe" src/launcher/launcher.c build/gen/launcher.res \
+	-lgdi32 -luser32 -lole32 -loleaut32 -luuid -lshell32 -lwinhttp -static-libgcc -s
+touch build/launcher.done
+python3 tools/ci/package_test.py
+rules: Engineer, Barbed Wire and Pillbox available in random maps and multiplayer -> /work/src/build/package-test/data/rules/dbtechtree.dat
+written to /work/src/build/package-test/data/modes
+package-test: 100 files, all in package-manifest.txt
+python3 tools/ci/verify_identical.py
+EE2KDisplay.dll .text     382996   382996  identical
+EE2KDisplay.dll .data       2076     2076  identical
+EE2KDisplay.dll .rdata    112316   112316  identical
+EE2KDisplay.dll .edata       147      147  identical
+EE2KDisplay.dll .idata      7000     7000  identical
+Re-Vision Launcher.exe .text     131940   131940  identical
+Re-Vision Launcher.exe .data       1244     1244  identical
+Re-Vision Launcher.exe .rdata     36788    36788  identical
+Re-Vision Launcher.exe .idata      6344     6344  identical
+launcher resource data 101: identical
+launcher resource font 102: only its own name differs
+launcher resource font 103: only its own name differs
+launcher resource font 104: only its own name differs
+launcher resource icon: the redrawn icon
+launcher resource icon group: the sizes of the redrawn icon
+launcher resource manifest: identical
+launcher resource version: only the version number differs
+verify-identical: the code and data are the same bytes
+EEP_DATS=tests/fixtures/dats python3 -m pytest -q -p no:cacheprovider tests/python
+....................................................                     [100%]
+52 passed in 3.56s
+python3 tools/ci/run_c_tests.py src/renderer/eeplus_renderer.c src/renderer/dd_main.c src/renderer/d3d_device.c src/renderer/text.c src/renderer/shadow.c src/renderer/msaa.c src/renderer/post.c src/renderer/panel.c src/renderer/matchinfo.c src/renderer/lang.c src/renderer/graphs.c src/renderer/diag.c src/renderer/techtree.c src/renderer/discord.c src/renderer/gamemodes.c src/renderer/computer.c
+test_launcher: 16 passed, 0 failed
+test_net: 13 passed, 0 failed
+python3 tools/ci/lint.py
+ruff: ok
+shellcheck: ok
+powershell: ok
+script_names: ok
+cppcheck: ok
+compiler: ok

@@ -8,6 +8,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageFilter, ImageDraw
 
+from paths import need
+
 W, H = 2560, 1440
 _sr = {}
 
@@ -15,7 +17,7 @@ _sr = {}
 def _model(scale):
     if scale not in _sr:
         m = cv2.dnn_superres.DnnSuperResImpl_create()
-        m.readModel(f'/home/claude/tools/sr/FSRCNN_x{scale}.pb')
+        m.readModel(f'{need("EEP_SR_MODELS")}/FSRCNN_x{scale}.pb')
         m.setModel('fsrcnn', scale)
         _sr[scale] = m
     return _sr[scale]

@@ -1,5 +1,5 @@
 /*
- * EE2K Renderer stage 2 - DirectDraw 7 on Direct3D 11: the DirectDraw object, surfaces, pixel
+ * EE+ Renderer stage 2 - DirectDraw 7 on Direct3D 11: the DirectDraw object, surfaces, pixel
  * formats, the window and presenting. See d3d11_backend.h for the overview.
  */
 #include "d3d11_backend.h"
@@ -229,6 +229,7 @@ static void release_rt(void)
     { extern void mi_release(void); mi_release(); }
     { extern void mi_army_release(void); mi_army_release(); }
     { extern void mi_topbar_release(void); mi_topbar_release(); }
+    { extern void modes_release(void); modes_release(); }
     { extern void graphs_release(void); graphs_release(); }
     { extern void techtree_release(void); techtree_release(); }
     toast_release();
@@ -367,7 +368,7 @@ static int ensure_swapchain(HWND hwnd)
 {
     if (g_no_flip < 0) {
         char ini[MAX_PATH];
-        snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
         g_no_flip = !GetPrivateProfileIntA("Renderer", "FlipModel", 1, ini);
     }
     RECT rc;
@@ -695,6 +696,16 @@ static void surf_free_chain(Surf *s)
    2560 x 1440 (more at 4K): blurry. Its texture here is 4x as large, made with a Catmull-Rom filter (sharp
    edges, no blocks), with the colours a little stronger so the players' dots stand out from the land.
    Made again at most 8 times a second (the minimap changes slowly). */
+static int mm_dots(void)                                  /* [Renderer] MinimapDots=0: the dots smoothed like the rest */
+{
+    static int v = -1;
+    if (v < 0) {
+        char ini[MAX_PATH];
+        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
+        v = GetPrivateProfileIntA("Renderer", "MinimapDots", 1, ini) != 0;
+    }
+    return v;
+}
 static int minimap_upload(Surf *r)
 {
     enum { D = 512 };
@@ -707,14 +718,33 @@ static int minimap_upload(Surf *r)
     static float tmp[128 * D][4];
     static DWORD out[D * D];
     DWORD row[128];
+    static DWORD dot[64 * 64];                             /* 3.9.7: the players' dots of the 64 x 64 layer */
+    int ndot = 0;
     for (int y = 0; y < S; y++) {
         convert_row_to_bgra(r->fmt, r->mem + (size_t)y * r->pitch, row, S, r);
         for (int x = 0; x < S; x++) {
             DWORD c = row[x];
+            if (S == 64) {                                 /* a player's dot: opaque, a strong colour (or white); the forest
+                                                              and food dots stay soft like the land */
+                int a = c >> 24, cr = (int)(c >> 16 & 255), cg = (int)(c >> 8 & 255), cb = (int)(c & 255);
+                int mx = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb), mn = cr < cg ? (cr < cb ? cr : cb) : (cg < cb ? cg : cb);
+                dot[y * 64 + x] = a >= 250 && (mx - mn >= 140 || mn >= 230) ? (c | 0xff000000u) : 0;
+                if (dot[y * 64 + x]) { ndot++; c = 0x00000000u; }   /* the fog itself is smoothed without it */
+            }
             float b = (float)(c & 255), g = (float)(c >> 8 & 255), rr = (float)(c >> 16 & 255), a = (float)(c >> 24);
             float l = 0.299f * rr + 0.587f * g + 0.114f * b;                      /* +30% colour, a touch brighter */
             float *o = src[y * S + x];
             o[0] = (l + (b - l) * 1.3f) * 1.06f; o[1] = (l + (g - l) * 1.3f) * 1.06f; o[2] = (l + (rr - l) * 1.3f) * 1.06f; o[3] = a;
+        }
+    }
+    {   /* [Debug] MinimapDump=1: the game's own picture, every 10 s, to eeplus_minimap_<size>.raw (BGRA) */
+        static int dump = -1; static double last;
+        if (dump < 0) { char ini[MAX_PATH]; snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir); dump = GetPrivateProfileIntA("Debug", "MinimapDump", 0, ini); }
+        if (dump && now - last > 10000.0) {
+            char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "minimap_%d.raw", g_dir, S);
+            FILE *f = fopen(p, "wb");
+            if (f) { for (int y = 0; y < S; y++) { convert_row_to_bgra(r->fmt, r->mem + (size_t)y * r->pitch, row, S, r); fwrite(row, 4, S, f); } fclose(f); }
+            last = now;
         }
     }
     static float wt[2][8][4];
@@ -757,6 +787,24 @@ static int minimap_upload(Surf *r)
             out[oy * D + x] = (DWORD)v[3] << 24 | (DWORD)v[2] << 16 | (DWORD)v[1] << 8 | (DWORD)v[0];
         }
     }
+    if (S == 64 && ndot && mm_dots()) {                    /* 3.9.7: dots drawn sharp, a little larger, with a dark edge */
+        const int G = 1, E = 2;                            /* grow and edge, in texels of the 512 picture (8 per dot) */
+        for (int pass = 0; pass < 2; pass++)
+            for (int ty = 0; ty < 64; ty++)
+                for (int tx = 0; tx < 64; tx++) {
+                    DWORD c = dot[ty * 64 + tx];
+                    if (!c) continue;
+                    int m = pass ? G : G + E;
+                    int x0 = tx * K - m, y0 = ty * K - m, x1 = tx * K + K + m, y1 = ty * K + K + m;
+                    if (x0 < 0) x0 = 0;
+                    if (y0 < 0) y0 = 0;
+                    if (x1 > D) x1 = D;
+                    if (y1 > D) y1 = D;
+                    DWORD v = pass ? c : 0xe0000000u | (c >> 2 & 0x003f3f3fu);   /* the edge: the dot's colour, very dark */
+                    for (int y = y0; y < y1; y++)
+                        for (int x = x0; x < x1; x++) out[y * D + x] = v;
+                }
+    }
     if (!r->tex || r->tex_w != D) {
         SAFE_RELEASE(r->srv);
         SAFE_RELEASE(r->tex);
@@ -772,7 +820,7 @@ static int minimap_upload(Surf *r)
 }
 
 /* upload changed mip levels of a texture (level 0 owns the D3D11 texture) */
-/* 3.9: sharper buttons. EE2K\hd\<key>.rvt holds a 4x picture of one of the game's small textures
+/* 3.9: sharper buttons. EEPlus\hd\<key>.eept holds a 4x picture of one of the game's small textures
    (tools/gen_hdicons.py): the buildings' portraits and the command buttons, which the HD pack cannot
    enlarge because the interface addresses them by texel. The game keeps its own texture size (its
    coordinates are fractions of it); only the Direct3D 11 texture behind it is the bigger picture.
@@ -784,16 +832,16 @@ static void hd_load_index(void)
 {
     s_hd_n = 0;
     char ini[MAX_PATH], pat[MAX_PATH];
-    snprintf(ini, sizeof ini, "%s\\ee2k_renderer.ini", g_dir);
+    snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
     if (!GetPrivateProfileIntA("Renderer", "SharpButtons", 1, ini)) return;
-    snprintf(pat, sizeof pat, "%s\\EE2K\\hd\\*.rvt", g_dir);
+    snprintf(pat, sizeof pat, "%s\\" EEP_DIR "\\hd\\*" EEP_HD_EXT, g_dir);
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     int cap = 0;
     do {
         unsigned k;
-        if (sscanf(fd.cFileName, "%8x.rvt", &k) != 1) continue;
+        if (sscanf(fd.cFileName, "%8x" EEP_HD_EXT, &k) != 1) continue;
         if (s_hd_n == cap) { cap = cap ? cap * 2 : 64; unsigned *n = realloc(s_hd_keys, cap * sizeof *n); if (!n) break; s_hd_keys = n; }
         s_hd_keys[s_hd_n++] = k;
     } while (FindNextFileA(h, &fd));
@@ -818,12 +866,12 @@ static int hd_swap(Surf *r, const DWORD *px)
     unsigned k = hd_key(px, r->w, r->h);
     if (!bsearch(&k, s_hd_keys, s_hd_n, sizeof k, hd_cmp)) return 0;
     char p[MAX_PATH];
-    snprintf(p, sizeof p, "%s\\EE2K\\hd\\%08x.rvt", g_dir, k);
+    snprintf(p, sizeof p, "%s\\" EEP_DIR "\\hd\\%08x" EEP_HD_EXT, g_dir, k);
     FILE *f = fopen(p, "rb");
     if (!f) return 0;
     unsigned hdr[3] = { 0, 0, 0 };
     DWORD *big = NULL;
-    int ok = fread(hdr, 4, 3, f) == 3 && hdr[0] == 0x31545652u && hdr[1] >= (unsigned)r->w && hdr[2] >= (unsigned)r->h &&
+    int ok = fread(hdr, 4, 3, f) == 3 && hdr[0] == EEP_HD_MAGIC && hdr[1] >= (unsigned)r->w && hdr[2] >= (unsigned)r->h &&
              hdr[1] <= 1024 && hdr[2] <= 1024 && (big = malloc((size_t)hdr[1] * hdr[2] * 4)) &&
              fread(big, 4, (size_t)hdr[1] * hdr[2], f) == (size_t)hdr[1] * hdr[2];
     fclose(f);
@@ -1154,12 +1202,12 @@ int trace_blits_now(void)
 {
     return cfg.trace_blits && G.frames >= (DWORD)cfg.trace_blits && G.frames < (DWORD)cfg.trace_blits + 12;
 }
-/* debug: a file "ee2k_trace_now" next to the exe starts a 12-frame surface trace */
+/* debug: a file "eeplus_trace_now" next to the exe starts a 12-frame surface trace */
 static void trace_trigger(void)
 {
     static DWORD last;
     /* Ctrl+Shift+F12 in game: log the next 12 frames and save the first two as pictures
-       (for bug reports: ee2k_renderer.log and dump_tb_*.bmp next to the game) */
+       (for bug reports: eeplus_renderer.log and dump_tb_*.bmp next to the game) */
     if ((GetAsyncKeyState(VK_F12) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
         G.frames - last > 60) {
         last = G.frames;
@@ -1171,7 +1219,7 @@ static void trace_trigger(void)
     if (!cfg.debug || G.frames - last_file < 4) return;
     last_file = G.frames;
     char p[MAX_PATH];
-    snprintf(p, sizeof p, "%s\\ee2k_trace_now", g_dir);
+    snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "trace_now", g_dir);
     if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) { DeleteFileA(p); cfg.trace_blits = (int)G.frames + 1; ee_log("trace from frame %lu", G.frames + 1); }
 }
 #define TB(...) do { if (trace_blits_now()) ee_log(__VA_ARGS__); } while (0)
@@ -1424,6 +1472,7 @@ static HRESULT WINAPI s_Flip(IDirectDrawSurface7 *This, IDirectDrawSurface7 *tar
     }
     UNLOCK();
     { extern void mi_apply_pending(void); mi_apply_pending(); }   /* 3.2: a game-speed button */
+    { extern void modes_frame(void); modes_frame(); }             /* 3.9.8: Regicide */
     return DD_OK;
 }
 
@@ -2169,8 +2218,8 @@ static HRESULT WINAPI d_GetDeviceIdentifier(IDirectDraw7 *This, LPDDDEVICEIDENTI
     (void)This; (void)f;
     if (!id) return DDERR_INVALIDPARAMS;
     memset(id, 0, sizeof *id);
-    snprintf(id->szDriver, sizeof id->szDriver, "ee2k_d3d11.dll");
-    snprintf(id->szDescription, sizeof id->szDescription, "%s (EE2K Direct3D 11)", G.adapter[0] ? G.adapter : "Direct3D 11");
+    snprintf(id->szDriver, sizeof id->szDriver, EEP_FILE_PREFIX "d3d11.dll");
+    snprintf(id->szDescription, sizeof id->szDescription, "%s (" EEP_SHORT " Direct3D 11)", G.adapter[0] ? G.adapter : "Direct3D 11");
     id->liDriverVersion.QuadPart = 0x0006000E00000001LL;
     id->dwVendorId = G.vendor;
     id->dwDeviceId = G.device_id;
@@ -2205,7 +2254,7 @@ static HRESULT WINAPI my_DirectDrawCreateEx(GUID *guid, void **out, REFIID iid, 
     g_dd = dd;
     UNLOCK();
     *out = dd;
-    ee_log("DirectDrawCreateEx -> Re-Vision Direct3D 11 backend");
+    ee_log("DirectDrawCreateEx -> " EEP_NAME " Direct3D 11 backend");
     return DD_OK;
 }
 
@@ -2287,12 +2336,12 @@ int ee_patch_iat(HMODULE mod, const char *dll, const char *fn, void *repl)
     return iat_walk(mod, dll, fn, repl);
 }
 
-int ee2k_d3d11_available(void)
+int eeplus_d3d11_available(void)
 {
     return backend_init();
 }
 
-void ee2k_d3d11_patch_imports(HMODULE base)
+void eeplus_d3d11_patch_imports(HMODULE base)
 {
     int n = iat_walk(base, "DDRAW.dll", "DirectDrawCreateEx", (void *)my_DirectDrawCreateEx) +
             iat_walk(base, "DDRAW.dll", "DirectDrawEnumerateA", (void *)my_DirectDrawEnumerateA) +
