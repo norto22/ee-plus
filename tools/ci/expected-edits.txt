@@ -136,12 +136,22 @@
 +python3 src/tools/make_modes.py $D/modes "$EEP_GAME/Data/Random Map Scripts/Common"
 +python3 src/tools/gen_hdicons.py $D/buttons $D/hd
 +```
-@@ -62,0 +77,10 @@
+@@ -62,0 +77,20 @@
 +4. `make package setup DATA=out/data`, or without the tools: `tools/ci/pierre.sh package setup DATA=out/data`. The result is `build/EE Plus Setup.exe`.
 +
 +## Changing the version or a name
 +
 +The version: `src/version.h` and the README's title (`make docs-check` compares them). A name: its value in `src/product.h`, and the files that carry it in their own name.
++
++## Releases
++
++Every pull request into `main` is a release:
++
++1. Set the new version in `src/version.h` and in the README's title.
++2. Open the pull request with the version as its title, `v` and three numbers and nothing else: `v1.0.0`. Its description is the release's description, so write it for players.
++3. Merge it. GitHub then makes the tag and the release from the title and the description.
++
++`tools/ci/release.sh` checks the title and the description while the pull request is open, and again before it releases. GitHub adds the source to a release; `EE Plus Setup.exe` has to be added by hand, because building it needs the game's own files.
 +
 +## Testing with the game
 +
@@ -1205,6 +1215,7 @@
 +import eedis as g  # noqa: E402
 +
 ### .editorconfig: new
+### .github/workflows/release.yml: new
 ### Makefile: new
 ### docs/AUDIT.md: new
 ### src/package.py: new
@@ -1237,6 +1248,7 @@
 ### tests/python/test_data_tools.py: new
 ### tests/python/test_package.py: new
 ### tests/python/test_product.py: new
+### tests/python/test_release.py: new
 ### tests/python/test_verify.py: new
 ### tools/ci/Dockerfile: new
 ### tools/ci/allowed-duplicates.txt: new
@@ -1250,6 +1262,7 @@
 ### tools/ci/package_test.py: new
 ### tools/ci/pierre.sh: new
 ### tools/ci/prove_checks.py: new
+### tools/ci/release.sh: new
 ### tools/ci/ruff.toml: new
 ### tools/ci/run_c_tests.py: new
 ### tools/ci/setup_check.py: new
