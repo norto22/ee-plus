@@ -15,11 +15,11 @@
  * computer players' moves itself, so all of them need the same values. The game's own values are kept and
  * put back as soon as the match runs (and before any other match starts). */
 #include "d3d11_backend.h"
+#include "game.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
-void techtree_age_name(int e, wchar_t *out, int n);
 
 #define CP_TABLE 0x8cfa80
 #define CP_REC   0x38
@@ -57,16 +57,21 @@ static const Tune TUNE[] = {
 
 static DWORD s_orig[NT];
 static int s_ok = -1, s_on;
-int net_role(void);
+
+/* empty table (the game has not read dbcpbehavior.dat yet): the first ID is 0 */
+static int loaded(void) { return *(int *)(CP_TABLE + CP_REC * 28 + 4) == 28 && *(int *)(CP_TABLE + CP_REC * 28 + 0x10) > 0; }
 
 static int table_ok(void)
 {
     if (s_ok >= 0) return s_ok;
-    s_ok = 0;
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery((void *)CP_TABLE, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
-    if ((BYTE *)mi.BaseAddress + mi.RegionSize < (BYTE *)(CP_TABLE + CP_REC * CP_N)) return 0;
+    if (!ee_readable((void *)CP_TABLE, CP_REC * CP_N)) return 0;
+    if (!loaded()) {                              /* the game has not read its file yet: asked again next time */
+        int id = *(int *)(CP_TABLE + CP_REC * 28 + 4);
+        if (id && id != 28) { s_ok = 0; ee_log("computer players: not this game build, left as they are"); }
+        return 0;
+    }
     /* this game build: the records sit at their IDs */
+    s_ok = 0;
     static const int check[] = { 1, 6, 14, 15, 26, 27, 28, 43, 97, 100 };
     for (size_t i = 0; i < sizeof check / sizeof check[0]; i++)
         if (*(int *)(CP_TABLE + CP_REC * check[i] + 4) != check[i]) { ee_log("computer players: not this game build, left as they are"); return 0; }
@@ -75,19 +80,14 @@ static int table_ok(void)
 }
 static DWORD *slot(int i) { return (DWORD *)(CP_TABLE + CP_REC * TUNE[i].id + TUNE[i].at); }
 
-/* empty table (the game has not read dbcpbehavior.dat yet): the first ID is 0 */
-static int loaded(void) { return *(int *)(CP_TABLE + CP_REC * 28 + 4) == 28 && *(int *)(CP_TABLE + CP_REC * 28 + 0x10) > 0; }
-
 static void put_back(void)
 {
     if (!s_on) return;
     for (int i = 0; i < NT; i++) *slot(i) = s_orig[i];
     s_on = 0;
     for (int p = 1; p < 9; p++) {                 /* what the computer players took (log) */
-        BYTE *pl = *(BYTE **)(0x918374 + 4 * p);
-        MEMORY_BASIC_INFORMATION mi;
-        if (!pl || !VirtualQuery(pl + 0xd58, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) continue;
-        if ((BYTE *)mi.BaseAddress + mi.RegionSize < pl + 0xe08) continue;
+        BYTE *pl = *(BYTE **)(EE_PLAYERS + 4 * p);
+        if (!pl || !ee_readable(pl + 0xd58, 0xe20 - 0xd58)) continue;
         if (*(unsigned *)(pl + 0xd58) > 1000 || *(unsigned *)(pl + 0xe04) > 10000) continue;       /* not a computer player */
         ee_log("computer players: player %d: ages every %d-%d min, research every %d s, heroes per group %d, town center after %d min", p,
                *(int *)(pl + 0xd5c), *(int *)(pl + 0xd58), *(int *)(pl + 0xe04), *(int *)(pl + 0xd7c), *(int *)(pl + 0xe1c));
@@ -98,7 +98,7 @@ static void put_back(void)
 /* gamemodes.c: Start was pressed on the game setup screen (single player random map: sp = 1) */
 void cp_match_starts(int sp, int mode)
 {
-    if (!table_ok() || !loaded()) return;
+    if (!table_ok()) return;
     put_back();
     if (!sp) return;
     char ini[MAX_PATH];
@@ -118,12 +118,6 @@ void cp_match_starts(int sp, int mode)
            mode, NT, TUNE[0].iv, TUNE[1].iv, s_orig[0], s_orig[1]);
 }
 
-static int rd(const void *p, size_t n)
-{
-    MEMORY_BASIC_INFORMATION mi;
-    if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
-    return (const BYTE *)mi.BaseAddress + mi.RegionSize >= (const BYTE *)p + n;
-}
 /* [Debug] CpWatch=1: every game minute, what each player has (tests of the computer players) */
 static void watch(void)
 {
@@ -131,27 +125,27 @@ static void watch(void)
     static double last;
     if (on < 0) { char ini[MAX_PATH]; snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir); on = GetPrivateProfileIntA("Debug", "CpWatch", 0, ini); }
     if (!on) return;
-    BYTE *w = *(BYTE **)0x919774;
-    if (!rd(w, 0x98)) return;
+    BYTE *w = *(BYTE **)EE_WORLD;
+    if (!ee_readable(w, 0x98)) return;
     double ms = *(float *)(w + 0x94);
     if (ms < last) last = 0;
     if (ms - last < 60000.0) return;
     last = ms;
     for (int p = 1; p < 9; p++) {
-        BYTE *pl = rd((void *)(0x918374 + 4 * p), 4) ? *(BYTE **)(0x918374 + 4 * p) : NULL;
-        if (!pl || !rd(pl + 0x450, 4) || !rd(pl + 0x4a8, 0x200)) continue;
+        BYTE *pl = ee_readable((void *)(EE_PLAYERS + 4 * p), 4) ? *(BYTE **)(EE_PLAYERS + 4 * p) : NULL;
+        if (!pl || !ee_readable(pl + 0x450, 4) || !ee_readable(pl + 0x4a8, 0x200)) continue;
         int cit = 0, units = 0, cap = 0, tc = 0, set = 0, house = 0, g = 0;
         for (BYTE *e = *(BYTE **)(pl + 0x450); e && g < 20000; e = *(BYTE **)(e + 0x0c), g++) {
-            if (!rd(e, 0x40)) break;
+            if (!ee_readable(e, 0x40)) break;
             BYTE *u = *(BYTE **)(e + 0x30), *t = *(BYTE **)(e + 0x2c);
-            if (!u || !*(DWORD *)(e + 0x14) || !rd(t + 0x4b4, 8)) continue;
+            if (!u || !*(DWORD *)(e + 0x14) || !ee_readable(t + 0x4b4, 8)) continue;
             int fam = *(int *)(t + 0x4b4), id = *(int *)(t + 0x4b8);
             units++;
             if (fam == 6 || fam == 0x16) cit++;
             if (id == 41) cap++; else if (id == 35) tc++; else if (id == 43) set++; else if (id == 37) house++;
         }
-        int ages = rd(pl + 0x4a8 + 24 * 12 + 0x28, 4) ? *(int *)(pl + 0x4a8 + 24 * 12 + 0x28) : -1;   /* statistic 12: the age */
-        int *res = rd(pl + 0xaf8, 20) ? (int *)(pl + 0xaf8) : NULL;
+        int ages = ee_readable(pl + 0x4a8 + 24 * 12 + 0x28, 4) ? *(int *)(pl + 0x4a8 + 24 * 12 + 0x28) : -1;   /* statistic 12: the age */
+        int *res = ee_readable(pl + 0xaf8, 20) ? (int *)(pl + 0xaf8) : NULL;
         ee_log("cpwatch %.0f min: player %d: %d units, %d citizens, capitol %d, town centers %d, settlements %d, houses %d, "
                "age %d, food %d wood %d stone %d gold %d iron %d", ms / 60000, p, units, cit, cap, tc, set, house, ages,
                res ? res[0] : -1, res ? res[1] : -1, res ? res[2] : -1, res ? res[3] : -1, res ? res[4] : -1);
@@ -174,7 +168,7 @@ static int chat_ok(void)
     snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
     if (!GetPrivateProfileIntA("Computer", "Chat", 1, ini)) return 0;
     static const BYTE head[8] = { 0x55, 0x8b, 0xec, 0x53, 0x56, 0x57, 0x6a, 0x3c };
-    if (!rd((void *)0x661e91, 8) || memcmp((void *)0x661e91, head, 8) || !rd((void *)0x91977c, 4) || !rd((void *)0x917bb8, 4)) {
+    if (!ee_readable((void *)0x661e91, 8) || memcmp((void *)0x661e91, head, 8) || !ee_readable((void *)0x91977c, 4) || !ee_readable((void *)0x917bb8, 4)) {
         ee_log("computer players: chat off (another game build)");
         return 0;
     }
@@ -185,10 +179,10 @@ static int chat_ok(void)
 }
 static void say(BYTE *pl, const char *text)
 {
-    if (!chat_ok() || !rd(pl + 0x438, 12) || !rd(pl + 0x24, 0x14)) return;
+    if (!chat_ok() || !ee_readable(pl + 0x438, 12) || !ee_readable(pl + 0x24, 0x14)) return;
     void *ui = *(void **)0x91977c;
     BYTE *g = *(BYTE **)0x917bb8;
-    if (!ui || !rd(g + 0x2cc, 4)) return;
+    if (!ui || !ee_readable(g + 0x2cc, 4)) return;
     HMODULE lle = GetModuleHandleA("Low-Level Engine.dll");
     ws_ctor_fn ctor = (ws_ctor_fn)GetProcAddress(lle, "??0UWideString@@QAE@PBD@Z");
     ws_dtor_fn dtor = (ws_dtor_fn)GetProcAddress(lle, "??1UWideString@@UAE@XZ");
@@ -200,10 +194,10 @@ static void say(BYTE *pl, const char *text)
     ee_log("computer players: player %d says \"%s\"", *(int *)(pl + 0x45c), text);
 }
 
-static int stat(BYTE *pl, int k) { return rd(pl + 0x4a8 + 24 * k + 0x28, 4) ? *(int *)(pl + 0x4a8 + 24 * k + 0x28) : 0; }
+static int stat(BYTE *pl, int k) { return ee_readable(pl + 0x4a8 + 24 * k + 0x28, 4) ? *(int *)(pl + 0x4a8 + 24 * k + 0x28) : 0; }
 static int is_cp(BYTE *pl)
 {
-    if (!rd(pl + 0xd58, 0xb0)) return 0;
+    if (!ee_readable(pl + 0xd58, 0xb0)) return 0;
     unsigned a = *(unsigned *)(pl + 0xd58), b = *(unsigned *)(pl + 0xd5c), r = *(unsigned *)(pl + 0xe04);
     return a && a < 1000 && b && b < 1000 && r && r < 10000;
 }
@@ -216,15 +210,15 @@ static void chat_events(double ms)
     if (ms < last - 1000.0) memset(s_cp, 0, sizeof s_cp);         /* a new match */
     if (ms - last < 2000.0 && ms >= last) return;
     last = ms;
-    int me = *(int *)0x918e84;
+    int me = *(int *)EE_ME;
     for (int p = 1; p < 9; p++) {
-        BYTE *pl = rd((void *)(0x918374 + 4 * p), 4) ? *(BYTE **)(0x918374 + 4 * p) : NULL;
-        if (!pl || p == me || !rd(pl, 0xb10) || !is_cp(pl)) continue;
+        BYTE *pl = ee_readable((void *)(EE_PLAYERS + 4 * p), 4) ? *(BYTE **)(EE_PLAYERS + 4 * p) : NULL;
+        if (!pl || p == me || !ee_readable(pl, 0xb10) || !is_cp(pl)) continue;
         int age = stat(pl, 12), blost = stat(pl, 1), razed = stat(pl, 2), cap = 0, g = 0, units = 0;
         for (BYTE *e = *(BYTE **)(pl + 0x450); e && g < 20000; e = *(BYTE **)(e + 0x0c), g++) {
-            if (!rd(e, 0x40)) break;
+            if (!ee_readable(e, 0x40)) break;
             BYTE *t = *(BYTE **)(e + 0x2c);
-            if (!*(BYTE **)(e + 0x30) || !*(DWORD *)(e + 0x14) || !rd(t + 0x4b8, 4)) continue;
+            if (!*(BYTE **)(e + 0x30) || !*(DWORD *)(e + 0x14) || !ee_readable(t + 0x4b8, 4)) continue;
             units++;
             if (*(int *)(t + 0x4b8) == 41) cap++;
         }
@@ -267,10 +261,11 @@ static void chat_events(double ms)
                                              "Surrender now, while you still can." };
             line = pick(L, 3);
         }
+        int fell = cap < s_cp[p].capitol;                             /* before the new count replaces the old one */
         s_cp[p].age = age; s_cp[p].capitol = cap; s_cp[p].razed = razed;
         if (ms - s_cp[p].t_blost > 90000.0) { s_cp[p].blost = blost; s_cp[p].t_blost = ms; }
         if (line) {
-            if (quiet && !strstr(line, "Age") && !s_cp[p].out && cap >= s_cp[p].capitol) continue;
+            if (quiet && !strstr(line, "Age") && !s_cp[p].out && !fell) continue;
             say(pl, line);
             s_cp[p].t_line = ms;
             s_cp[p].blost = blost; s_cp[p].t_blost = ms;
@@ -286,8 +281,6 @@ static void chat_events(double ms)
      it - so allied computer players come to defend him; one every 40 s at most;
    - a chat line from an ally when it answers a flare;
    - asking an ally for resources in the chat ("send wood", "need 300 gold"): it sends some if it can spare them. */
-int mi_last_attack(float p[3], double *t);
-double ee_now(void);
 typedef void (__attribute__((thiscall)) *flare_ctor_fn)(void *, float *);
 typedef void (__attribute__((thiscall)) *handler_fn)(void *);
 typedef void (__attribute__((thiscall)) *sdtor_fn)(void *, int);
@@ -296,20 +289,20 @@ static handler_fn o_flare, o_chat;
 static int s_hooks = -1;
 static double s_said[9];                 /* game ms of each ally's last answer */
 
-static BYTE *player(int p) { return p > 0 && p < 9 && rd((void *)(0x918374 + 4 * p), 4) ? *(BYTE **)(0x918374 + 4 * p) : NULL; }
-static double game_ms(void) { BYTE *w = *(BYTE **)0x919774; return rd(w, 0x98) ? *(float *)(w + 0x94) : 0; }
-static int single(void) { return net_role() == 0; }
+static BYTE *player(int p) { return p > 0 && p < 9 && ee_readable((void *)(EE_PLAYERS + 4 * p), 4) ? *(BYTE **)(EE_PLAYERS + 4 * p) : NULL; }
+static double game_ms(void) { BYTE *w = *(BYTE **)EE_WORLD; return ee_readable(w, 0x98) ? *(float *)(w + 0x94) : 0; }
+static int single(void) { return net_role() == 0; }        /* certain, not "nothing seen": what follows changes the game */
 /* this player's allies that are computer players */
 static int allies(BYTE **out)
 {
-    int me = *(int *)0x918e84, n = 0;
+    int me = *(int *)EE_ME, n = 0;
     BYTE *mp = player(me);
-    if (!mp || !rd(mp + 0x884, 12)) return 0;
+    if (!mp || !ee_readable(mp + 0x884, 12)) return 0;
     BYTE **b = *(BYTE ***)(mp + 0x888), **e = *(BYTE ***)(mp + 0x88c);
-    if (!b || e < b || e - b > 16 || !rd(b, (size_t)(e - b) * 4)) return 0;
+    if (!b || e < b || e - b > 16 || !ee_readable(b, (size_t)(e - b) * 4)) return 0;
     static int logged;
     if (logged < 3) { logged++; ee_log("computer players: %d players in this player's alliance list", (int)(e - b)); }
-    for (; b < e; b++) if (*b && *b != mp && rd(*b, 0xb10) && is_cp(*b) && !(*b)[0x467]) out[n++] = *b;
+    for (; b < e; b++) if (*b && *b != mp && ee_readable(*b, 0xb10) && is_cp(*b) && !(*b)[0x467]) out[n++] = *b;
     return n;
 }
 static void ally_says(BYTE *pl, const char *const *lines, int n)
@@ -324,7 +317,7 @@ static void ally_says(BYTE *pl, const char *const *lines, int n)
 static void __attribute__((thiscall)) my_flare(void *msg)
 {
     o_flare(msg);
-    int me = *(int *)0x918e84;
+    int me = *(int *)EE_ME;
     BYTE *mp = player(me), *al[16];
     if (!single() || !mp || ((BYTE *)msg)[0xa] != mp[0x464]) return;
     int n = allies(al);
@@ -335,7 +328,7 @@ static void __attribute__((thiscall)) my_flare(void *msg)
 /* a flare at p (tiles), from this player, through the game's own handler (only on this PC) */
 static void send_flare(float x, float y)
 {
-    int me = *(int *)0x918e84;
+    int me = *(int *)EE_ME;
     BYTE *mp = player(me);
     if (!mp || !o_flare) return;
     BYTE *msg = ((new_fn)0x683718)(0x18);
@@ -388,11 +381,11 @@ static void resource_request(const char *text)
     int na = allies(al);
     BYTE *best = NULL;
     for (int i = 0; i < na; i++)
-        if (rd(al[i] + 0xaf8, 20) && (!best || ((int *)(al[i] + 0xaf8))[r] > ((int *)(best + 0xaf8))[r])) best = al[i];
+        if (ee_readable(al[i] + 0xaf8, 20) && (!best || ((int *)(al[i] + 0xaf8))[r] > ((int *)(best + 0xaf8))[r])) best = al[i];
     if (!best) return;
-    int me = *(int *)0x918e84;
+    int me = *(int *)EE_ME;
     BYTE *mp = player(me);
-    if (!mp || !rd(mp + 0xaf8, 20)) return;
+    if (!mp || !ee_readable(mp + 0xaf8, 20)) return;
     int p = *(int *)(best + 0x45c);
     static double last[9][5];
     double ms = game_ms();
@@ -416,18 +409,18 @@ static void resource_request(const char *text)
 static void __attribute__((thiscall)) my_chat(void *msg)
 {
     o_chat(msg);
-    int me = *(int *)0x918e84;
+    int me = *(int *)EE_ME;
     BYTE *mp = player(me);
     if (!single() || !mp || ((BYTE *)msg)[0xa] != mp[0x464]) return;
     HMODULE lle = GetModuleHandleA("Low-Level Engine.dll");
     ws_cstr_fn cstr = lle ? (ws_cstr_fn)GetProcAddress(lle, "??BUWideString@@QBEPBDXZ") : NULL;
     const char *t = cstr ? cstr((BYTE *)msg + 0x10) : NULL;
-    if (t && rd(t, 1)) { ee_log("computer players: chat \"%.80s\"", t); resource_request(t); }
+    if (t && ee_readable(t, 1)) { resource_request(t); }      /* the text stays out of the log */
 }
 static int patch_slot(DWORD at, DWORD expect, void *repl, handler_fn *orig)
 {
     DWORD old;
-    if (!rd((void *)at, 4) || *(DWORD *)at != expect || !VirtualProtect((void *)at, 4, PAGE_READWRITE, &old)) return 0;
+    if (!ee_readable((void *)at, 4) || *(DWORD *)at != expect || !VirtualProtect((void *)at, 4, PAGE_READWRITE, &old)) return 0;
     *orig = *(handler_fn *)at;
     *(void **)at = repl;
     VirtualProtect((void *)at, 4, old, &old);
@@ -441,7 +434,7 @@ static void hooks(void)
     snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
     if (!GetPrivateProfileIntA("Computer", "Allies", 1, ini)) return;
     static const BYTE fl[3] = { 0x55, 0x8b, 0xec };
-    if (!rd((void *)0x659ca2, 4) || *(BYTE *)0x659ca2 != 0x8b || !rd((void *)0x4bd6db, 3) || memcmp((void *)0x4bd6db, fl, 3)) {
+    if (!ee_readable((void *)0x659ca2, 4) || *(BYTE *)0x659ca2 != 0x8b || !ee_readable((void *)0x4bd6db, 3) || memcmp((void *)0x4bd6db, fl, 3)) {
         ee_log("computer players: allies off (another game build)");
         return;
     }
@@ -455,11 +448,12 @@ void cp_frame(int in_match)
     static int frames;
     if (in_match) {
         watch();
-        BYTE *w = *(BYTE **)0x919774;
-        if (rd(w, 0x98)) chat_events(*(float *)(w + 0x94));
+        BYTE *w = *(BYTE **)EE_WORLD;
+        if (ee_readable(w, 0x98)) chat_events(*(float *)(w + 0x94));
         hooks();
         if ((s_hooks & 1) && single()) defend_me();
     }
     if (!s_on) { frames = 0; return; }
+    if (net_role() > 0) { put_back(); return; }                     /* a network game: every PC needs the game's own values */
     if (in_match && ++frames > 60) put_back();
 }

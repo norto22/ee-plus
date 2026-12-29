@@ -8,6 +8,7 @@
 #include <stddef.h>
 
 Backend G;
+unsigned g_target_gen = 1;
 double g_tm[8];
 long g_cnt[8];
 double ee_now(void)
@@ -168,6 +169,55 @@ void convert_row_from_bgra(int fmt, const DWORD *src, BYTE *dst, int n)
 }
 
 /* ================================================================== Direct3D 11 setup */
+static HRESULT make_device(D3D_DRIVER_TYPE type, ID3D11Device **dev, D3D_FEATURE_LEVEL *fl, ID3D11DeviceContext **ctx)
+{
+    const D3D_FEATURE_LEVEL want[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
+    return D3D11CreateDevice(NULL, type, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, want, 3, D3D11_SDK_VERSION, dev, fl, ctx);
+}
+
+/* what every device needs: its graphics card's name, its factory and the shaders */
+static int set_up_device(void)
+{
+    IDXGIDevice *xd = NULL;
+    IDXGIAdapter *ad = NULL;
+    if (SUCCEEDED(ID3D11Device_QueryInterface(G.dev, &IID_IDXGIDevice, (void **)&xd)) &&
+        SUCCEEDED(IDXGIDevice_GetAdapter(xd, &ad))) {
+        DXGI_ADAPTER_DESC d;
+        if (SUCCEEDED(IDXGIAdapter_GetDesc(ad, &d))) {
+            WideCharToMultiByte(CP_ACP, 0, d.Description, -1, G.adapter, sizeof G.adapter - 1, NULL, NULL);
+            G.vendor = d.VendorId; G.device_id = d.DeviceId; G.vram = d.DedicatedVideoMemory;
+        }
+        IDXGIAdapter_GetParent(ad, &IID_IDXGIFactory, (void **)&G.factory);
+    }
+    SAFE_RELEASE(ad);
+    SAFE_RELEASE(xd);
+    if (!G.factory) { ee_log("no DXGI factory"); return 0; }
+    if (!device_shaders_init()) { ee_log("shader set-up failed"); return 0; }
+    return 1;
+}
+
+/* the graphics card was reset (driver update, driver hang, a laptop changing cards): backend_present makes a new device */
+static struct { int on, said; double since, next; } s_lost;
+static int device_failed(HRESULT hr, const char *where)
+{
+    static const struct { HRESULT hr; const char *what; } why[] = {
+        { DXGI_ERROR_DEVICE_HUNG, "the card stopped responding" }, { DXGI_ERROR_DEVICE_REMOVED, "the card was removed or its driver updated" },
+        { DXGI_ERROR_DEVICE_RESET, "the card was reset" }, { DXGI_ERROR_DRIVER_INTERNAL_ERROR, "an error in the driver" } };
+    if (s_lost.on) return 1;
+    HRESULT reason = ID3D11Device_GetDeviceRemovedReason(G.dev);
+    if (SUCCEEDED(reason)) {                  /* the device says it is fine: only Present's own codes count */
+        if (hr != DXGI_ERROR_DEVICE_REMOVED && hr != DXGI_ERROR_DEVICE_RESET) return 0;
+        reason = hr;
+    }
+    const char *what = "unknown reason";
+    for (size_t i = 0; i < sizeof why / sizeof why[0]; i++) if (why[i].hr == reason) what = why[i].what;
+    ee_log("graphics device lost at %s (%08lx), reason %08lx: %s - making a new one", where, hr, reason, what);
+    memset(&s_lost, 0, sizeof s_lost);
+    s_lost.on = 1;
+    s_lost.since = s_lost.next = ee_now();
+    return 1;
+}
+
 static void pick_monitor(HWND hwnd)
 {
     MONITORINFO mi = { sizeof mi };
@@ -188,30 +238,13 @@ int backend_init(void)
         BOOL (WINAPI *aware)(void) = u ? (void *)GetProcAddress(u, "SetProcessDPIAware") : NULL;
         if (aware) aware();
     }
-    D3D_FEATURE_LEVEL want[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
-    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, flags, want, 3, D3D11_SDK_VERSION,
-                                   &G.dev, &G.fl, &G.ctx);
+    HRESULT hr = make_device(D3D_DRIVER_TYPE_HARDWARE, &G.dev, &G.fl, &G.ctx);
     if (FAILED(hr)) {
         ee_log("D3D11 hardware device failed (%08lx), trying WARP", hr);
-        hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, flags, want, 3, D3D11_SDK_VERSION, &G.dev, &G.fl, &G.ctx);
+        hr = make_device(D3D_DRIVER_TYPE_WARP, &G.dev, &G.fl, &G.ctx);
     }
     if (FAILED(hr)) { ee_log("D3D11CreateDevice failed (%08lx): using the classic path", hr); return 0; }
-    IDXGIDevice *xd = NULL;
-    IDXGIAdapter *ad = NULL;
-    if (SUCCEEDED(ID3D11Device_QueryInterface(G.dev, &IID_IDXGIDevice, (void **)&xd)) &&
-        SUCCEEDED(IDXGIDevice_GetAdapter(xd, &ad))) {
-        DXGI_ADAPTER_DESC d;
-        if (SUCCEEDED(IDXGIAdapter_GetDesc(ad, &d))) {
-            WideCharToMultiByte(CP_ACP, 0, d.Description, -1, G.adapter, sizeof G.adapter - 1, NULL, NULL);
-            G.vendor = d.VendorId; G.device_id = d.DeviceId; G.vram = d.DedicatedVideoMemory;
-        }
-        IDXGIAdapter_GetParent(ad, &IID_IDXGIFactory, (void **)&G.factory);
-    }
-    SAFE_RELEASE(ad);
-    SAFE_RELEASE(xd);
-    if (!G.factory) { ee_log("no DXGI factory"); return 0; }
-    if (!device_shaders_init()) { ee_log("shader set-up failed: using the classic path"); return 0; }
+    if (!set_up_device()) { ee_log("using the classic path"); return 0; }
     pick_monitor(NULL);
     G.ready = 1;
     ee_log("Direct3D 11 backend ready: %s (feature level %x, %u MB)", G.adapter, G.fl, (unsigned)(G.vram >> 20));
@@ -226,12 +259,12 @@ static void release_rt(void)
     SAFE_RELEASE(G.dsv); SAFE_RELEASE(G.ds); SAFE_RELEASE(G.staging);
     fps_release();
     panel_release();
-    { extern void mi_release(void); mi_release(); }
-    { extern void mi_army_release(void); mi_army_release(); }
-    { extern void mi_topbar_release(void); mi_topbar_release(); }
-    { extern void modes_release(void); modes_release(); }
-    { extern void graphs_release(void); graphs_release(); }
-    { extern void techtree_release(void); techtree_release(); }
+    mi_release();
+    mi_army_release();
+    mi_topbar_release();
+    modes_release();
+    graphs_release();
+    techtree_release();
     toast_release();
     shadow_release();
     msaa_release();
@@ -243,6 +276,7 @@ int backend_set_mode(DDraw *dd, int w, int h)
     (void)dd;
     if (w <= 0 || h <= 0) return 0;
     if (G.rt && G.rt_w == w && G.rt_h == h) return 1;
+    if (s_lost.on) { release_rt(); G.rt_w = w; G.rt_h = h; return 1; }                /* the new device makes them */
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 0, NULL, NULL);
     release_rt();
     D3D11_TEXTURE2D_DESC td = { (UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
@@ -257,7 +291,13 @@ int backend_set_mode(DDraw *dd, int w, int h)
                                  D3D11_BIND_DEPTH_STENCIL, 0, 0 };
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateTexture2D(G.dev, &dd2, NULL, &G.ds);
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateDepthStencilView(G.dev, (ID3D11Resource *)G.ds, NULL, &G.dsv);
-    if (FAILED(hr)) { ee_log("render target %dx%d failed (%08lx)", w, h, hr); release_rt(); return 0; }
+    if (FAILED(hr)) {
+        ee_log("render target %dx%d failed (%08lx)", w, h, hr);
+        release_rt();
+        if (!device_failed(hr, "the render target")) return 0;
+        G.rt_w = w; G.rt_h = h;
+        return 1;
+    }
     G.rt_w = w; G.rt_h = h;
     msaa_set_mode(w, h);                     /* before the shadow targets: they share its sample count */
     shadow_set_mode(w, h);
@@ -295,8 +335,16 @@ static void window_rect(HWND hwnd)
     s_win.right = s_win.left + ow; s_win.bottom = s_win.top + oh;
 }
 
+/* each window keeps its own window procedure, as a property: the game may change windows and come back to one */
+#define OLD_PROC EEP_FILE_PREFIX "old_window_procedure"
 static LRESULT CALLBACK sub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
+    WNDPROC old_proc = (WNDPROC)GetPropA(h, OLD_PROC);
+    if (!old_proc) old_proc = DefWindowProcA;
+    if (m == WM_NCDESTROY) {
+        RemovePropA(h, OLD_PROC);
+        if (G.sub_hwnd == h) G.sub_hwnd = NULL;
+    }
     if (cfg.window && G.sub_hwnd == h) {
         if (m == WM_WINDOWPOSCHANGING && !IsIconic(h)) {
             WINDOWPOS *p = (WINDOWPOS *)lp;
@@ -315,7 +363,7 @@ static LRESULT CALLBACK sub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         } else if (m == WM_STYLECHANGING && wp == (WPARAM)GWL_EXSTYLE) {
             ((STYLESTRUCT *)lp)->styleNew &= ~WS_EX_TOPMOST;
         }
-        return CallWindowProcA(G.old_proc, h, m, wp, lp);
+        return CallWindowProcA(old_proc, h, m, wp, lp);
     }
     if (m == WM_WINDOWPOSCHANGING && G.sc_hwnd == h && !IsIconic(h)) {
         WINDOWPOS *p = (WINDOWPOS *)lp;
@@ -325,7 +373,15 @@ static LRESULT CALLBACK sub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             p->flags &= ~(SWP_NOSIZE | SWP_NOMOVE);
         }
     }
-    return CallWindowProcA(G.old_proc, h, m, wp, lp);
+    return CallWindowProcA(old_proc, h, m, wp, lp);
+}
+
+static void take_window(HWND hwnd)
+{
+    G.sub_hwnd = hwnd;
+    if (GetPropA(hwnd, OLD_PROC)) return;     /* sub_proc is in front of its own already */
+    LONG_PTR own = GetWindowLongPtrA(hwnd, GWLP_WNDPROC);
+    if (own && own != (LONG_PTR)sub_proc && SetPropA(hwnd, OLD_PROC, (HANDLE)own)) SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)sub_proc);
 }
 
 static void make_borderless(HWND hwnd)
@@ -333,11 +389,8 @@ static void make_borderless(HWND hwnd)
     pick_monitor(hwnd);
     if (cfg.window) {                         /* 3.6: window mode */
         static int said;
-        if (!G.old_proc || G.sub_hwnd != hwnd) {
-            if (!s_win.right || G.sub_hwnd != hwnd) window_rect(hwnd);
-            G.old_proc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)sub_proc);
-            G.sub_hwnd = hwnd;
-        }
+        if (!s_win.right || G.sub_hwnd != hwnd) window_rect(hwnd);
+        take_window(hwnd);
         LONG st = GetWindowLongA(hwnd, GWL_STYLE);
         SetWindowLongA(hwnd, GWL_STYLE, (st & ~(WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX)) | WS_OVERLAPPED | WS_CAPTION |
                        WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE);
@@ -350,10 +403,7 @@ static void make_borderless(HWND hwnd)
     LONG st = GetWindowLongA(hwnd, GWL_STYLE);
     SetWindowLongA(hwnd, GWL_STYLE, (st & ~(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX))
                    | WS_POPUP | WS_VISIBLE);
-    if (!G.old_proc || G.sub_hwnd != hwnd) {
-        G.old_proc = (WNDPROC)SetWindowLongPtrA(hwnd, GWLP_WNDPROC, (LONG_PTR)sub_proc);
-        G.sub_hwnd = hwnd;
-    }
+    take_window(hwnd);
     SetWindowPos(hwnd, HWND_TOP, G.mon.left, G.mon.top, G.mon.right - G.mon.left, G.mon.bottom - G.mon.top,
                  SWP_SHOWWINDOW | SWP_FRAMECHANGED);
 }
@@ -361,9 +411,41 @@ static void make_borderless(HWND hwnd)
 /* 3.5.1: on some PCs (seen with NeoEE) a window of another program or of a game add-on lies over the
    game's window; Windows then reports the flip-model pictures as "occluded" and shows none of them,
    and the game looks frozen. After 30 such pictures in a row the swap chain is made again in the
-   older blit model, which Windows always shows. [Renderer] FlipModel=0 uses the blit model from the start. */
-int g_no_flip = -1;
+   older blit model, which Windows always shows. [Renderer] FlipModel=0 uses the blit model from the start.
+   Only pictures while the game is in front count (another window over the game, or a locked PC, hides them rightly),
+   and the flip model gets another chance when the player comes back to the game. */
+static int g_no_flip = -1;
 volatile LONG g_occluded_presents;
+typedef struct { int run, tries, blit, front; } FlipWatch;
+static FlipWatch s_flip;
+enum { FLIP_KEEP, FLIP_CHANGE };             /* FLIP_CHANGE: make the swap chain again, in the model .blit says */
+static int flip_watch(FlipWatch *f, int hidden, int front, int flip)
+{
+    int back = front && !f->front;
+    f->front = front;
+    if (f->blit && back && f->tries < 3) { f->blit = 0; f->run = 0; return FLIP_CHANGE; }
+    if (!hidden || !front || !flip) { f->run = 0; return FLIP_KEEP; }
+    if (++f->run < 30) return FLIP_KEEP;
+    f->run = 0; f->blit = 1; f->tries++;
+    return FLIP_CHANGE;
+}
+static int s_latency_set;
+static void drop_swapchain(void)
+{
+    ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 0, NULL, NULL);
+    SAFE_RELEASE(G.sc_rtv);
+    SAFE_RELEASE(G.sc);
+    G.sc_hwnd = NULL;
+    ID3D11DeviceContext_Flush(G.ctx);         /* a window has one flip-model swap chain at a time: really let go of it now */
+    device_invalidate_rt();
+}
+/* there is one, and it fits the window */
+static int swapchain_ready(HWND hwnd)
+{
+    RECT rc;
+    return hwnd && G.sc && G.sc_rtv && G.sc_hwnd == hwnd && GetClientRect(hwnd, &rc) &&
+           rc.right - rc.left == G.sc_w && rc.bottom - rc.top == G.sc_h;
+}
 static int ensure_swapchain(HWND hwnd)
 {
     if (g_no_flip < 0) {
@@ -376,14 +458,21 @@ static int ensure_swapchain(HWND hwnd)
     GetClientRect(hwnd, &rc);
     int w = rc.right - rc.left, h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return 0;
+    if (swapchain_ready(hwnd)) return 1;
+    int no_flip = g_no_flip || s_flip.blit;
     if (G.sc && G.sc_hwnd == hwnd) {
-        if (w == G.sc_w && h == G.sc_h) return 1;
+        ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 0, NULL, NULL);
         SAFE_RELEASE(G.sc_rtv);
-        if (FAILED(IDXGISwapChain_ResizeBuffers(G.sc, 0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN,
-                                                G.sc_tear ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0))) return 0;
-    } else {
-        SAFE_RELEASE(G.sc_rtv);
-        SAFE_RELEASE(G.sc);
+        HRESULT hr = IDXGISwapChain_ResizeBuffers(G.sc, 0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN,
+                                                  G.sc_tear ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
+        if (FAILED(hr)) {
+            ee_log("swap chain: no new size %dx%d (%08lx), made again", w, h, hr);
+            drop_swapchain();
+            if (device_failed(hr, "the window's new size")) return 0;
+        }
+    }
+    if (!G.sc || G.sc_hwnd != hwnd) {
+        drop_swapchain();
         DXGI_SWAP_CHAIN_DESC d;
         memset(&d, 0, sizeof d);
         d.BufferDesc.Width = (UINT)w; d.BufferDesc.Height = (UINT)h;
@@ -399,7 +488,7 @@ static int ensure_swapchain(HWND hwnd)
            the next refresh even with vsync off, unless the swap chain allows tearing: then a frame shows as soon as
            it is ready (frame rate limits like 144 or 237 hold exactly). One frame at most is queued (less lag). */
         G.sc_tear = 0;
-        if (!g_no_flip) {
+        if (!no_flip) {
             IDXGIFactory5 *f5 = NULL;
             BOOL tear = FALSE;
             if (SUCCEEDED(IDXGIFactory_QueryInterface(G.factory, &IID_IDXGIFactory5, (void **)&f5)) && f5) {
@@ -408,14 +497,13 @@ static int ensure_swapchain(HWND hwnd)
                 IDXGIFactory5_Release(f5);
             }
             if (G.sc_tear) d.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-            static int lat;
             IDXGIDevice1 *d1 = NULL;
-            if (!lat++ && SUCCEEDED(ID3D11Device_QueryInterface(G.dev, &IID_IDXGIDevice1, (void **)&d1)) && d1) {
+            if (!s_latency_set++ && SUCCEEDED(ID3D11Device_QueryInterface(G.dev, &IID_IDXGIDevice1, (void **)&d1)) && d1) {
                 IDXGIDevice1_SetMaximumFrameLatency(d1, 1);
                 IDXGIDevice1_Release(d1);
             }
         }
-        HRESULT hr = g_no_flip ? E_FAIL : IDXGIFactory_CreateSwapChain(G.factory, (IUnknown *)G.dev, &d, &G.sc);
+        HRESULT hr = no_flip ? E_FAIL : IDXGIFactory_CreateSwapChain(G.factory, (IUnknown *)G.dev, &d, &G.sc);
         if (FAILED(hr) && G.sc_tear) { G.sc_tear = 0; d.Flags = 0; hr = IDXGIFactory_CreateSwapChain(G.factory, (IUnknown *)G.dev, &d, &G.sc); }
         G.sc_flip = SUCCEEDED(hr);
         if (FAILED(hr)) {
@@ -423,16 +511,21 @@ static int ensure_swapchain(HWND hwnd)
             d.BufferCount = 1;
             hr = IDXGIFactory_CreateSwapChain(G.factory, (IUnknown *)G.dev, &d, &G.sc);
         }
-        if (FAILED(hr)) { ee_log("CreateSwapChain failed (%08lx)", hr); return 0; }
+        if (FAILED(hr)) {
+            static HRESULT said;
+            if (said != hr) { said = hr; ee_log("CreateSwapChain failed (%08lx)", hr); }
+            device_failed(hr, "the swap chain");
+            return 0;
+        }
         IDXGIFactory_MakeWindowAssociation(G.factory, hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
         G.sc_hwnd = hwnd;
         ee_log("swap chain %dx%d on window %p (%s%s)", w, h, hwnd, G.sc_flip ? "flip model" : "blit model", G.sc_tear ? ", frames shown at once" : "");
     }
     ID3D11Texture2D *bb = NULL;
-    if (FAILED(IDXGISwapChain_GetBuffer(G.sc, 0, &IID_ID3D11Texture2D, (void **)&bb))) return 0;
+    if (FAILED(IDXGISwapChain_GetBuffer(G.sc, 0, &IID_ID3D11Texture2D, (void **)&bb))) { drop_swapchain(); return 0; }
     HRESULT hr = ID3D11Device_CreateRenderTargetView(G.dev, (ID3D11Resource *)bb, NULL, &G.sc_rtv);
     ID3D11Texture2D_Release(bb);
-    if (FAILED(hr)) return 0;
+    if (FAILED(hr)) { drop_swapchain(); return 0; }       /* made again with the next picture */
     G.sc_w = w; G.sc_h = h;
     return 1;
 }
@@ -515,12 +608,39 @@ static void fps_overlay(int W, int H)
     }
     int x0 = (int)(14 * k), y0 = (int)(52 * k);
     RECT d = { x0, y0, x0 + tw, y0 + th };
-    quad_draw(g_fps_srv, &d, NULL, tw, th, 4, W, H, NULL);
+    quad_draw(g_fps_srv, &d, NULL, tw, th, QUAD_BLEND, W, H, NULL);
+}
+
+/* where the game's w x h picture goes in the W x H window, and how it is drawn there (QUAD_ flags) */
+static int letterbox(int W, int H, int w, int h, int scaling, int sharp, RECT *dst)
+{
+    if (scaling == 1) {
+        SetRect(dst, 0, 0, W, H);
+        return QUAD_GAMMA | QUAD_SMOOTH;
+    }
+    double s = (double)W / w < (double)H / h ? (double)W / w : (double)H / h;
+    if (scaling == 2 && s >= 1.0) s = floor(s);
+    int dw = (int)(w * s + 0.5), dh = (int)(h * s + 0.5);
+    SetRect(dst, (W - dw) / 2, (H - dh) / 2, (W - dw) / 2 + dw, (H - dh) / 2 + dh);
+    return sharp && fabs(s - floor(s + 0.5)) < 1e-6 ? QUAD_GAMMA : QUAD_GAMMA | QUAD_SMOOTH;
+}
+
+/* the game is the window in front (or a window of its own is) */
+static int game_in_front(void)
+{
+    HWND f = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!f || IsIconic(g_dd->hwnd)) return 0;
+    GetWindowThreadProcessId(f, &pid);
+    return f == g_dd->hwnd || pid == GetCurrentProcessId();
 }
 
 RECT g_game_dst;
-static int show_on_window(ID3D11ShaderResourceView *srv, int interval)
+/* game: the game's own thread shows a frame. Its cursor thread (0) only uses a swap chain that is there: making or
+   resizing one can need an answer from the window's thread, which may be waiting for the backend's lock. */
+static int show_on_window(ID3D11ShaderResourceView *srv, int interval, int game)
 {
+    if (!game && !swapchain_ready(g_dd->hwnd)) return 0;
     if (!ensure_swapchain(g_dd->hwnd)) {
         static HWND said;                    /* 3.5.1: say once per window why nothing is shown */
         if (said != g_dd->hwnd) {
@@ -536,22 +656,13 @@ static int show_on_window(ID3D11ShaderResourceView *srv, int interval)
     ID3D11DeviceContext_ClearRenderTargetView(G.ctx, G.sc_rtv, black);
     RECT dst;
     int W = G.sc_w, H = G.sc_h, w = G.rt_w, h = G.rt_h;
-    int linear = 1;
-    if (cfg.scaling == 1) {
-        SetRect(&dst, 0, 0, W, H);
-    } else {
-        double s = (double)W / w < (double)H / h ? (double)W / w : (double)H / h;
-        if (cfg.scaling == 2 && s >= 1.0) s = floor(s);
-        int dw = (int)(w * s + 0.5), dh = (int)(h * s + 0.5);
-        SetRect(&dst, (W - dw) / 2, (H - dh) / 2, (W - dw) / 2 + dw, (H - dh) / 2 + dh);
-        if (cfg.sharp && fabs(s - floor(s + 0.5)) < 1e-6) linear = 0;
-    }
+    int flags = letterbox(W, H, w, h, cfg.scaling, cfg.sharp, &dst);
     g_game_dst = dst;                        /* 3.5: for the match report's button over the game's picture */
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &G.sc_rtv, NULL);
-    quad_draw(srv, &dst, NULL, w, h, linear ? 2 : 0, W, H, NULL);   /* 2 = present (gamma) */
+    quad_draw(srv, &dst, NULL, w, h, flags, W, H, NULL);
     if (cfg.fps_counter) fps_overlay(W, H);
-    { extern void mi_army_draw(int, int, int); mi_army_draw(W, H, cfg.fps_counter); }   /* 3.8 */
-    { extern void mi_alert_draw(int, int); mi_alert_draw(W, H); }                          /* 3.9 */
+    mi_army_draw(W, H);   /* 3.8 */
+    mi_alert_draw(W, H);                          /* 3.9 */
     toast_draw(W, H);                        /* 3.4: notices (router port, game speed set by the host) */
     panel_draw(W, H);
     ID3D11ShaderResourceView *none[2] = { NULL, NULL };
@@ -560,25 +671,23 @@ static int show_on_window(ID3D11ShaderResourceView *srv, int interval)
     if (FAILED(hr)) {                        /* 3.5.1: every failure kind once (was: only in the first frames) */
         static HRESULT last;
         if (hr != last) { last = hr; ee_log("Present failed (%08lx) after %lu pictures", hr, (unsigned long)G.frames); }
+        device_failed(hr, "Present");
     }
     {   /* 3.5.1: pictures Windows did not show (DXGI_STATUS_OCCLUDED) */
-        static int run, said;
-        if (hr == (HRESULT)0x087A0001L && !IsIconic(g_dd->hwnd)) {
+        int hidden = hr == DXGI_STATUS_OCCLUDED && !IsIconic(g_dd->hwnd);
+        if (hidden) {
+            static int said;
             InterlockedIncrement(&g_occluded_presents);
             if (!said++) {
-                extern void diag_windows_above(HWND);
                 ee_log("Windows shows none of the pictures (occluded, %s model) - windows over the game:", G.sc_flip ? "flip" : "blit");
                 diag_windows_above(g_dd->hwnd);
             }
-            if (++run >= 30 && G.sc_flip) {
-                ee_log("swap chain: the pictures were not shown 30 times in a row, now in the blit model");
-                g_no_flip = 1;
-                SAFE_RELEASE(G.sc_rtv);
-                SAFE_RELEASE(G.sc);
-                G.sc_hwnd = NULL;
-                run = 0;
-            }
-        } else run = 0;
+        }
+        if (game && flip_watch(&s_flip, hidden, game_in_front(), G.sc_flip) == FLIP_CHANGE) {
+            ee_log(s_flip.blit ? "swap chain: the pictures were not shown 30 times in a row, now in the blit model"
+                               : "swap chain: the player is back in the game, the flip model again");
+            drop_swapchain();
+        }
     }
     device_invalidate_rt();
     return 1;
@@ -589,22 +698,31 @@ static int show_on_window(ID3D11ShaderResourceView *srv, int interval)
 static void show_front(void)
 {
     if (!g_dd || !g_dd->hwnd || !G.fr_srv) return;
-    if (ee_now() - G.last_present < 12.0) return;
-    show_on_window(G.fr_srv, 0);
+    if (s_lost.on || ee_now() - G.last_present < 12.0) return;
+    show_on_window(G.fr_srv, 0, 0);
 }
+
+static int device_rebuild(void);
 
 void backend_present(int interval)
 {
-    if (!g_dd || !g_dd->hwnd || !G.rt) return;
-    { extern void diag_start(void); diag_start(); }   /* 3.5.1: the freeze check */
+    if (!g_dd || !g_dd->hwnd) return;
+    diag_start();   /* 3.5.1: the freeze check */
+    if (s_lost.on && !device_rebuild()) {    /* no picture for now, but the game and the others in it go on */
+        net_poll();
+        mi_net_frame();
+        graphs_frame();
+        return;
+    }
+    if (!G.rt) return;
     shadow_flush();
     g_panel_hwnd = g_dd->hwnd;
     panel_poll();                            /* 3.1: F12 settings panel */
     net_poll();                              /* 3.4: host / client, router port */
-    { extern void lang_patch(void); lang_patch(); }
-    { extern void mi_net_frame(void); mi_net_frame(); }
-    { extern void mi_probe(void); mi_probe(); }
-    { extern void graphs_frame(void); graphs_frame(); }   /* 3.5: the match report records the match */
+    lang_patch();
+    mi_net_frame();
+    mi_probe();
+    graphs_frame();   /* 3.5: the match report records the match */
     panel_apply_pending();
     TM_BEGIN;
     if (dump_frame_active()) { ee_log("Present"); dump_rt("dump_frame.bmp"); }
@@ -618,7 +736,7 @@ void backend_present(int interval)
         if (lf && G.frames == lf + 103) dump_rt("dump_d.bmp");
     }
     fps_count();
-    if (!show_on_window(G.rt_srv, interval)) return;
+    if (!show_on_window(G.rt_srv, interval, 1)) return;
     G.last_present = ee_now();
     TM_END(3);
     device_frame_end();
@@ -655,6 +773,7 @@ Surf *surf_from(IDirectDrawSurface7 *p)
 static Surf *surf_new(DDraw *dd, int kind, int w, int h, int fmt)
 {
     Surf *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
     s->lpVtbl = &surf_vtbl;
     s->gammaVtbl = &gamma_vtbl;
     s->ref = 1;
@@ -672,6 +791,7 @@ static Surf *surf_new(DDraw *dd, int kind, int w, int h, int fmt)
 static int surf_alloc(Surf *s)
 {
     if (s->mem) return 1;
+    if ((unsigned long long)s->pitch * s->h > 0x7fff0000u) return 0;          /* more than this process can have */
     s->mem = calloc(1, (size_t)s->pitch * s->h + 16);
     s->own_mem = 1;
     return s->mem != NULL;
@@ -692,131 +812,20 @@ static void surf_free_chain(Surf *s)
     }
 }
 
-/* 3.9: the minimap. The game draws its map into a 128 x 128 texture and shows it about 410 pixels wide at
-   2560 x 1440 (more at 4K): blurry. Its texture here is 4x as large, made with a Catmull-Rom filter (sharp
-   edges, no blocks), with the colours a little stronger so the players' dots stand out from the land.
-   Made again at most 8 times a second (the minimap changes slowly). */
-static int mm_dots(void)                                  /* [Renderer] MinimapDots=0: the dots smoothed like the rest */
+/* every surface (the root of each chain): after a graphics card reset their textures are made again */
+static Surf *s_all;
+static void surf_link(Surf *s)
 {
-    static int v = -1;
-    if (v < 0) {
-        char ini[MAX_PATH];
-        snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
-        v = GetPrivateProfileIntA("Renderer", "MinimapDots", 1, ini) != 0;
-    }
-    return v;
+    s->all_next = s_all;
+    if (s_all) s_all->all_prev = s;
+    s_all = s;
 }
-static int minimap_upload(Surf *r)
+static void surf_unlink(Surf *s)
 {
-    enum { D = 512 };
-    const int S = r->w, K = D / r->w;                     /* the map 128 (x4), the explored-area mask 64 (x8) */
-    if (r->w != r->h || (S != 128 && S != 64)) return 0;
-    double now = ee_now();
-    if (r->tex && r->tex_w == D && now - r->mm_t < 125.0) return 1;   /* still dirty: made next time */
-    if (!r->mem) return 0;
-    static float src[128 * 128][4];
-    static float tmp[128 * D][4];
-    static DWORD out[D * D];
-    DWORD row[128];
-    static DWORD dot[64 * 64];                             /* 3.9.7: the players' dots of the 64 x 64 layer */
-    int ndot = 0;
-    for (int y = 0; y < S; y++) {
-        convert_row_to_bgra(r->fmt, r->mem + (size_t)y * r->pitch, row, S, r);
-        for (int x = 0; x < S; x++) {
-            DWORD c = row[x];
-            if (S == 64) {                                 /* a player's dot: opaque, a strong colour (or white); the forest
-                                                              and food dots stay soft like the land */
-                int a = c >> 24, cr = (int)(c >> 16 & 255), cg = (int)(c >> 8 & 255), cb = (int)(c & 255);
-                int mx = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb), mn = cr < cg ? (cr < cb ? cr : cb) : (cg < cb ? cg : cb);
-                dot[y * 64 + x] = a >= 250 && (mx - mn >= 140 || mn >= 230) ? (c | 0xff000000u) : 0;
-                if (dot[y * 64 + x]) { ndot++; c = 0x00000000u; }   /* the fog itself is smoothed without it */
-            }
-            float b = (float)(c & 255), g = (float)(c >> 8 & 255), rr = (float)(c >> 16 & 255), a = (float)(c >> 24);
-            float l = 0.299f * rr + 0.587f * g + 0.114f * b;                      /* +30% colour, a touch brighter */
-            float *o = src[y * S + x];
-            o[0] = (l + (b - l) * 1.3f) * 1.06f; o[1] = (l + (g - l) * 1.3f) * 1.06f; o[2] = (l + (rr - l) * 1.3f) * 1.06f; o[3] = a;
-        }
-    }
-    {   /* [Debug] MinimapDump=1: the game's own picture, every 10 s, to eeplus_minimap_<size>.raw (BGRA) */
-        static int dump = -1; static double last;
-        if (dump < 0) { char ini[MAX_PATH]; snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir); dump = GetPrivateProfileIntA("Debug", "MinimapDump", 0, ini); }
-        if (dump && now - last > 10000.0) {
-            char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\" EEP_FILE_PREFIX "minimap_%d.raw", g_dir, S);
-            FILE *f = fopen(p, "wb");
-            if (f) { for (int y = 0; y < S; y++) { convert_row_to_bgra(r->fmt, r->mem + (size_t)y * r->pitch, row, S, r); fwrite(row, 4, S, f); } fclose(f); }
-            last = now;
-        }
-    }
-    static float wt[2][8][4];
-    float (*w)[4] = wt[K == 8];
-    static int wok[2];
-    if (!wok[K == 8]) {                                    /* Catmull-Rom weights for the K output phases */
-        for (int p = 0; p < K; p++) {
-            float t = (p + 0.5f) / K - 0.5f;               /* offset from the source texel (−0.375 .. 0.375) */
-            if (t < 0) t += 1.0f;                          /* taps at -1, 0, 1, 2 around floor */
-            float t2 = t * t, t3 = t2 * t;
-            w[p][0] = -0.5f * t3 + t2 - 0.5f * t;
-            w[p][1] = 1.5f * t3 - 2.5f * t2 + 1.0f;
-            w[p][2] = -1.5f * t3 + 2.0f * t2 + 0.5f * t;
-            w[p][3] = 0.5f * t3 - 0.5f * t2;
-        }
-        wok[K == 8] = 1;
-    }
-    for (int y = 0; y < S; y++)                            /* across */
-        for (int ox = 0; ox < D; ox++) {
-            int p = ox % K, x0 = ox / K - (((float)(p + 0.5f) / K - 0.5f) < 0 ? 1 : 0);
-            float acc[4] = { 0, 0, 0, 0 };
-            for (int k = 0; k < 4; k++) {
-                int sx = x0 - 1 + k;
-                sx = sx < 0 ? 0 : sx >= S ? S - 1 : sx;
-                for (int c = 0; c < 4; c++) acc[c] += w[p][k] * src[y * S + sx][c];
-            }
-            memcpy(tmp[y * D + ox], acc, sizeof acc);
-        }
-    for (int oy = 0; oy < D; oy++) {                       /* down */
-        int p = oy % K, y0 = oy / K - (((float)(p + 0.5f) / K - 0.5f) < 0 ? 1 : 0);
-        for (int x = 0; x < D; x++) {
-            float acc[4] = { 0, 0, 0, 0 };
-            for (int k = 0; k < 4; k++) {
-                int sy = y0 - 1 + k;
-                sy = sy < 0 ? 0 : sy >= S ? S - 1 : sy;
-                for (int c = 0; c < 4; c++) acc[c] += w[p][k] * tmp[sy * D + x][c];
-            }
-            int v[4];
-            for (int c = 0; c < 4; c++) v[c] = acc[c] < 0 ? 0 : acc[c] > 255 ? 255 : (int)(acc[c] + 0.5f);
-            out[oy * D + x] = (DWORD)v[3] << 24 | (DWORD)v[2] << 16 | (DWORD)v[1] << 8 | (DWORD)v[0];
-        }
-    }
-    if (S == 64 && ndot && mm_dots()) {                    /* 3.9.7: dots drawn sharp, a little larger, with a dark edge */
-        const int G = 1, E = 2;                            /* grow and edge, in texels of the 512 picture (8 per dot) */
-        for (int pass = 0; pass < 2; pass++)
-            for (int ty = 0; ty < 64; ty++)
-                for (int tx = 0; tx < 64; tx++) {
-                    DWORD c = dot[ty * 64 + tx];
-                    if (!c) continue;
-                    int m = pass ? G : G + E;
-                    int x0 = tx * K - m, y0 = ty * K - m, x1 = tx * K + K + m, y1 = ty * K + K + m;
-                    if (x0 < 0) x0 = 0;
-                    if (y0 < 0) y0 = 0;
-                    if (x1 > D) x1 = D;
-                    if (y1 > D) y1 = D;
-                    DWORD v = pass ? c : 0xe0000000u | (c >> 2 & 0x003f3f3fu);   /* the edge: the dot's colour, very dark */
-                    for (int y = y0; y < y1; y++)
-                        for (int x = x0; x < x1; x++) out[y * D + x] = v;
-                }
-    }
-    if (!r->tex || r->tex_w != D) {
-        SAFE_RELEASE(r->srv);
-        SAFE_RELEASE(r->tex);
-        D3D11_TEXTURE2D_DESC td = { D, D, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-        if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &r->tex))) { r->minimap = 0; return 0; }
-        ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)r->tex, NULL, &r->srv);
-        r->tex_w = D; r->tex_h = D; r->tex_levels = 1;
-    }
-    ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)r->tex, 0, NULL, out, D * 4, 0);
-    r->dirty = 0;
-    r->mm_t = now;
-    return 1;
+    if (s->all_prev) s->all_prev->all_next = s->all_next;
+    else if (s_all == s) s_all = s->all_next;
+    if (s->all_next) s->all_next->all_prev = s->all_prev;
+    s->all_prev = s->all_next = NULL;
 }
 
 /* upload changed mip levels of a texture (level 0 owns the D3D11 texture) */
@@ -904,6 +913,7 @@ void surf_upload(Surf *s)
     int any = 0;
     for (Surf *l = r; l; l = l->next) any |= l->dirty;
     if (!any && r->tex) return;
+    if (!r->tex && r->fail_gen == g_target_gen) return;   /* no room for it: not again before the settings or the resolution change */
     if (r->minimap && minimap_upload(r)) return;          /* 3.9 */
     if (r->hd) { r->hd = 0; SAFE_RELEASE(r->srv); SAFE_RELEASE(r->tex); }   /* 3.9: the game changed it: its own again */
     TM_BEGIN;
@@ -912,8 +922,13 @@ void surf_upload(Surf *s)
         SAFE_RELEASE(r->tex);
         D3D11_TEXTURE2D_DESC td = { (UINT)r->w, (UINT)r->h, (UINT)r->levels, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 },
                                     D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-        if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &r->tex))) { ee_log("texture %dx%d failed", r->w, r->h); return; }
-        ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)r->tex, NULL, &r->srv);
+        if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &r->tex)) ||
+            FAILED(ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)r->tex, NULL, &r->srv))) {
+            SAFE_RELEASE(r->tex);
+            r->fail_gen = g_target_gen;
+            ee_log("texture %dx%d failed", r->w, r->h);
+            return;
+        }
         r->tex_w = r->w; r->tex_h = r->h; r->tex_levels = r->levels;
         for (Surf *l = r; l; l = l->next) l->dirty = 1;
     }
@@ -971,7 +986,7 @@ static void readback_tex(ID3D11Texture2D *src, Surf *s, const RECT *want);
 void surf_readback_rect(Surf *s, const RECT *want) { readback_tex(G.rt, s, want); }
 static void readback_tex(ID3D11Texture2D *src, Surf *s, const RECT *want)
 {
-    if (!src || !surf_alloc(s)) return;
+    if (!surf_alloc(s) || !src) return;
     RECT a = { 0, 0, s->w < G.rt_w ? s->w : G.rt_w, s->h < G.rt_h ? s->h : G.rt_h };
     if (want) IntersectRect(&a, &a, want);
     if (a.right <= a.left || a.bottom <= a.top) return;
@@ -1079,9 +1094,12 @@ static ULONG WINAPI s_Release(IDirectDrawSurface7 *This)
     LONG n = InterlockedDecrement(&r->ref);
     if (n == 0) {
         LOCK();
-        if (r->dd && r->dd->primary == r) r->dd->primary = NULL;
+        DDraw *dd = r->dd;
+        if (dd && dd->primary == r) dd->primary = NULL;
+        surf_unlink(r);
         surf_free_chain(r);
         UNLOCK();
+        if (dd) IDirectDraw7_Release((IDirectDraw7 *)dd);      /* the surface's reference: the game may have let go of it before */
     }
     return (ULONG)(n < 0 ? 0 : n);
 }
@@ -1167,30 +1185,44 @@ static void cpu_fill(Surf *s, const RECT *r, DWORD color)
     s->dirty = 1;
 }
 
+/* the part of a scaled line that lies in both surfaces: of dn target pixels from d0 (target size dlim), where pixel i
+   comes from s0 + i * sn / dn (source size slim), those from *a up to *b */
+static int blit_span(int d0, int dn, int dlim, int s0, int sn, int slim, int *a, int *b)
+{
+    long long lo = d0 < 0 ? -(long long)d0 : 0, hi = dn;
+    if (d0 + hi > dlim) hi = (long long)dlim - d0;
+    if (s0 < 0) { long long k = (-(long long)s0 * dn + sn - 1) / sn; if (k > lo) lo = k; }
+    if (s0 >= slim) return 0;
+    long long k = (((long long)slim - s0) * dn + sn - 1) / sn;
+    if (k < hi) hi = k;
+    if (lo >= hi) return 0;
+    *a = (int)lo; *b = (int)hi;
+    return 1;
+}
+
 static void cpu_blit(Surf *d, const RECT *dr, Surf *s, const RECT *sr, int use_key)
 {
     if (!surf_alloc(d) || !s->mem) return;
     RECT D = dr ? *dr : (RECT){ 0, 0, d->w, d->h };
     RECT S = sr ? *sr : (RECT){ 0, 0, s->w, s->h };
     int dw = D.right - D.left, dh = D.bottom - D.top, sw = S.right - S.left, sh = S.bottom - S.top;
+    int x0, x1, y0, y1;
     if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
-    DWORD *srow = malloc((size_t)sw * 4), *drow = malloc((size_t)dw * 4);
+    if (!blit_span(D.left, dw, d->w, S.left, sw, s->w, &x0, &x1) || !blit_span(D.top, dh, d->h, S.top, sh, s->h, &y0, &y1)) return;
+    int first = (int)((long long)x0 * sw / dw), last = (int)((long long)(x1 - 1) * sw / dw), n = x1 - x0;
+    DWORD *srow = malloc((size_t)(last - first + 1) * 4), *drow = malloc((size_t)n * 4);
     if (!srow || !drow) { free(srow); free(drow); return; }
-    for (int y = 0; y < dh; y++) {
-        int dy = D.top + y, sy = S.top + (int)((long long)y * sh / dh);
-        if (dy < 0 || dy >= d->h || sy < 0 || sy >= s->h) continue;
-        convert_row_to_bgra(s->fmt, s->mem + (size_t)sy * s->pitch + (size_t)S.left * (s->bpp / 8), srow, sw, use_key ? s : NULL);
-        BYTE *dp = d->mem + (size_t)dy * d->pitch;
-        DWORD *cur = drow;
-        int bppd = d->bpp / 8;
-        convert_row_to_bgra(d->fmt, dp + (size_t)(D.left > 0 ? D.left : 0) * bppd, cur, dw, NULL);
-        for (int x = 0; x < dw; x++) {
-            DWORD c = srow[(long long)x * sw / dw];
+    for (int y = y0; y < y1; y++) {
+        int sy = S.top + (int)((long long)y * sh / dh);
+        BYTE *dp = d->mem + (size_t)(D.top + y) * d->pitch + (size_t)(D.left + x0) * (d->bpp / 8);
+        convert_row_to_bgra(s->fmt, s->mem + (size_t)sy * s->pitch + (size_t)(S.left + first) * (s->bpp / 8), srow, last - first + 1, use_key ? s : NULL);
+        convert_row_to_bgra(d->fmt, dp, drow, n, NULL);
+        for (int x = 0; x < n; x++) {
+            DWORD c = srow[(long long)(x0 + x) * sw / dw - first];
             if (use_key && c == 0) continue;
-            cur[x] = c;
+            drow[x] = c;
         }
-        if (D.left >= 0 && D.left + dw <= d->w)
-            convert_row_from_bgra(d->fmt, cur, dp + (size_t)D.left * bppd, dw);
+        convert_row_from_bgra(d->fmt, drow, dp, n);
     }
     free(srow); free(drow);
     d->dirty = 1;
@@ -1224,22 +1256,29 @@ static void trace_trigger(void)
 }
 #define TB(...) do { if (trace_blits_now()) ee_log(__VA_ARGS__); } while (0)
 
+static ID3D11Texture2D *s_pull;                 /* one staging texture for all of them */
+static int s_pull_w, s_pull_h;
+static void pull_release(void) { SAFE_RELEASE(s_pull); s_pull_w = s_pull_h = 0; }
 static void plain_pull(Surf *s)
 {
     if (!s->gpu_newer || !s->tex) { s->gpu_newer = 0; return; }
     s->gpu_newer = 0;
-    D3D11_TEXTURE2D_DESC td = { (UINT)s->w, (UINT)s->h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_STAGING, 0,
-                                D3D11_CPU_ACCESS_READ, 0 };
-    ID3D11Texture2D *st = NULL;
-    if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &st))) return;
-    ID3D11DeviceContext_CopyResource(G.ctx, (ID3D11Resource *)st, (ID3D11Resource *)s->tex);
+    if (!s_pull || s_pull_w < s->w || s_pull_h < s->h) {
+        int w = s->w > s_pull_w ? s->w : s_pull_w, h = s->h > s_pull_h ? s->h : s_pull_h;
+        D3D11_TEXTURE2D_DESC td = { (UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_STAGING, 0,
+                                    D3D11_CPU_ACCESS_READ, 0 };
+        pull_release();
+        if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &s_pull))) return;
+        s_pull_w = w; s_pull_h = h;
+    }
+    ID3D11DeviceContext_CopySubresourceRegion(G.ctx, (ID3D11Resource *)s_pull, 0, 0, 0, 0, (ID3D11Resource *)s->tex, 0, NULL);
     D3D11_MAPPED_SUBRESOURCE m;
-    if (SUCCEEDED(ID3D11DeviceContext_Map(G.ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) {
+    if (SUCCEEDED(ID3D11DeviceContext_Map(G.ctx, (ID3D11Resource *)s_pull, 0, D3D11_MAP_READ, 0, &m))) {
         for (int y = 0; y < s->h; y++)
             convert_row_from_bgra(s->fmt, (const DWORD *)((BYTE *)m.pData + (size_t)y * m.RowPitch), s->mem + (size_t)y * s->pitch, s->w);
-        ID3D11DeviceContext_Unmap(G.ctx, (ID3D11Resource *)st, 0);
+        ID3D11DeviceContext_Unmap(G.ctx, (ID3D11Resource *)s_pull, 0);
     }
-    ID3D11Texture2D_Release(st);
+    if ((size_t)s_pull_w * s_pull_h > 1024 * 1024) pull_release();      /* a whole screen: too large to keep */
     s->dirty = 0;
     s->keyed = 0;
 }
@@ -1250,10 +1289,15 @@ static ID3D11ShaderResourceView *plain_srv(Surf *s, int keyed)
     if (!s->mem) return NULL;
     if (s->tex && (s->tex_w != s->w || s->tex_h != s->h)) { SAFE_RELEASE(s->srv); SAFE_RELEASE(s->tex); }
     if (!s->tex) {
+        if (s->fail_gen == g_target_gen) return NULL;
         D3D11_TEXTURE2D_DESC td = { (UINT)s->w, (UINT)s->h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
                                     D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-        if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &s->tex))) return NULL;
-        ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)s->tex, NULL, &s->srv);
+        if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &s->tex)) ||
+            FAILED(ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)s->tex, NULL, &s->srv))) {
+            SAFE_RELEASE(s->tex);
+            s->fail_gen = g_target_gen;
+            return NULL;
+        }
         s->tex_w = s->w; s->tex_h = s->h;
         s->dirty = 1;
     }
@@ -1287,7 +1331,7 @@ static void gpu_blit_to_rt(ID3D11RenderTargetView *rtv, const RECT *dr, Surf *s,
     if (!v) return;
     int linear = (D.right - D.left) != (S.right - S.left) || (D.bottom - D.top) != (S.bottom - S.top);
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &rtv, NULL);
-    quad_draw(v, &D, &S, sw, sh, (linear ? 1 : 0) | (keyed ? 4 : 0), G.rt_w, G.rt_h, NULL);
+    quad_draw(v, &D, &S, sw, sh, (linear ? QUAD_SMOOTH : 0) | (keyed ? QUAD_BLEND : 0), G.rt_w, G.rt_h, NULL);
     device_invalidate_rt();
 }
 
@@ -1322,6 +1366,7 @@ static HRESULT WINAPI s_Blt(IDirectDrawSurface7 *This, LPRECT dr, IDirectDrawSur
     int to_rt = d->kind == SK_BACK || to_front;
     ID3D11RenderTargetView *trtv = to_front ? G.fr_rtv : G.rtv;
     int src_front = s && s->kind == SK_PRIMARY && s->next && G.fr;
+    if (!G.rt && (to_rt || (s && s->kind == SK_BACK))) { UNLOCK(); return DD_OK; }      /* no picture: a lost card, or no video memory */
     if (flags & DDBLT_COLORFILL) {
         DWORD c = fx ? fx->dwFillColor : 0;
         if (to_rt) {
@@ -1379,7 +1424,8 @@ static HRESULT WINAPI s_Blt(IDirectDrawSurface7 *This, LPRECT dr, IDirectDrawSur
         else if (s->kind == SK_BACK && to_front) own = G.rt_srv;
     }
     if (!own) {
-        if (s->kind == SK_PLAIN) plain_pull(s);
+        if (s->kind == SK_PLAIN && !to_rt) plain_pull(s);      /* onto the screen: plain_srv knows whether it needs the pixels here
+                                                                  (reading them back waits for the card, and the cursor does it often) */
         if (d->kind == SK_PLAIN) plain_pull(d);
         if (s->kind == SK_BACK) surf_readback_rect(s, sr);
         else if (src_front) readback_tex(G.fr, s, sr);
@@ -1387,7 +1433,6 @@ static HRESULT WINAPI s_Blt(IDirectDrawSurface7 *This, LPRECT dr, IDirectDrawSur
     if (to_rt) { gpu_blit_to_rt(trtv, dr, s, sr, (flags & DDBLT_KEYSRC) != 0, own); TM_END((flags & DDBLT_KEYSRC) ? 7 : 4); }
     else { cpu_blit(d, dr, s, sr, (flags & DDBLT_KEYSRC) != 0); TM_END(5); }
     if ((flags & DDBLT_KEYSRC) && (to_front || d->kind == SK_BACK) && dr && s->w <= 96 && s->h <= 96) {
-        extern int g_cursor_x, g_cursor_y;   /* 3.2: the game's cursor (its sprite's top-left = the tip) */
         g_cursor_x = dr->left; g_cursor_y = dr->top;
     }
     if (to_front && (flags & DDBLT_KEYSRC)) show_front();      /* the cursor thread drew the cursor */
@@ -1471,8 +1516,8 @@ static HRESULT WINAPI s_Flip(IDirectDrawSurface7 *This, IDirectDrawSurface7 *tar
         device_invalidate_rt();
     }
     UNLOCK();
-    { extern void mi_apply_pending(void); mi_apply_pending(); }   /* 3.2: a game-speed button */
-    { extern void modes_frame(void); modes_frame(); }             /* 3.9.8: Regicide */
+    mi_apply_pending();   /* 3.2: a game-speed button */
+    modes_frame();             /* 3.9.8: Regicide */
     return DD_OK;
 }
 
@@ -1494,7 +1539,8 @@ static HRESULT WINAPI s_Lock(IDirectDrawSurface7 *This, LPRECT r, LPDDSURFACEDES
     if (t->kind == SK_BACK && cfg.debug) ee_log("Lock on the back buffer (flags %08lx)", flags);
     if (t->kind == SK_BACK) {
         if (!(flags & DDLOCK_WRITEONLY)) surf_readback_rect(t, r);
-        else surf_alloc(t);
+        else if (!surf_alloc(t)) { UNLOCK(); return DDERR_OUTOFMEMORY; }
+        if (!t->mem) { UNLOCK(); return DDERR_OUTOFMEMORY; }
     } else if (!surf_alloc(t)) { UNLOCK(); return DDERR_OUTOFMEMORY; }
     if (t->kind == SK_PLAIN) plain_pull(t);
     fill_desc(t, d);
@@ -1547,11 +1593,12 @@ static int back_getdc(HDC *out)
         void *bits = NULL;
         G.bdib = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
         if (!G.bdib) return 0;
+        G.bdc = CreateCompatibleDC(NULL);
+        if (!G.bdc) { DeleteObject(G.bdib); G.bdib = NULL; return 0; }
         G.bbits = bits;
         G.bw = w; G.bh = h;
         for (size_t i = 0; i < (size_t)w * h; i++) G.bbits[i] = OVL_CLEAR;
         SetRectEmpty(&G.bdirty);
-        G.bdc = CreateCompatibleDC(NULL);
         G.bold = SelectObject(G.bdc, G.bdib);
     }
     SetBoundsRect(G.bdc, NULL, DCB_RESET | DCB_ENABLE);
@@ -1590,7 +1637,7 @@ static void back_releasedc_(void)
             y1 = y;
         }
     }
-    if (x1 < 0) return;
+    if (x1 < 0 || !G.rtv) return;
     int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
     if (trace_blits_now()) {                  /* what GDI drew (not text): its box and main colours */
         DWORD cols[4] = { 0 }; long cnt[4] = { 0 };
@@ -1629,7 +1676,7 @@ static void back_releasedc_(void)
     free(buf);
     RECT r = { x0, y0, x1 + 1, y1 + 1 };
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &G.rtv, NULL);
-    quad_draw(G.ovl_srv, &r, &r, w, h, 4, G.rt_w, G.rt_h, NULL);
+    quad_draw(G.ovl_srv, &r, &r, w, h, QUAD_BLEND, G.rt_w, G.rt_h, NULL);
     device_invalidate_rt();
 }
 
@@ -1650,7 +1697,7 @@ static HRESULT WINAPI s_GetDC(IDirectDrawSurface7 *This, HDC *out)
         return ok ? DD_OK : DDERR_GENERIC;
     }
     if (t->dc) { UNLOCK(); return DDERR_DCALREADYCREATED; }
-    surf_alloc(t);
+    if (!surf_alloc(t)) { UNLOCK(); return DDERR_OUTOFMEMORY; }
     if (t->kind == SK_PLAIN) plain_pull(t);
     BITMAPINFO bi;
     memset(&bi, 0, sizeof bi);
@@ -1665,6 +1712,7 @@ static HRESULT WINAPI s_GetDC(IDirectDrawSurface7 *This, HDC *out)
     for (int y = 0; y < t->h; y++)
         convert_row_to_bgra(t->fmt, t->mem + (size_t)y * t->pitch, (DWORD *)t->dib_bits + (size_t)y * t->w, t->w, NULL);
     t->dc = CreateCompatibleDC(NULL);
+    if (!t->dc) { DeleteObject(t->dib); t->dib = NULL; UNLOCK(); return DDERR_OUTOFMEMORY; }
     t->old_bmp = SelectObject(t->dc, t->dib);
     *out = t->dc;
     UNLOCK();
@@ -1846,13 +1894,9 @@ int gamma_inverse(int ch, int v)
     while (i < 255 && r[i] < t) i++;
     return i;
 }
-static HRESULT WINAPI g_SetGammaRamp(IDirectDrawGammaControl *This, DWORD f, LPDDGAMMARAMP r)
+static void gamma_upload(void)
 {
-    (void)This; (void)f;
-    if (!r) return DDERR_INVALIDPARAMS;
-    LOCK();
-    g_ramp = *r;
-    g_ramp_set = 1;
+    const DDGAMMARAMP *r = &g_ramp;
     int identity = 1;
     DWORD lut[256];
     for (int i = 0; i < 256; i++) {
@@ -1867,6 +1911,15 @@ static HRESULT WINAPI g_SetGammaRamp(IDirectDrawGammaControl *This, DWORD f, LPD
     }
     if (G.gamma_tex) ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)G.gamma_tex, 0, NULL, lut, sizeof lut, 0);
     G.gamma_on = !identity && G.gamma_srv;
+}
+static HRESULT WINAPI g_SetGammaRamp(IDirectDrawGammaControl *This, DWORD f, LPDDGAMMARAMP r)
+{
+    (void)This; (void)f;
+    if (!r) return DDERR_INVALIDPARAMS;
+    LOCK();
+    g_ramp = *r;
+    g_ramp_set = 1;
+    gamma_upload();
     UNLOCK();
     return DD_OK;
 }
@@ -1931,6 +1984,7 @@ static HRESULT WINAPI d_CreateClipper(IDirectDraw7 *This, DWORD f, LPDIRECTDRAWC
 {
     (void)This; (void)f; (void)o;
     Clip *c = calloc(1, sizeof *c);
+    if (!c) return DDERR_OUTOFMEMORY;
     c->lpVtbl = &clip_vtbl;
     c->ref = 1;
     *out = (LPDIRECTDRAWCLIPPER)c;
@@ -1958,16 +2012,18 @@ static HRESULT WINAPI d_CreateSurface(IDirectDraw7 *This, LPDDSURFACEDESC2 d, ID
     int w = (d->dwFlags & DDSD_WIDTH) ? (int)d->dwWidth : 0, h = (d->dwFlags & DDSD_HEIGHT) ? (int)d->dwHeight : 0;
     int fmt = (d->dwFlags & DDSD_PIXELFORMAT) ? fmt_from_pf(&d->ddpfPixelFormat) : display_fmt(dd);
     LOCK();
-    Surf *s;
+    Surf *s = NULL;
     if (caps & DDSCAPS_PRIMARYSURFACE) {
         if (!dd->mode_w) {                       /* never set: use the desktop */
             dd->mode_w = G.mon.right - G.mon.left; dd->mode_h = G.mon.bottom - G.mon.top; dd->mode_bpp = 32;
         }
-        backend_set_mode(dd, dd->mode_w, dd->mode_h);
+        if (!backend_set_mode(dd, dd->mode_w, dd->mode_h)) goto no_memory;
         s = surf_new(dd, SK_PRIMARY, dd->mode_w, dd->mode_h, display_fmt(dd));
+        if (!s) goto no_memory;
         s->caps = caps | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM | DDSCAPS_VISIBLE | DDSCAPS_FRONTBUFFER;
         if ((caps & DDSCAPS_FLIP) || ((d->dwFlags & DDSD_BACKBUFFERCOUNT) && d->dwBackBufferCount)) {
             Surf *b = surf_new(dd, SK_BACK, dd->mode_w, dd->mode_h, display_fmt(dd));
+            if (!b) goto no_memory;
             b->root = s;
             b->caps = (caps & ~(DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER | DDSCAPS_VISIBLE)) | DDSCAPS_BACKBUFFER |
                       DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM | DDSCAPS_3DDEVICE;
@@ -1987,6 +2043,7 @@ static HRESULT WINAPI d_CreateSurface(IDirectDraw7 *This, LPDDSURFACEDESC2 d, ID
     } else if (caps & DDSCAPS_ZBUFFER) {
         if (fmt == FMT_UNKNOWN || fmt < FMT_Z16) fmt = FMT_Z24S8;
         s = surf_new(dd, SK_ZBUF, w ? w : dd->mode_w, h ? h : dd->mode_h, fmt);
+        if (!s) goto no_memory;
         s->caps = caps | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
     } else if (caps & DDSCAPS_TEXTURE) {
         if (fmt == FMT_UNKNOWN) { ee_log("texture with unsupported pixel format (flags %lx)", d->ddpfPixelFormat.dwFlags); fmt = FMT_A8R8G8B8; }
@@ -2000,16 +2057,10 @@ static HRESULT WINAPI d_CreateSurface(IDirectDraw7 *This, LPDDSURFACEDESC2 d, ID
             if (levels > full) levels = full;
         }
         s = surf_new(dd, SK_TEX, w, h, fmt);
-        if (w == h && (w == 128 || w == 64) && levels == 1) {   /* 3.9: made by the game's minimap (RTSMiniMap, 0x5197dd..0x519b42)? */
-            DWORD *sp = (DWORD *)__builtin_frame_address(0);
-            MEMORY_BASIC_INFORMATION mi;
-            if (VirtualQuery(sp, &mi, sizeof mi))
-                for (int i = 0; i < 1024 && (BYTE *)(sp + i + 1) <= (BYTE *)mi.BaseAddress + mi.RegionSize; i++)
-                    if (sp[i] >= 0x5197dd && sp[i] < 0x519b42) {
-                        s->minimap = 1;
-                        ee_log("minimap texture %dx%d: shown smoother at 512 x 512", w, h);
-                        break;
-                    }
+        if (!s) goto no_memory;
+        if (w == h && (w == 128 || w == 64) && levels == 1 && minimap_is_games(__builtin_frame_address(0))) {
+            s->minimap = 1;
+            ee_log("minimap texture %dx%d: shown smoother at 512 x 512", w, h);
         }
         s->caps = caps | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
         s->caps2 = caps2;
@@ -2019,6 +2070,7 @@ static HRESULT WINAPI d_CreateSurface(IDirectDraw7 *This, LPDDSURFACEDESC2 d, ID
         for (int l = 1; l < levels; l++) {
             lw = lw > 1 ? lw / 2 : 1; lh = lh > 1 ? lh / 2 : 1;
             Surf *m = surf_new(dd, SK_TEX, lw, lh, fmt);
+            if (!m) goto no_memory;
             m->root = s;
             m->level = l;
             m->levels = levels;
@@ -2027,7 +2079,7 @@ static HRESULT WINAPI d_CreateSurface(IDirectDraw7 *This, LPDDSURFACEDESC2 d, ID
             prev->next = m;
             prev = m;
         }
-        for (Surf *l = s; l; l = l->next) { surf_alloc(l); l->dirty = 1; }
+        for (Surf *l = s; l; l = l->next) { if (!surf_alloc(l)) goto no_memory; l->dirty = 1; }
         if (d->dwFlags & DDSD_CKSRCBLT) {
             for (Surf *l = s; l; l = l->next) {
                 l->has_ckey = 1; l->ckey_lo = d->ddckCKSrcBlt.dwColorSpaceLowValue; l->ckey_hi = d->ddckCKSrcBlt.dwColorSpaceHighValue;
@@ -2037,20 +2089,28 @@ static HRESULT WINAPI d_CreateSurface(IDirectDraw7 *This, LPDDSURFACEDESC2 d, ID
         if (fmt == FMT_UNKNOWN) fmt = display_fmt(dd);
         if (w <= 0 || h <= 0) { UNLOCK(); return DDERR_INVALIDPARAMS; }
         s = surf_new(dd, SK_PLAIN, w, h, fmt);
+        if (!s) goto no_memory;
         s->caps = caps | ((caps & DDSCAPS_SYSTEMMEMORY) ? 0 : DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
         if (caps & DDSCAPS_3DDEVICE) ee_log("off-screen 3D render target %dx%d requested (drawn as plain surface)", w, h);
         if (d->dwFlags & DDSD_LPSURFACE) {
             s->mem = d->lpSurface;
             s->own_mem = 0;
             if (d->dwFlags & DDSD_PITCH) s->pitch = d->lPitch;
-        } else surf_alloc(s);
+        } else if (!surf_alloc(s)) goto no_memory;
         if (d->dwFlags & DDSD_CKSRCBLT) {
             s->has_ckey = 1; s->ckey_lo = d->ddckCKSrcBlt.dwColorSpaceLowValue; s->ckey_hi = d->ddckCKSrcBlt.dwColorSpaceHighValue;
         }
     }
+    surf_link(s);
+    IDirectDraw7_AddRef(This);               /* its s->dd is used until the surface goes */
     UNLOCK();
     *out = (IDirectDrawSurface7 *)s;
     return DD_OK;
+no_memory:
+    surf_free_chain(s);
+    UNLOCK();
+    ee_log("CreateSurface: no memory for %dx%d (caps %08lx)", w ? w : dd->mode_w, h ? h : dd->mode_h, caps);
+    return DDERR_OUTOFMEMORY;
 }
 
 static HRESULT WINAPI d_DuplicateSurface(IDirectDraw7 *This, IDirectDrawSurface7 *s, IDirectDrawSurface7 **o)
@@ -2183,11 +2243,17 @@ static HRESULT WINAPI d_SetDisplayMode(IDirectDraw7 *This, DWORD w, DWORD h, DWO
     (void)rate; (void)flags;
     TRACE("DirectDraw::SetDisplayMode");
     LOCK();
-    dd->mode_w = (int)w; dd->mode_h = (int)h; dd->mode_bpp = bpp == 16 ? 16 : 32;
     if (dd->hwnd && (dd->coop & DDSCL_FULLSCREEN)) make_borderless(dd->hwnd);
-    int ok = backend_set_mode(dd, (int)w, (int)h);
+    if (!backend_set_mode(dd, (int)w, (int)h)) {
+        if (dd->mode_w) backend_set_mode(dd, dd->mode_w, dd->mode_h);          /* the surfaces still have the old size */
+        ee_log("SetDisplayMode %lux%lu %lu bpp: no memory, still %dx%d", w, h, bpp, dd->mode_w, dd->mode_h);
+        UNLOCK();
+        return DDERR_OUTOFMEMORY;
+    }
+    dd->mode_w = (int)w; dd->mode_h = (int)h; dd->mode_bpp = bpp == 16 ? 16 : 32;
     if (dd->primary) {                      /* the surfaces follow the mode, like after a real mode change */
         Surf *p = dd->primary;
+        if (p->own_mem) { free(p->mem); p->mem = NULL; }        /* made again at the new size when it is needed */
         p->w = (int)w; p->h = (int)h; p->fmt = display_fmt(dd); p->bpp = fmt_bpp(p->fmt); p->pitch = (int)w * p->bpp / 8;
         if (p->next) {
             Surf *b = p->next;
@@ -2197,7 +2263,7 @@ static HRESULT WINAPI d_SetDisplayMode(IDirectDraw7 *This, DWORD w, DWORD h, DWO
     }
     ee_log("SetDisplayMode %lux%lu %lu bpp", w, h, bpp);
     UNLOCK();
-    return ok ? DD_OK : DDERR_GENERIC;
+    return DD_OK;
 }
 
 static HRESULT WINAPI d_WaitForVerticalBlank(IDirectDraw7 *This, DWORD f, HANDLE e) { (void)This; (void)f; (void)e; return DD_OK; }
@@ -2238,6 +2304,71 @@ static IDirectDraw7Vtbl dd_vtbl = {
     d_GetDeviceIdentifier, d_StartModeTest, d_EvaluateMode
 };
 
+/* ================================================================== a new device after the graphics card was reset */
+/* Everything lives on the device, so all of it is let go and made again: the surfaces have their pixels in system
+   memory (what only the card had, the game's last picture and pieces of it saved under the cursor, is black until the
+   game draws it again). A second at most is normal; after 10 s Windows' software device (WARP) shows the picture. */
+static void release_device(void)
+{
+    ID3D11DeviceContext_ClearState(G.ctx);
+    release_rt();
+    device_release();
+    text_device_release();
+    shadow_device_release();
+    post_device_release();
+    minimap_release();
+    pull_release();
+    SAFE_RELEASE(G.ovl_srv); SAFE_RELEASE(G.ovl);
+    SAFE_RELEASE(G.gamma_srv); SAFE_RELEASE(G.gamma_tex);
+    G.gamma_on = 0;
+    for (Surf *s = s_all; s; s = s->all_next) {
+        SAFE_RELEASE(s->srv); SAFE_RELEASE(s->tex);
+        s->gpu_newer = s->hd = s->keyed = 0;
+        for (Surf *l = s; l; l = l->next) l->dirty = 1;
+    }
+    drop_swapchain();
+    SAFE_RELEASE(G.factory);
+    ID3D11DeviceContext_Flush(G.ctx);
+    SAFE_RELEASE(G.ctx);
+    SAFE_RELEASE(G.dev);
+    s_latency_set = 0;
+}
+
+static int device_rebuild(void)
+{
+    double now = ee_now();
+    if (now < s_lost.next) return 0;
+    s_lost.next = now + 500.0;
+    ID3D11Device *dev = NULL;
+    ID3D11DeviceContext *ctx = NULL;
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_10_0;
+    int soft = 0;
+    HRESULT hr = make_device(D3D_DRIVER_TYPE_HARDWARE, &dev, &fl, &ctx);
+    if (FAILED(hr) && now - s_lost.since > 10000.0) { soft = 1; hr = make_device(D3D_DRIVER_TYPE_WARP, &dev, &fl, &ctx); }
+    if (SUCCEEDED(hr) && FAILED(ID3D11Device_GetDeviceRemovedReason(dev))) { hr = E_FAIL; SAFE_RELEASE(ctx); SAFE_RELEASE(dev); }
+    if (SUCCEEDED(hr)) {                      /* only now the old one goes: until then every call has a device to go to */
+        int w = G.rt_w, h = G.rt_h;
+        double since = s_lost.since;
+        release_device();
+        G.dev = dev; G.ctx = ctx; G.fl = fl;
+        s_lost.on = 0;
+        if (set_up_device() && backend_set_mode(NULL, w, h) && !s_lost.on) {
+            if (g_ramp_set) gamma_upload();
+            ee_log("graphics device made again after %.1f s: %s%s", (now - s_lost.since) / 1000.0, G.adapter, soft ? " (in software)" : "");
+            toast_show(L"The graphics card was reset by Windows", soft ? L"The picture is back, but slow: save and start the game again"
+                                                                       : L"The picture is back, the game goes on", 8000);
+            return 1;
+        }
+        s_lost.on = 1; s_lost.since = since; s_lost.next = now + 500.0;       /* the card is not ready after all */
+    }
+    if (!s_lost.said && now - s_lost.since > 12000.0) {
+        s_lost.said = 1;
+        ee_log("no new graphics device after %.0f s (%08lx): no picture", (now - s_lost.since) / 1000.0, hr);
+        toast_show(L"The graphics card was reset and does not come back", L"The game still runs, without a picture: close it and start it again", 600000);
+    }
+    return 0;
+}
+
 /* ================================================================== DDRAW.dll replacements */
 static HRESULT WINAPI my_DirectDrawCreateEx(GUID *guid, void **out, REFIID iid, IUnknown *outer)
 {
@@ -2247,6 +2378,7 @@ static HRESULT WINAPI my_DirectDrawCreateEx(GUID *guid, void **out, REFIID iid, 
     if (!IsEqualGUID(iid, &IID_IDirectDraw7)) return DDERR_INVALIDPARAMS;
     if (!backend_init()) return DDERR_NODIRECTDRAWHW;
     DDraw *dd = calloc(1, sizeof *dd);
+    if (!dd) return DDERR_OUTOFMEMORY;
     dd->lpVtbl = &dd_vtbl;
     dd->d3dVtbl = &d3d7_vtbl;
     dd->ref = 1;
@@ -2282,30 +2414,24 @@ static LONG WINAPI my_ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
 /* 3.5: careful with every pointer - NeoEE's exe has its import names and addresses in one array
    (OriginalFirstThunk == FirstThunk), so once loaded the names are gone: then the import is found by
    its address instead (crashed at the start on Windows: "read of address 744372e2"). */
-static int iat_readable(const void *p, size_t n)
-{
-    MEMORY_BASIC_INFORMATION mi;
-    if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
-    return (const BYTE *)p + n <= (const BYTE *)mi.BaseAddress + mi.RegionSize;
-}
 static int iat_name_is(const BYTE *b, DWORD rva, const char *want)
 {
     const char *s = (const char *)(b + rva);
     size_t n = strlen(want);
-    return rva && iat_readable(s, n + 1) && !_strnicmp(s, want, n) && !s[n];
+    return rva && ee_readable(s, n + 1) && !_strnicmp(s, want, n) && !s[n];
 }
 /* every import of dll!fn in mod -> repl (or, with get, only finds it); the number of slots */
 static int iat_walk(HMODULE mod, const char *dll, const char *fn, void *repl)
 {
     BYTE *b = (BYTE *)mod;
-    if (!b || !iat_readable(b, 0x400)) return 0;
+    if (!b || !ee_readable(b, 0x400)) return 0;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
-    if (!iat_readable(nt, sizeof *nt)) return 0;
+    if (!ee_readable(nt, sizeof *nt)) return 0;
     IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if (!dir.VirtualAddress) return 0;
     int n = 0;
     for (IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(b + dir.VirtualAddress);
-         iat_readable(imp, sizeof *imp) && imp->Name; imp++) {
+         ee_readable(imp, sizeof *imp) && imp->Name; imp++) {
         if (!iat_name_is(b, imp->Name, dll)) continue;
         int by_name = imp->OriginalFirstThunk && imp->OriginalFirstThunk != imp->FirstThunk;
         void *target = NULL;
@@ -2316,11 +2442,11 @@ static int iat_walk(HMODULE mod, const char *dll, const char *fn, void *repl)
         }
         IMAGE_THUNK_DATA *names = (IMAGE_THUNK_DATA *)(b + (by_name ? imp->OriginalFirstThunk : imp->FirstThunk));
         IMAGE_THUNK_DATA *iat = (IMAGE_THUNK_DATA *)(b + imp->FirstThunk);
-        for (; iat_readable(iat, sizeof *iat) && iat_readable(names, sizeof *names) && names->u1.AddressOfData; names++, iat++) {
+        for (; ee_readable(iat, sizeof *iat) && ee_readable(names, sizeof *names) && names->u1.AddressOfData; names++, iat++) {
             if (by_name) {
                 if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
                 const IMAGE_IMPORT_BY_NAME *ibn = (const IMAGE_IMPORT_BY_NAME *)(b + names->u1.AddressOfData);
-                if (!iat_readable(ibn, 2) || !iat_name_is(b, names->u1.AddressOfData + 2, fn)) continue;
+                if (!ee_readable(ibn, 2) || !iat_name_is(b, names->u1.AddressOfData + 2, fn)) continue;
             } else if (iat->u1.Function != (ULONG_PTR)target) continue;
             DWORD old;
             if (!VirtualProtect(&iat->u1.Function, sizeof(void *), PAGE_READWRITE, &old)) continue;

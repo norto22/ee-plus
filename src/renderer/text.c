@@ -77,11 +77,18 @@ static void cache_reset(void)
 
 static int atlas_init(void)
 {
+    static unsigned failed;                         /* no room for it: not again before the settings or the resolution change */
     if (atlas) return 1;
+    if (failed == g_target_gen) return 0;
     D3D11_TEXTURE2D_DESC td = { ATLAS, ATLAS, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
                                 D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-    if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &atlas))) return 0;
-    ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)atlas, NULL, &atlas_srv);
+    if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &atlas)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)atlas, NULL, &atlas_srv))) {
+        ee_log("sharp text: no room for its texture: original text");
+        SAFE_RELEASE(atlas);
+        failed = g_target_gen;
+        return 0;
+    }
     DWORD white[64];
     for (int i = 0; i < 64; i++) white[i] = 0xffffffffu;
     D3D11_BOX b = { 0, 0, 0, 8, 8, 1 };
@@ -143,6 +150,8 @@ static DWORD hash_key(const BYTE *k, int n, int font, int wide)
     return h ? h : 1;
 }
 
+static void text_flush(void);
+
 /* rasterise one string into the atlas (or find it there) */
 static TEntry *get_entry(int fi, int wide, const void *str, int len, const INT *dx, UINT opts, int adv)
 {
@@ -185,14 +194,17 @@ static TEntry *get_entry(int fi, int wide, const void *str, int len, const INT *
     static TEntry tmp;
     TEntry *e = &tmp;
     if (cacheable) {
-        if (ncache > CACHE_SLOTS * 3 / 4) cache_reset();
+        if (ncache > CACHE_SLOTS * 3 / 4) { text_flush(); cache_reset(); }     /* the quads still point at the old letters */
         int s = (int)(h % CACHE_SLOTS);
         while (cache[s].hash) s = (s + 1) % CACHE_SLOTS;
-        e = &cache[s];
-        e->hash = h; e->font = fi; e->wide = wide; e->len = klen;
-        e->key = malloc((size_t)klen);
-        memcpy(e->key, key, (size_t)klen);
-        ncache++;
+        BYTE *copy = malloc((size_t)klen + 1);
+        if (copy) {                                        /* (without it: drawn, but not kept) */
+            memcpy(copy, key, (size_t)klen);
+            e = &cache[s];
+            e->hash = h; e->font = fi; e->wide = wide; e->len = klen;
+            e->key = copy;
+            ncache++;
+        }
     }
     e->adv = adv;
     e->empty = x1 < 0;
@@ -200,7 +212,8 @@ static TEntry *get_entry(int fi, int wide, const void *str, int len, const INT *
     int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
     if (shelf_x + bw + 1 > ATLAS) { shelf_x = 0; shelf_y += shelf_h + 1; shelf_h = 0; }
     if (shelf_y + bh + 1 > ATLAS) {
-        /* atlas full: start over (draws already issued keep the old contents) */
+        /* atlas full: start over, once the quads of this session that need the old letters are drawn */
+        text_flush();
         cache_reset();
         return get_entry(fi, wide, str, len, dx, opts, adv);
     }
@@ -238,8 +251,10 @@ static void push_quad(float x0, float y0, float x1, float y1, float u0, float v0
         if (y1 > cy1) { v1 -= (y1 - cy1) * dv; y1 = cy1; }
     }
     if (nverts + 6 > capverts) {
-        capverts = capverts ? capverts * 2 : 6 * 512;
-        verts = realloc(verts, (size_t)capverts * sizeof *verts);
+        int cap = capverts ? capverts * 2 : 6 * 512;
+        TVert *more = realloc(verts, (size_t)cap * sizeof *verts);
+        if (!more) return;
+        verts = more; capverts = cap;
     }
     TVert q[6] = { { x0, y0, u0, v0, c }, { x1, y0, u1, v0, c }, { x0, y1, u0, v1, c },
                    { x1, y0, u1, v0, c }, { x1, y1, u1, v1, c }, { x0, y1, u0, v1, c } };
@@ -271,7 +286,55 @@ static int on_tfill(const RECT *c)
 
 static int title_seen;                  /* 3.9.6: the age name was drawn in this DC session */
 static int modes_seen;                  /* 3.9.8: the game setup screen's "Game Unit Limit" was drawn */
-static void text_flush(void);
+
+/* 3.10.1: the chat. The game draws a player's name at the left edge of the chat window, then the message on the same
+   line - but counts the message's place from the window's edge instead of the screen's, so it starts on the name.
+   Seen as: a text at the clip's left edge, then one with the same line and clip that begins before that text ends and
+   would begin just behind it with the clip's left added. Returns how far to move the text at x. */
+typedef struct { int y, end; DWORD frame; RECT clip; } ChatName;
+static int chat_shift(ChatName *c, int x, int y, int adv, const RECT *clip, int gap)
+{
+    int left = clip->left, shift = 0;
+    if (c->end && c->frame == G.frames && c->y == y && EqualRect(&c->clip, clip) && x < c->end - 2 &&
+        x + left >= c->end - 2 && x + left <= c->end + gap) shift = left;
+    c->end = 0;
+    if (left > 0 && abs(x - left) <= 2 && adv > 0) { c->end = x + adv; c->y = y; c->frame = G.frames; c->clip = *clip; }
+    return shift;
+}
+
+static int text_width(HDC dc, const void *str, int n, const INT *dx, UINT opts, int wide)
+{
+    if (dx) {
+        int adv = 0;
+        for (int i = 0; i < n; i++) adv += dx[(opts & ETO_PDY) ? i * 2 : i];
+        return adv;
+    }
+    SIZE sz = { 0, 0 };
+    if (n > 0 && wide) GetTextExtentPoint32W(dc, str, n, &sz);
+    else if (n > 0) GetTextExtentPoint32A(dc, str, n, &sz);
+    return sz.cx;
+}
+
+/* how many characters of a string go into one atlas entry: a long one is drawn in pieces, so that they are kept too
+   (as a whole it was drawn anew, and filled the atlas, every frame). A two-byte character stays whole. */
+static int piece_len(HDC dc, const void *str, int n, const INT *dx, UINT opts, int wide)
+{
+    int fit = MAX_KEY / ((wide ? 2 : 1) + (dx ? 4 : 0));
+    if (opts & (ETO_PDY | ETO_RTLREADING | ETO_GLYPH_INDEX)) return n;
+    if (n > fit) n = fit;
+    else if (text_width(dc, str, n, dx, opts, wide) <= ATLAS / 2) return n;
+    for (;;) {
+        int k = 0;
+        while (k < n) {
+            int step = wide ? (IS_HIGH_SURROGATE(((const WCHAR *)str)[k]) ? 2 : 1) : IsDBCSLeadByte(((const BYTE *)str)[k]) ? 2 : 1;
+            if (k + step > n) break;
+            k += step;
+        }
+        if (k < 1) k = 1;
+        if (k < 4 || text_width(dc, str, k, dx, opts, wide) <= ATLAS / 2) return k;
+        n = k / 2;
+    }
+}
 
 /* one ExtTextOut on the game's back-buffer DC */
 static BOOL draw_text(HDC dc, int x, int y, UINT opts, const RECT *rc, const void *str, UINT n, const INT *dx, int wide)
@@ -287,20 +350,13 @@ static BOOL draw_text(HDC dc, int x, int y, UINT opts, const RECT *rc, const voi
         char a[20];
         if (wide) { int k = WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)str, (int)n, a, 19, NULL, NULL); a[k > 0 ? k : 0] = 0; }
         else { memcpy(a, str, n); a[n] = 0; }
-        extern void mi_note_number(const char *s, int x, int y);
         mi_note_number(a, x, y);
     }
     int fi = font_index(dc);
     if (fi < 0) return FALSE;
     TEXTMETRICA tm;
     GetTextMetricsA(dc, &tm);
-    int adv = 0;
-    if (dx) { for (UINT i = 0; i < n; i++) adv += dx[(opts & ETO_PDY) ? i * 2 : i]; }
-    else if (n) {
-        SIZE sz = { 0, 0 };
-        if (wide) GetTextExtentPoint32W(dc, str, (int)n, &sz); else GetTextExtentPoint32A(dc, str, (int)n, &sz);
-        adv = sz.cx;
-    }
+    int adv = text_width(dc, str, (int)n, dx, opts, wide);
     UINT ta = GetTextAlign(dc);
     if (ta & TA_UPDATECP) { POINT p; GetCurrentPositionEx(dc, &p); x = p.x; y = p.y; }
     int cx = x, cy = y;
@@ -308,12 +364,11 @@ static BOOL draw_text(HDC dc, int x, int y, UINT opts, const RECT *rc, const voi
     else if (ta & TA_RIGHT) cx = x - adv;
     if ((ta & TA_BASELINE) == TA_BASELINE) cy = y - tm.tmAscent;
     else if (ta & TA_BOTTOM) cy = y - tm.tmHeight;
-    if (title) { extern void mi_note_title(int, int, int, int); mi_note_title(cx, cy, adv, tm.tmHeight); title_seen = 1; }
+    if (title) { mi_note_title(cx, cy, adv, tm.tmHeight); title_seen = 1; }
     if (n >= 4 && n < 24 && y > G.rt_h / 12) { /* 3.9.8: the game setup screen's labels (gamemodes.c, the Mode list) */
         char a[32];
         if (wide) { int k = WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)str, (int)n, a, 31, NULL, NULL); a[k > 0 ? k : 0] = 0; }
         else { memcpy(a, str, n); a[n] = 0; }
-        extern int modes_note_text(const char *s, int x, int y, int w, int h);
         if (modes_note_text(a, cx, cy, adv, tm.tmHeight)) modes_seen = 1;
     }
     RECT clip = { 0, 0, G.rt_w, G.rt_h }, cb;
@@ -330,34 +385,40 @@ static BOOL draw_text(HDC dc, int x, int y, UINT opts, const RECT *rc, const voi
     }
     RECT tclip = clip;
     if ((opts & ETO_CLIPPED) && rc) IntersectRect(&tclip, &tclip, rc);
+    static ChatName chat;
+    cx += chat_shift(&chat, cx, cy, adv, &tclip, 2 * tm.tmAveCharWidth);
     if ((opts & ETO_OPAQUE) && rc) fill_rect(rc, GetBkColor(dc), &clip);
     else if (GetBkMode(dc) == OPAQUE && n) {
         RECT cell = { cx, cy, cx + adv, cy + tm.tmHeight };
         fill_rect(&cell, GetBkColor(dc), &tclip);
     }
-    if (n) {
-        TEntry *e = get_entry(fi, wide, str, (int)n, dx, opts, adv);
-        if (!e) return FALSE;
-        if (!e->empty) {
-            COLORREF c = GetTextColor(dc);
-            {   /* v2.7.1: dark text on a message box / tooltip that now has the HUD's navy look */
+    COLORREF c = GetTextColor(dc);
+    DWORD am = 0;                            /* 0: the colour is not worked out yet */
+    for (int at = 0, px0 = cx; at < (int)n; ) {
+        const void *part = (const BYTE *)str + at * (wide ? 2 : 1);
+        const INT *pdx = dx ? dx + at : NULL;
+        int len = piece_len(dc, part, (int)n - at, pdx, opts, wide);
+        int w = len == (int)n ? adv : text_width(dc, part, len, pdx, opts, wide);
+        TEntry *e = get_entry(fi, wide, part, len, pdx, opts, w);
+        if (!e && !at) return FALSE;
+        if (e && !e->empty) {
+            RECT cell = { cx, cy, cx + adv, cy + tm.tmHeight };
+            if (!am) {   /* v2.7.1: dark text on a message box / tooltip that now has the HUD's navy look */
                 int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
-                RECT cell = { cx, cy, cx + adv, cy + tm.tmHeight };
                 if (r * 30 + g * 59 + b * 11 < 100 * 100 && ui_on_parchment(&cell)) {
                     int mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
                     c = mx - mn < 40 ? RGB(236, 228, 210) : RGB(255 - (255 - r) / 3, 255 - (255 - g) / 3, 255 - (255 - b) / 3);
                 }
-            }
-            DWORD am = 0xff000000u;
-            {
-                RECT cell = { cx, cy, cx + adv, cy + tm.tmHeight };
+                am = 0xff000000u;
                 if (on_tfill(&cell)) am = 0xfe000000u;
                 else if (GetRValue(c) * 30 + GetGValue(c) * 59 + GetBValue(c) * 11 < 107 * 100) session_dark = 1;
             }
-            float px = (float)(cx + e->ox), py = (float)(cy + e->oy);
+            float px = (float)(px0 + e->ox), py = (float)(cy + e->oy);
             push_quad(px, py, px + e->aw, py + e->ah, (float)e->ax / ATLAS, (float)e->ay / ATLAS,
                       (float)(e->ax + e->aw) / ATLAS, (float)(e->ay + e->ah) / ATLAS, am | (c & 0xffffff), &tclip);
         }
+        at += len;
+        px0 += w;
     }
     if (ta & TA_UPDATECP) MoveToEx(dc, x + adv, y, NULL);
     return TRUE;
@@ -403,7 +464,7 @@ void text_session_begin(HDC dc)
     session_dark = 0;
     title_seen = 0;
     modes_seen = 0;
-    active = cfg.text_mode != 0 && atlas;
+    active = cfg.text_mode != 0 && atlas_init();
 }
 
 void text_session_end(void)
@@ -412,8 +473,8 @@ void text_session_end(void)
     if (title_seen || modes_seen) {    /* 3.9.6: the top bar's match time and next-age tooltip, over this text;
                                           3.9.8: the Mode list on the game setup screen */
         text_flush();
-        if (title_seen) { extern void mi_topbar_draw(void); mi_topbar_draw(); }
-        if (modes_seen) { extern void modes_draw(void); modes_draw(); }
+        if (title_seen) mi_topbar_draw();
+        if (modes_seen) modes_draw();
         title_seen = modes_seen = 0;
         return;
     }
@@ -435,6 +496,14 @@ static void text_flush(void)
     ID3D11DeviceContext_Unmap(G.ctx, (ID3D11Resource *)tvb, 0);
     text_draw_batch(tvb, (UINT)nverts, atlas_srv, session_dark);
     nverts = 0;
+}
+
+/* a new device takes the old one's place; the letters are drawn again when they are needed */
+void text_device_release(void)
+{
+    nverts = 0;
+    SAFE_RELEASE(tvb); tvb_cap = 0;
+    SAFE_RELEASE(atlas_srv); SAFE_RELEASE(atlas);
 }
 
 void text_init(HMODULE base)

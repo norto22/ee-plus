@@ -45,6 +45,23 @@ static int g_profile;               /* write the slot profile to eeplus_renderer
 static int g_d3d11;                 /* stage 2 backend active */
 
 static CRITICAL_SECTION g_logcs;
+#define LOG_MAX  (2 * 1024 * 1024)           /* a log of this size starts again with its last part */
+#define LOG_KEEP (256 * 1024)
+static void log_shorten(const char *path)
+{
+    char *b = malloc(LOG_KEEP);
+    FILE *f = b ? fopen(path, "rb") : NULL;
+    size_t n = 0, at = 0;
+    if (f && !fseek(f, -(long)LOG_KEEP, SEEK_END)) n = fread(b, 1, LOG_KEEP, f);
+    if (f) fclose(f);
+    while (at < n && b[at] != '\n') at++;    /* from a whole line on */
+    if (at < n && (f = fopen(path, "wb")) != NULL) {
+        fputs("(the older part of this log was removed)\r\n", f);
+        fwrite(b + at + 1, 1, n - at - 1, f);
+        fclose(f);
+    }
+    free(b);
+}
 void ee_log(const char *fmt, ...)
 {
     char path[MAX_PATH], buf[1024];
@@ -60,7 +77,9 @@ void ee_log(const char *fmt, ...)
         SYSTEMTIME t;
         GetLocalTime(&t);
         fprintf(f, "[%02d:%02d:%02d] %s\n", t.wHour, t.wMinute, t.wSecond, buf);
+        long size = ftell(f);
         fclose(f);
+        if (size > LOG_MAX) log_shorten(path);
     }
     LeaveCriticalSection(&g_logcs);
 }
@@ -131,7 +150,7 @@ static void load_config(void)
     cfg.debug = GetPrivateProfileIntA("Debug", "TraceCalls", cfg.debug, ini);
     cfg.trace_blits = GetPrivateProfileIntA("Debug", "TraceBlits", 0, ini);
     g_profile = GetPrivateProfileIntA("Debug", "Profile", g_profile, ini);
-    { extern int g_nodepth; g_nodepth = GetPrivateProfileIntA("Debug", "NoDepth", 0, ini); }
+    g_nodepth = GetPrivateProfileIntA("Debug", "NoDepth", 0, ini);
     cfg.anisotropy = GetPrivateProfileIntA("Textures", "Anisotropy", cfg.anisotropy, ini);
     cfg.trilinear = GetPrivateProfileIntA("Textures", "Trilinear", cfg.trilinear, ini);
     cfg.lod_bias = ini_float("Textures", "LodBias", cfg.lod_bias, ini);
@@ -195,7 +214,9 @@ static int load_original(void)
        (its own globals), so the stock "Direct3D Hardware TnL" entry stays untouched. The game
        only scans its own folder for plugins, so the copy is not listed twice. */
     char src[MAX_PATH], sub[MAX_PATH], path[MAX_PATH];
+    static int broken;                       /* its exports are missing: not asked again */
     if (g_orig) return 1;
+    if (broken) return 0;
     snprintf(src, sizeof src, "%s\\" ORIGINAL_PLUGIN, g_dir);
     snprintf(sub, sizeof sub, "%s\\" EEP_DIR, g_dir);
     snprintf(path, sizeof path, "%s\\" EEP_DIR "\\" EEP_FILE_PREFIX "tnl_base.dll", g_dir);
@@ -217,7 +238,12 @@ static int load_original(void)
     o_name = (pim_name_fn)GetProcAddress(g_orig, "PIMGetName");
     o_valid = (pim_valid_fn)GetProcAddress(g_orig, "PIMIsValid");
     o_rast = (pim_rast_fn)GetProcAddress(g_orig, "RPIMGetRasterizer");
-    if (!o_type || !o_name || !o_valid || !o_rast) { ee_log("original plugin exports missing"); return 0; }
+    if (!o_type || !o_name || !o_valid || !o_rast) {
+        ee_log("original plugin exports missing");
+        broken = 1;
+        g_orig = NULL;                       /* left in memory: its imports may be in use */
+        return 0;
+    }
     rename_rasterizer(o_rast());
     return 1;
 }
@@ -523,11 +549,12 @@ static void startup_once(void)
     static int done;
     if (done) return;
     done = 1;
-    { extern void net_early(void); net_early(); }   /* 3.5: before the game makes its data-check number */
-    { extern void modes_init(void); modes_init(); }   /* 3.9.8: game modes */
-    run_launcher();
+    run_launcher();                                 /* it may change the HUD files, hotkeys and settings read below */
+    net_early();   /* 3.5: before the game makes its data-check number */
+    net_watch_mode();   /* 3.7: single player, host or join */
+    modes_init();   /* 3.9.8: game modes */
     ee_session_note(NULL);                          /* 3.6: the game is running (see session_end) */
-    { extern void discord_start(void); discord_start(); }   /* 3.9.7 */
+    discord_start();   /* 3.9.7 */
     patch_menu_mode();
 }
 
@@ -629,7 +656,7 @@ __declspec(dllexport) void *RPIMGetRasterizer(void)
 /* ------------------------------------------------------------------ crash report */
 /* A crash writes the faulting module + offset, the registers and the module return addresses
    found on the stack into eeplus_renderer.log, so a crash on any PC can be traced to its code. */
-static void addr_name(DWORD a, char *out, size_t n)
+void ee_addr_name(DWORD a, char *out, size_t n)
 {
     HMODULE m = NULL;
     char path[MAX_PATH] = "?";
@@ -639,19 +666,29 @@ static void addr_name(DWORD a, char *out, size_t n)
         snprintf(out, n, "%s+%lx", b ? b + 1 : path, (unsigned long)(a - (DWORD)(UINT_PTR)m));
     } else snprintf(out, n, "%08lx", (unsigned long)a);
 }
-static int code_addr(DWORD a)
+int ee_is_code(DWORD a)
 {
     MEMORY_BASIC_INFORMATION mi;
     if (a < 0x10000 || !VirtualQuery((LPCVOID)(UINT_PTR)a, &mi, sizeof mi)) return 0;
     return mi.State == MEM_COMMIT && (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) &&
            mi.Type == MEM_IMAGE;
 }
+/* can n bytes be read there? from, to (may be NULL): the whole piece of memory around them that can */
+int ee_memory(const void *p, size_t n, const BYTE **from, const BYTE **to)
+{
+    MEMORY_BASIC_INFORMATION mi;
+    if (!p || (UINT_PTR)p + n < (UINT_PTR)p || !VirtualQuery(p, &mi, sizeof mi)) return 0;
+    if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+    if (from) *from = mi.BaseAddress;
+    if (to) *to = (const BYTE *)mi.BaseAddress + mi.RegionSize;
+    return (const BYTE *)p + n <= (const BYTE *)mi.BaseAddress + mi.RegionSize;
+}
 static void crash_report(EXCEPTION_POINTERS *e, const char *kind)
 {
     EXCEPTION_RECORD *x = e->ExceptionRecord;
     CONTEXT *c = e->ContextRecord;
     char at[160];
-    addr_name((DWORD)(UINT_PTR)x->ExceptionAddress, at, sizeof at);
+    ee_addr_name((DWORD)(UINT_PTR)x->ExceptionAddress, at, sizeof at);
     ee_log("%s: exception %08lx at %s, thread %lu", kind, x->ExceptionCode, at, GetCurrentThreadId());
     if (x->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && x->NumberParameters >= 2)
         ee_log("  %s of address %08lx", x->ExceptionInformation[0] == 0 ? "read" : x->ExceptionInformation[0] == 1 ? "write" : "execute",
@@ -665,7 +702,7 @@ static void crash_report(EXCEPTION_POINTERS *e, const char *kind)
         MEMORY_BASIC_INFORMATION mi;
         if (!VirtualQuery(sp + i, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & PAGE_GUARD)) break;
         DWORD v = sp[i];
-        if (code_addr(v)) { addr_name(v, at, sizeof at); ee_log("  stack +%03x: %s", i * 4, at); found++; }
+        if (ee_is_code(v)) { ee_addr_name(v, at, sizeof at); ee_log("  stack +%03x: %s", i * 4, at); found++; }
     }
 #else
     (void)c;

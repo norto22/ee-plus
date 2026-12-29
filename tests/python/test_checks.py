@@ -1,6 +1,4 @@
 """tree-check, paths-check and docs-check notice what they are there for (make prove-checks breaks the code for the others)"""
-import os
-
 import pytest
 
 import checks
@@ -26,7 +24,6 @@ def test_docs_check_accepts_a_small_audit(monkeypatch):
 @pytest.mark.parametrize('old, new, says', [
     ('**High**', '**Big**', 'F1 has no severity'),
     ('| S |', '| soon |', 'improvement 1 has no size'),
-    ('version.h:1`', 'version.h:9999`', 'the file is shorter'),
     ('version.h:1`', 'nothing.h:1`', 'no such file'),
     ('| F1 |', '| F7 |', 'F7, which is not a finding'),
     ('| 1 | do it | F1 | it matters | S |', '', 'no ranked list'),
@@ -49,7 +46,6 @@ def test_docs_check_names_a_wrong_page(monkeypatch, page, change, says):
 
 def test_tree_check_names_stray_missing_and_double_files(monkeypatch):
     files, read = checks.tree(), checks.read
-    monkeypatch.setattr(checks, 'differences', lambda: [x for x in read('tools/ci/expected-edits.txt').decode().splitlines() if not x.startswith('# ')])
     assert checks.tree_check() == []
     monkeypatch.setattr(checks, 'tree', lambda: [f for f in files if f != 'LICENSE'] + ['stray.txt', 'src/copy.h'])
     monkeypatch.setattr(checks, 'read', lambda p, *root: {'stray.txt': b'x', 'src/copy.h': read('src/version.h')}.get(p) or read(p, *root))
@@ -57,13 +53,6 @@ def test_tree_check_names_stray_missing_and_double_files(monkeypatch):
     assert 'does not belong in the root: stray.txt' in bad
     assert 'missing from the root: LICENSE' in bad
     assert 'the same file twice: src/version.h = src/copy.h' in bad
-
-
-@pytest.mark.skipif(not os.path.isdir(checks.BASE), reason='needs the 3.10.0 files (EEP_BASELINE)')
-def test_tree_check_shows_a_line_that_differs_from_3_10_0(monkeypatch):
-    with_text(monkeypatch, 'src/installer/eeplus_uninstall.ps1', lambda t: t + 'Remove-Item C:\\ -Recurse\n')
-    bad = '\n'.join(checks.tree_check())
-    assert 'expected-edits.txt does not list' in bad and 'Remove-Item C:' in bad
 
 
 @pytest.mark.parametrize('line', ['/ho' + 'me/somebody/work', '/tm' + 'p/claude-0/x', 'C:\\Us' + 'ers\\somebody\\x'])

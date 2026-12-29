@@ -12,10 +12,6 @@
 #include <string.h>
 #include <time.h>
 
-int mi_in_match(void);
-double mi_match_seconds(void);
-int graphs_player_count(void);
-void techtree_age_name(int e, wchar_t *out, int n);
 
 static HANDLE s_pipe = INVALID_HANDLE_VALUE;
 static char s_id[32];
@@ -106,7 +102,7 @@ static DWORD WINAPI discord_thread(LPVOID p)
             techtree_age_name(g_epoch, an, 64);
             json_utf8(an, details, sizeof details);
             int role = net_role(), np = graphs_player_count();
-            const char *kind = role ? "Multiplayer" : "Single player";
+            const char *kind = role > 0 ? "Multiplayer" : role == 0 ? "Single player" : "In a match";
             if (np >= 2) snprintf(state, sizeof state, "%s \xc2\xb7 %d players", kind, np);
             else snprintf(state, sizeof state, "%s", kind);
         } else {

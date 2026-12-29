@@ -4,31 +4,24 @@
 #   -EEPlus      -> "@EEP_RENDERER_NAME@"     the @EEP_NAME@ renderer (default after install)
 #   -Classic     -> "@EEP_RENDERER_NAME@" on the old DirectDraw path (dgVoodoo2) instead of Direct3D 11
 param([switch]$Hardware, [switch]$EEPlus, [switch]$Classic)
-function Say($msg, $color = 'Gray') { Write-Host $msg -ForegroundColor $color }
 $game = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot '@EEP_FILE_PREFIX@uninstall.ps1') -Library -GameDir $game        # the functions they share
+$ErrorActionPreference = 'Continue'
 foreach ($f in 'DDraw.dll', 'D3DImm.dll') {
-    if (Test-Path (Join-Path $game $f)) { Say "$f found (dgVoodoo2)" Green } else { Say "$f MISSING - run Install @EEP_FILE_NAME@.bat again or copy it from dgVoodoo2 (MS\x86)" Red }
-}
-# 3.5: NeoEE is its own copy of the game; its Empire Earth.exe keeps its settings under Software\Neo\Empire Earth
-function Get-GameKey([string]$exePath) {
-    try {
-        $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exePath))
-        if ($t.Contains("Software\Neo\Empire Earth`0")) { return 'HKCU:\Software\Neo\Empire Earth' }
-    } catch { }
-    return 'HKCU:\Software\SSSI\Empire Earth'
+    if (Test-Path -LiteralPath (Join-Path $game $f)) { Say "$f found (dgVoodoo2)" Green } else { Say "$f MISSING - run Install @EEP_FILE_NAME@.bat again or copy it from dgVoodoo2 (MS\x86)" Red }
 }
 $key = Get-GameKey (Join-Path $game 'Empire Earth.exe')
-if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
 $name = 'Direct3D'
 if ($Hardware) { $name = 'Direct3D Hardware TnL' }
 if ($EEPlus -or $Classic) {
     $name = '@EEP_RENDERER_NAME@'
     $ini = Join-Path $game '@EEP_INI@'
-    if (Test-Path $ini) {
+    if (Test-Path -LiteralPath $ini) {
         $mode = 'd3d11'
         if ($Classic) { $mode = 'classic' }
-        $t = (Get-Content $ini) -replace '^Backend=.*$', "Backend=$mode"
-        Set-Content -Path $ini -Value $t
+        $t = (Get-Content -LiteralPath $ini) -replace '^Backend=.*$', "Backend=$mode"
+        Set-Content -LiteralPath $ini -Value $t
         Say "@EEP_RENDERER_NAME@ backend: $mode" Cyan
     }
 }
@@ -40,10 +33,10 @@ $dark = $EEPlus -and -not $Classic
 $light = Join-Path $PSScriptRoot 'classic\Data\Textures'
 $src = if ($dark) { Join-Path $PSScriptRoot 'files\Data\Textures' } else { $light }
 $dst = Join-Path $game 'Data\Textures'
-if ((Test-Path $light) -and (Test-Path $dst)) {
-    foreach ($f in Get-ChildItem -Path $light -Filter '@EEP_TEX_PREFIX@civbuilder_back_*.sst') {
+if ((Test-Path -LiteralPath $light) -and (Test-Path -LiteralPath $dst)) {
+    foreach ($f in Get-ChildItem -LiteralPath $light -Filter '@EEP_TEX_PREFIX@civbuilder_back_*.sst') {
         $from = Join-Path $src $f.Name
-        if (Test-Path $from) { Copy-Item $from (Join-Path $dst $f.Name) -Force }
+        if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from (Join-Path $dst $f.Name) -Force }
     }
     if ($dark) { Say 'Civilization Builder lists: dark (@EEP_RENDERER_NAME@)' Cyan } else { Say 'Civilization Builder lists: light' Cyan }
 }

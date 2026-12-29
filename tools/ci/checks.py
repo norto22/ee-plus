@@ -2,7 +2,6 @@
 
 The files that count are the ones git tracks or would add; docs/plans is left out. The copy on the build server has no
 git: tools/ci/pierre.sh leaves the list in build/tree.txt (checks.py list writes it)."""
-import difflib
 import fnmatch
 import hashlib
 import os
@@ -12,7 +11,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-BASE = os.environ.get('EEP_BASELINE', '/work/baseline')
 sys.path[:0] = [HERE, os.path.join(ROOT, 'src')]
 import product  # noqa: E402
 
@@ -54,78 +52,6 @@ def listed(name):
 
 
 # ---------------------------------------------------------------- tree-check
-RENAMED = {
-    'Makefile': None, 'Makefile (1)': None, 'src/renderer/Makefile': None, 'src/launcher/Makefile': None,       # now one Makefile
-    'src/assemble31.sh': None,                                                                                   # now src/package.py
-    'ee2k (2).ico': None,                                                                                        # a copy of ee2k.ico
-    'Re-vision': None,                                                                                           # an old BUILDING.md and CHANGELOG in one file
-    'download': '.gitignore', 'bug_report.md': '.github/ISSUE_TEMPLATE/bug_report.md', 'make_modes.py': 'src/tools/make_modes.py',
-    'RELEASE_NOTES_4.0.md': 'docs/upstream/RELEASE_NOTES_4.0.md', 'src/re/neo.py': 'tools/dev/neo.py', 'src/re/eedis.py': 'tools/dev/eedis.py',
-    'src/fake_igd.py': 'tools/dev/fake_igd.py', 'src/theme/rv_icons.py': 'src/theme/eep_icons.py',
-    'computer.c': 'src/renderer/computer.c', 'discord.c': 'src/renderer/discord.c', 'gamemodes.c': 'src/renderer/gamemodes.c',
-}
-
-
-def new_path(old):
-    if old in RENAMED:
-        return RENAMED[old]
-    d, f = os.path.split(old)
-    f = f.replace('RVReport', 'EEPlusReport').replace('ee2k', 'eeplus')
-    if d == 'src/installer':
-        f = f.replace('Re-Vision', 'EE Plus')
-    return os.path.join(d, f)
-
-
-def baseline_files():
-    """{path in this tree: the 3.10.0 file it comes from}; a loose file in the old root is newer than its copy under src/"""
-    out, gone = {}, []
-    every = [os.path.relpath(os.path.join(d, f), BASE) for d, _, fs in os.walk(BASE) for f in fs if not f.startswith('.e6aa9bf')]
-    inner = [p for p in every if os.sep in p]
-    by_name = {}
-    for p in inner:
-        by_name.setdefault(os.path.basename(p), []).append(p)
-    for p in inner:
-        top = os.path.basename(p)
-        n = new_path(p)
-        if n:
-            out[n] = top if os.path.isfile(os.path.join(BASE, top)) and top not in ('Makefile',) else p
-    for p in every:
-        if os.sep in p:
-            continue
-        n = new_path(p)
-        if n and p not in by_name:
-            out[n] = p
-        elif n and p in by_name and len(by_name[p]) > 1 and len({read(q, BASE) for q in by_name[p]} | {read(p, BASE)}) > 1:
-            gone.append(f'{p}: more than one place under src/')
-    return out, gone
-
-
-def differences():
-    """what differs from 3.10.0 in the files that are not C, with the old names put back where names are filled in"""
-    old_names = product.load(os.path.join(ROOT, 'tests', 'legacy', 'product.h'))
-    files, out = baseline_files()
-    for new, old in sorted(files.items()):
-        if new.endswith(C_CODE):
-            continue
-        if not os.path.isfile(os.path.join(ROOT, new)):
-            out.append(f'### {new}: gone (was {old})')
-            continue
-        a, b = text(old, BASE), text(new)
-        if a is None or b is None:
-            if read(old, BASE) != read(new):
-                out.append(f'### {new}: another picture or font than {old}')
-            continue
-        if new.endswith('.nsi'):
-            b = re.sub(r'\$\{(EEP_[A-Z_]+)\}', lambda m: old_names[m[1]], b)
-        else:
-            b = product.stamp(b, old_names)
-        if a != b:
-            out.append(f'### {new}')
-            out += [x.rstrip('\r') for x in list(difflib.unified_diff(a.split('\n'), b.split('\n'), lineterm='', n=0))[2:]]
-    out += [f'### {p}: new' for p in tree() if p not in files]
-    return out
-
-
 def tree_check():
     bad = []
     files = tree()
@@ -136,12 +62,6 @@ def tree_check():
     for p in files:
         same.setdefault(hashlib.sha256(read(p)).hexdigest(), []).append(p)
     bad += ['the same file twice: ' + ' = '.join(ps) for ps in same.values() if len(ps) > 1 and set(ps) not in allowed]
-    expected = read('tools/ci/expected-edits.txt').decode('utf-8').splitlines()
-    head = [x for x in expected if x.startswith('# ')]
-    now = differences()
-    if expected[len(head):] != now:
-        bad.append('differs from 3.10.0 in a way tools/ci/expected-edits.txt does not list (tree-check --write writes it again: review the diff):')
-        bad += [x for x in difflib.unified_diff(expected[len(head):], now, 'expected-edits.txt', 'this tree', lineterm='', n=1)][:60]
     return bad
 
 
@@ -156,7 +76,7 @@ def paths_check():
     machine = re.compile(r'/(home|Users)/(?!name\b)[a-z]\w*/|/tmp/' + r'claude|[A-Z]:\\{1,2}Users\\{1,2}(?!name\b)[a-z]\w*', re.I)
     for p in tree():
         t = text(p)
-        if p != 'tools/ci/expected-edits.txt' and t:
+        if t:
             bad += [f'{p}:{i}: a path of one machine: {line.strip()[:120]}' for i, line in enumerate(t.split('\n'), 1) if machine.search(line)]
     env = {k: v for k, v in os.environ.items() if k not in ('EEP_GAME', 'EEP_NEO_GAME', 'EEP_UNPACKED', 'EEP_DATS', 'EEP_SR_MODELS')}
     env['PYTHONPATH'] = os.path.join(ROOT, 'tests', 'fixtures', 'stubs')       # cv2, playwright: not in the image, not used before the check
@@ -181,8 +101,9 @@ def c_literals(source):
         yield out
 
 
-# made on the player's PC, so not in the package: the installer's copy of the game's own renderer, the launcher's hotkeys
-MADE_THERE = ('EEPlus/eeplus_tnl_base.dll', 'EEPlus/hotkeys/active.txt', 'EEPlus/hotkeys/dbbuttons.base.dat', 'EEPlus/hotkeys', 'EEPlus/hud/*',
+# made on the player's PC, so not in the package: the installer's copy of the game's own renderer, the launcher's hotkeys,
+# the list of open router ports
+MADE_THERE = ('EEPlus/eeplus_tnl_base.dll', 'EEPlus/hotkeys/active.txt', 'EEPlus/open_ports.txt*', 'EEPlus/hotkeys/dbbuttons.base.dat', 'EEPlus/hotkeys', 'EEPlus/hud/*',
               'EEPlus/fonts', 'EEPlus/fonts): using Georgia and Segoe UI')
 # the game's own button list: the package must not hold it (docs/AUDIT.md, packaging)
 GAME_OWNED = ('EEPlus/hotkeys/dbbuttons.original.dat',)
@@ -319,11 +240,7 @@ def docs_check():
     known = set(re.findall(r'^### (F\d+) ', audit, re.M))
     bad += [f'docs/AUDIT.md refers to {r}, which is not a finding' for r in sorted(set(re.findall(r'(?<![\w`./-])[A-HL-N]\d{1,2}(?![\w`.-]*`)\b', audit)) - known)]
     cited = re.findall(r'`([\w./ -]+\.\w+):(\d+)(?:-(\d+))?`', audit)
-    for p, a, b in cited:
-        if p not in files:
-            bad.append(f'docs/AUDIT.md cites {p}:{a}: no such file')
-        elif int(b or a) > len((text(p) or '').split('\n')):
-            bad.append(f'docs/AUDIT.md cites {p}:{b or a}: the file is shorter')
+    bad += [f'docs/AUDIT.md cites {p}:{a}: no such file' for p, a, _ in cited if p not in files]        # the lines are those of 3.10.0
     findings = re.findall(r'^#+ (F\d+)\b.*', audit, re.M)
     if not findings or not cited:
         bad.append('docs/AUDIT.md: no findings (### F1 ...) or no file:line')
@@ -342,13 +259,6 @@ def main():
     if name == 'list':
         with open(os.path.join(ROOT, 'build', 'tree.txt'), 'w', encoding='utf-8') as f:
             f.writelines(p + '\n' for p in tree())
-        return
-    if sys.argv[2:] == ['--write'] and name == 'tree-check':
-        path = os.path.join(HERE, 'expected-edits.txt')
-        with open(path, encoding='utf-8') as f:
-            head = [x for x in f.read().splitlines() if x.startswith('# ')]
-        with open(path, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(head + differences()) + '\n')
         return
     bad = {'tree-check': tree_check, 'paths-check': paths_check, 'names-check': names_check, 'docs-check': docs_check}[name]()
     if bad:

@@ -8,15 +8,16 @@ those pictures to EEPlus/hd/<key>.eept, where key is the renderer's hash of the 
 and the top 4 bits of each colour, so 16-, 24- and 32-bit copies of the same picture give the same key).
 
 A picture file: EEP_HD_MAGIC (product.h), width, height (uint32), then width*height BGRA bytes.
-usage: gen_hdicons.py <out dir> <the package's files-hd/Data/Textures>"""
+usage: gen_hdicons.py <out dir> <the folder hdtex.py wrote> [i/n: only every n-th picture from the i-th on]"""
 import os, sys, struct, io
-import numpy as np, cv2
+import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from paths import need  # noqa: E402
 from product import HD_MAGIC, NAMES  # noqa: E402
 from sst import read_sst  # noqa: E402
+from upscale import upscale  # noqa: E402
 
 
 def key(img):
@@ -35,42 +36,25 @@ def key(img):
     return v
 
 
-_m = None
-def edsr4(rgb):
-    global _m
-    if _m is None:
-        _m = cv2.dnn_superres.DnnSuperResImpl_create()
-        _m.readModel(f'{need("EEP_SR_MODELS")}/EDSR_x4.pb')
-        _m.setModel('edsr', 4)
-    bgr = cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
-    pad = 4                                                 # edge padding against border artefacts
-    bgr = cv2.copyMakeBorder(bgr, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
-    up = _m.upsample(bgr)[4 * pad:-4 * pad, 4 * pad:-4 * pad]
-    return up
-
-
 def level0(path):
     h, body = read_sst(path)
     return Image.open(io.BytesIO(body))
 
 
-def main(out, hd):
+def main(out, hd, part=(0, 1)):
     tex = need('EEP_UNPACKED') + '/textures'
     os.makedirs(out, exist_ok=True)
     have = set(os.listdir(hd)) if os.path.isdir(hd) else set()
     names = sorted(n for n in os.listdir(tex) if n.startswith(('but_', 'act_', 'button_')) and n not in have)
     n = 0
-    for name in names:
+    for name in names[part[0]::part[1]]:
         try:
             img = level0(f'{tex}/{name}')
         except Exception as e:
             print('skip', name, e); continue
         if img.width > 128 or img.height > 128:
             print('skip (large)', name, img.size); continue
-        rgba = img.convert('RGBA')
-        up = edsr4(rgba.convert('RGB'))
-        alpha = np.asarray(rgba.split()[3].resize((img.width * 4, img.height * 4), Image.LANCZOS))
-        bgra = np.dstack([up, alpha]).astype(np.uint8)
+        bgra = np.asarray(upscale(img.convert('RGBA'), 'edsr', 4))[:, :, [2, 1, 0, 3]]
         k = key(img)
         with open(f'{out}/{k:08x}' + NAMES['EEP_HD_EXT'], 'wb') as f:
             f.write(HD_MAGIC + struct.pack('<II', bgra.shape[1], bgra.shape[0]) + bgra.tobytes())
@@ -80,6 +64,6 @@ def main(out, hd):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__.splitlines()[-1])
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], tuple(int(v) for v in sys.argv[3].split('/')) if len(sys.argv) > 3 else (0, 1))

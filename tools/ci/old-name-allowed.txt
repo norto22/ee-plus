@@ -17,8 +17,6 @@ tests/fixtures/expected-modes/*
 tests/python/test_data_tools.py
 tests/c/test_launcher.c :: tables with Re-Vision's textures are not
 tools/ci/checks.py
-tools/ci/expected-edits.txt
 tools/ci/game_smoke.py
 tools/ci/prove_checks.py :: Open Re-Vision
-tools/ci/verify_identical.py
 tools/ci/old-name-allowed.txt

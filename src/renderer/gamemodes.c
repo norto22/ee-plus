@@ -3,7 +3,8 @@
    includes "Common\Common Initial Units" or "Common\Tourney Common Initial Units". With a mode chosen, EE+
    gives the map generator the mode's own file instead (EEPlus\modes\<mode>\<that name>.rmv), so any map gets the
    mode's start. The files are read through fopen / CreateFileA of the game and its engine DLL. */
-#include "d3d11_backend.h"
+#include "canvas.h"
+#include "game.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -17,10 +18,16 @@ typedef HANDLE(WINAPI *cfa_fn)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWOR
 static fopen_fn real_fopen;
 static cfa_fn real_CreateFileA;
 
+/* The mode belongs to the one match started with it. */
+enum { L_NONE, L_STARTED, L_MATCH, L_LEFT };   /* Start was pressed / its match runs / that match is gone from the
+                                                  screen: a restart brings it back, anything else ends the mode */
+static int s_life, s_test;                    /* s_test: [Debug] ModeTest, a mode without the setup screen */
+static int allowed(void) { int r = net_role(); return r == 0 || (s_test && r < 0); }   /* single player, for certain */
+
 /* the mode's copy of a starting-units script, or NULL */
 static const char *redirect(const char *path, char *buf, size_t n)
 {
-    if (!path || g_mode <= 0 || g_mode > 3) return NULL;
+    if (!path || g_mode <= 0 || g_mode > 3 || !allowed()) return NULL;
     const char *rms = strstr(path, "Random Map Scripts");
     if (!rms) { const char *l = path; (void)l; return NULL; }
     const char *base = strrchr(path, '\\');
@@ -84,6 +91,7 @@ static HANDLE WINAPI my_CreateFileA(LPCSTR p, DWORD a, DWORD s, LPSECURITY_ATTRI
     return real_CreateFileA(r ? r : p, a, s, sa, c, f, t);
 }
 
+static void modes_ui_init(void);
 void modes_init(void)
 {
     char ini[MAX_PATH];
@@ -100,8 +108,9 @@ void modes_init(void)
     real_LoadLibraryExA = (llx_fn)GetProcAddress(k32, "LoadLibraryExA");
     n += ee_patch_iat(lle, "KERNEL32.dll", "LoadLibraryExA", (void *)my_LoadLibraryExA);
     patch_generator();
-    {   extern void modes_ui_init(void); modes_ui_init(); }
+    modes_ui_init();
     g_mode = GetPrivateProfileIntA("Debug", "ModeTest", 0, ini);         /* tests: a mode without the setup screen */
+    s_test = g_mode > 0;
     dbg_all = GetPrivateProfileIntA("Debug", "ModesTrace", 0, ini);
     ee_log("modes: %d file functions watched, mode %d", n, g_mode);
 }
@@ -113,34 +122,23 @@ void modes_init(void)
    dispatcher at 0x91984c, vtable +0x18, to everyone) - so in an online game every PC sees the same thing.
    This PC resigns for its own player; in single player also for the computer players. */
 #include "army.h"
-#define EE_PLAYERS 0x918374
-#define EE_ME      0x918e84
-#define EE_WORLD   0x919774
-int net_role(void);
-int mi_in_match(void);
-static int readable_(const void *p, size_t n)
-{
-    MEMORY_BASIC_INFORMATION mi;
-    if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
-    return (const BYTE *)p + n <= (const BYTE *)mi.BaseAddress + mi.RegionSize;
-}
 static struct { BYTE *unit; int state; } s_king[9];       /* state 0 none yet, 1 alive, 2 fallen (resigned) */
 static double s_reg_start = -1, s_reg_last = -1;
 
 static BYTE *player_obj(int p)
 {
-    if (!readable_((void *)(EE_PLAYERS + 4 * p), 4)) return NULL;
+    if (!ee_readable((void *)(EE_PLAYERS + 4 * p), 4)) return NULL;
     BYTE *pl = *(BYTE **)(EE_PLAYERS + 4 * p);
-    return readable_(pl, 0x454) ? pl : NULL;
+    return ee_readable(pl, 0x454) ? pl : NULL;
 }
 /* the player's living hero; with want set, only that unit */
 static BYTE *find_hero(BYTE *pl, BYTE *want)
 {
     int guard = 0;
     for (BYTE *e = *(BYTE **)(pl + 0x450); e && guard < 20000; e = *(BYTE **)(e + 0x0c), guard++) {
-        if (!readable_(e, 0x40)) break;
+        if (!ee_readable(e, 0x40)) break;
         BYTE *u = *(BYTE **)(e + 0x30), *t = *(BYTE **)(e + 0x2c);
-        if (!u || *(int *)(e + 0x3c) <= 0 || !*(DWORD *)(e + 0x14) || !readable_(t + 0x4b8, 4)) continue;
+        if (!u || *(int *)(e + 0x3c) <= 0 || !*(DWORD *)(e + 0x14) || !ee_readable(t + 0x4b8, 4)) continue;
         if (want) { if (u == want) return u; continue; }
         int id = *(int *)(t + 0x4b8);
         if (id >= 0 && id <= ARMY_MAXID && army_cat[id] == 10) return u;
@@ -153,7 +151,7 @@ static int resign_ok(void)
     if (ok < 0) {
         const BYTE *c = (const BYTE *)0x5d05cc;           /* push 10; call new; ...; call 0x5d125d; mov ecx,[0x91984c] */
         ok = c[0] == 0x6a && c[1] == 0x10 && c[2] == 0xe8 && *(const BYTE *)0x5d05da == 0xe8 &&
-             *(const BYTE *)0x5d05e3 == 0x8b && *(const DWORD *)0x5d05e5 == 0x91984c && *(const BYTE *)0x5d125d == 0x8b;
+             *(const BYTE *)0x5d05e3 == 0x8b && *(const DWORD *)0x5d05e5 == EE_DISPATCH && *(const BYTE *)0x5d125d == 0x8b;
         if (!ok) ee_log("modes: the resign call is not in this game build (Regicide is off)");
     }
     return ok;
@@ -170,7 +168,7 @@ static void resign_computer(int p)
         if (!ok) ee_log("modes: the resign steps are not in this game build");
     }
     BYTE *pl = player_obj(p);
-    if (!ok || !pl || !readable_(pl, 0x468) || pl[0x467]) return;
+    if (!ok || !pl || !ee_readable(pl, 0x468) || pl[0x467]) return;
     typedef void (__attribute__((thiscall)) *a_fn)(void *, int, int);
     typedef void (__attribute__((thiscall)) *b_fn)(void *, int);
     ((a_fn)0x52e2b7)((void *)0x918300, 0, *(int *)(pl + 0x45c));
@@ -187,10 +185,45 @@ static void resign(int p, int me)
     BYTE *m = ((new_fn)0x683718)(0x10);
     if (!m) return;
     ((ctor_fn)0x5d125d)(m);
-    void *disp = *(void **)0x91984c;
-    if (!readable_(disp, 4)) return;
+    void *disp = *(void **)EE_DISPATCH;
+    if (!ee_readable(disp, 4)) return;
     ((send_fn)(*(void ***)disp)[6])(disp, m, 0xff);
     ee_log("modes: Regicide: player %d resigns (his king fell)", p);
+}
+
+static void mode_off(const char *why)
+{
+    if (g_mode) ee_log("modes: mode %d is off (%s)", g_mode, why);
+    g_mode = 0; s_life = L_NONE; s_test = 0; s_note_pending = 0;
+    s_reg_start = -1; memset(s_king, 0, sizeof s_king);
+}
+void modes_match_over(void) { if (s_life != L_STARTED) mode_off("the match is over"); }     /* graphs.c: the game's statistics opened */
+
+/* the mode's match: found after Start, kept over a restart, over at anything else */
+static BYTE *s_world;                                     /* the match's world and its last game time */
+static double s_world_ms, s_start_ms = -1, s_left_t;
+static int s_left_frames;
+static double world_ms(BYTE **w)
+{
+    *w = *(BYTE **)EE_WORLD;
+    return ee_readable(*w, 0xd4) ? *(float *)(*w + 0x94) : -1;
+}
+static void mode_life(int in)
+{
+    BYTE *w;
+    double ms = world_ms(&w);
+    if (s_life == L_MATCH) {
+        if (w == s_world && ms >= s_world_ms - 2000.0 && ms < s_world_ms + 60000.0) { s_world_ms = ms; return; }
+        s_life = L_LEFT; s_left_t = ee_now(); s_left_frames = 0; s_start_ms = -1;
+    }
+    if ((s_life == L_STARTED || s_life == L_LEFT) && in && ms >= 0 && ms != s_start_ms) {
+        /* a match that does not begin at its start is a loaded game, not the one started with the mode */
+        if (ms > 10000.0) { mode_off("another match"); return; }
+        s_life = L_MATCH; s_world = w; s_world_ms = ms;
+        s_reg_start = -1;
+        return;
+    }
+    if (s_life == L_LEFT && ++s_left_frames > 300 && ee_now() - s_left_t > 15000.0) mode_off("the match is over");
 }
 
 static const wchar_t *MODE_NOTE[4][2] = { { L"", L"" }, { L"FAST START", L"Your town is already built." },
@@ -198,15 +231,18 @@ static const wchar_t *MODE_NOTE[4][2] = { { L"", L"" }, { L"FAST START", L"Your 
 void modes_frame(void)                                    /* every frame, on the game's thread (Flip) */
 {
     int in = mi_in_match();
-    { extern void cp_frame(int in_match); cp_frame(in); }    /* 3.10 */
+    cp_frame(in);    /* 3.10 */
+    if (g_mode > 0 && !s_test && !allowed()) mode_off("not a single-player match");
+    if (g_mode > 0 && s_test && net_role() > 0) mode_off("a network game");
+    if (g_mode > 0 && s_life != L_NONE) { mode_life(in); if (s_life != L_MATCH) in = 0; }
     if (in && s_note_pending && g_mode > 0 && g_mode < 4) {           /* the rule, once, when the match begins */
         s_note_pending = 0;
         toast_show(MODE_NOTE[g_mode][0], MODE_NOTE[g_mode][1], 10000);
     }
     if (g_mode != 3) return;
-    if (!in) { s_reg_start = -1; memset(s_king, 0, sizeof s_king); return; }
+    if (!in) return;                                      /* also a long pause: the kings are kept */
     BYTE *w = *(BYTE **)EE_WORLD;
-    if (!readable_(w, 0xd4)) return;
+    if (!ee_readable(w, 0xd4)) return;
     double ms = *(float *)(w + 0x94);
     if (s_reg_start < 0 || ms < s_reg_last - 1000.0) { s_reg_start = ms; memset(s_king, 0, sizeof s_king); }
     if (ms - s_reg_last < 500.0 && ms >= s_reg_last) return;
@@ -281,7 +317,7 @@ static void set_choice(int c)
     snprintf(v, sizeof v, "%d", c);
     WritePrivateProfileStringA("Modes", "Choice", v, ini);
 }
-static int usable(void) { return s_ctx == 1; }            /* single player (see above) */
+static int usable(void) { return s_ctx == 1 && net_role() == 0; }            /* single player (see above) */
 
 int modes_note_text(const char *s, int x, int y, int w, int h)
 {
@@ -295,55 +331,15 @@ int modes_note_text(const char *s, int x, int y, int w, int h)
     return 1;
 }
 
-int gamma_inverse(int ch, int v);
-#define KEYC 0x00ff00ffu
-static HFONT font(float px, int bold) { return CreateFontW(-(int)(px + 0.5f), 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI"); }
-static void upload(const DWORD *px, int w, int h, ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv, int *tw, int *th)
-{
-    if (!*tex || *tw != w || *th != h) {
-        SAFE_RELEASE(*srv); SAFE_RELEASE(*tex);
-        D3D11_TEXTURE2D_DESC td = { (UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-        if (SUCCEEDED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, tex))) ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)*tex, NULL, srv);
-        *tw = w; *th = h;
-    }
-    if (*tex) ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)*tex, 0, NULL, px, (UINT)w * 4, 0);
-}
 /* a picture drawn with GDI at 2x on the key colour, made 1x with alpha (opaque parts: panels; text on them) */
 typedef void (*paint_fn)(HDC dc, float s, int w, int h);
 static void make(int w, int h, paint_fn paint, int alpha, ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv, int *tw, int *th)
 {
-    int W2 = w * 2, H2 = h * 2;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = W2; bi.bmiHeader.biHeight = -H2; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    DWORD *px = NULL;
-    HDC dc = CreateCompatibleDC(NULL);
-    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
-    if (!bm) { DeleteDC(dc); return; }
-    HGDIOBJ ob = SelectObject(dc, bm);
-    for (int i = 0; i < W2 * H2; i++) px[i] = KEYC;
-    SetBkMode(dc, TRANSPARENT);
-    paint(dc, 2.0f, W2, H2);
-    GdiFlush();
-    DWORD *out = malloc((size_t)w * h * 4);
-    if (out) {
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
-                int r = 0, g = 0, b = 0, k = 0;
-                for (int j = 0; j < 2; j++)
-                    for (int i = 0; i < 2; i++) {
-                        DWORD v = px[(y * 2 + j) * W2 + x * 2 + i] & 0xffffff;
-                        if (v == KEYC) continue;
-                        r += v >> 16 & 255; g += v >> 8 & 255; b += v & 255; k++;
-                    }
-                out[y * w + x] = k ? (DWORD)(k * alpha / 4) << 24 | (DWORD)gamma_inverse(0, r / k) << 16 | (DWORD)gamma_inverse(1, g / k) << 8 |
-                                     (DWORD)gamma_inverse(2, b / k) : 0;
-            }
-        upload(out, w, h, tex, srv, tw, th);
-        free(out);
-    }
-    SelectObject(dc, ob); DeleteObject(bm); DeleteDC(dc);
+    Canvas cv;
+    if (!canvas_open(&cv, w * 2, h * 2, KEY)) return;
+    paint(cv.dc, 2.0f, w * 2, h * 2);
+    canvas_show(&cv, alpha, 1, tex, srv, tw, th);
+    canvas_close(&cv);
 }
 static void box(HDC dc, int x0, int y0, int x1, int y1, COLORREF fill, COLORREF edge, int lw)
 {
@@ -375,7 +371,7 @@ static void paint_field(HDC dc, float s, int W2, int H2)
 {
     (void)H2;
     float k = s_k * s;
-    HFONT fl = font(24 * k, 0), ft = font(15 * k, 1), fv = font(19 * k, 0);
+    HFONT fl = ui_font(24 * k, 0), ft = ui_font(15 * k, 1), fv = ui_font(19 * k, 0);
     /* label: "Mode" and a small gold EE+ (on a panel the colour of the screen's own background) */
     text(dc, fl, C_TXT, 0, 0, W2, (int)(s_lab_h * s), DT_LEFT | DT_VCENTER, L"Mode");
     SIZE m; HGDIOBJ o = SelectObject(dc, fl); GetTextExtentPoint32W(dc, L"Mode", 4, &m); SelectObject(dc, o);
@@ -410,7 +406,7 @@ static void paint_rule(HDC dc, float s, int W2, int H2)
 {
     float k = s_k * s;
     int c = choice();
-    HFONT fh = font(16 * k, 1), fn = font(30 * k, 1), fb = font(16 * k, 0), fs = font(15 * k, 0);
+    HFONT fh = ui_font(16 * k, 1), fn = ui_font(30 * k, 1), fb = ui_font(16 * k, 0), fs = ui_font(15 * k, 0);
     box(dc, 0, 0, W2 - 1, H2 - 1, RGBC(0x08101e), C_GOLD, (int)(2 * k));
     int x = (int)(18 * k);
     text(dc, fh, C_CYAN, x, (int)(12 * k), W2, (int)(34 * k), DT_LEFT | DT_VCENTER, EEP_W(EEP_NAME_CAPS) L" MODE");
@@ -439,12 +435,9 @@ void modes_draw(void)                                     /* text.c: the session
     int w = s_fld_w + (int)(30 * s_k), h = s_lab_h + s_fld_h + (s_open_list ? 4 * s_row_h + (int)(10 * s_k) : 2);
     SetRect(&s_field, x0, y0 + s_lab_h, x0 + w, y0 + s_lab_h + s_fld_h);
     SetRect(&s_list, x0, y0 + s_lab_h + s_fld_h, x0 + s_fld_w, y0 + s_lab_h + s_fld_h + (s_open_list ? 4 * s_row_h + (int)(8 * s_k) : 0));
-    extern int g_cursor_x, g_cursor_y;
     s_hover = -1;
     int hx = g_cursor_x, hy = g_cursor_y;
     {   /* Windows' own pointer when the game's is not over the list (see modes_click) */
-        extern RECT g_game_dst;
-        extern HWND g_panel_hwnd;
         POINT q, c0 = { hx, hy };
         if (s_open_list && !PtInRect(&s_list, c0) && g_panel_hwnd && GetCursorPos(&q) && ScreenToClient(g_panel_hwnd, &q) &&
             g_game_dst.right > g_game_dst.left && g_game_dst.bottom > g_game_dst.top) {
@@ -472,7 +465,7 @@ void modes_draw(void)                                     /* text.c: the session
     (void)s_ltex2; (void)s_lsrv2; (void)s_ltw2; (void)s_lth2; (void)s_lh2;
 }
 
-int modes_click(int gx, int gy)                           /* panel.c: a left click (game pixels); 1 = it was ours */
+int modes_click(int gx, int gy)                           /* panel.c: a left click (game pixels), 1 = it was ours */
 {
     if (!s_ctx || s_lbl.right <= s_lbl.left) { s_open_list = 0; return 0; }
     if (ee_now() - s_lbl_t > 4000.0) return 0;           /* the setup screen is not drawn any more */
@@ -480,8 +473,6 @@ int modes_click(int gx, int gy)                           /* panel.c: a left cli
     /* 3.9.9: also where Windows' own pointer is (NeoEE's dreXmod can draw the pointer itself, and the game's
        cursor position is then not seen): mapped from the window to the game's pixels */
     {
-        extern RECT g_game_dst;
-        extern HWND g_panel_hwnd;
         POINT q;
         if (!PtInRect(&s_field, p) && !(s_open_list && PtInRect(&s_list, p)) && g_panel_hwnd && GetCursorPos(&q) && ScreenToClient(g_panel_hwnd, &q) &&
             g_game_dst.right > g_game_dst.left && g_game_dst.bottom > g_game_dst.top) {
@@ -501,7 +492,7 @@ int modes_click(int gx, int gy)                           /* panel.c: a left cli
     if (s_open_list || PtInRect(&s_field, p)) last = now;
     if (s_open_list) {
         if (PtInRect(&s_list, p)) {
-            int i = (gy - s_list.top - (int)(4 * s_k)) / s_row_h;
+            int i = (p.y - s_list.top - (int)(4 * s_k)) / s_row_h;
             if (i >= 0 && i < 4) { set_choice(i); ee_log("modes: %ls chosen", MODE_NAME[i]); }
         }
         s_open_list = 0;
@@ -513,16 +504,25 @@ int modes_click(int gx, int gy)                           /* panel.c: a left cli
 
 /* the game setup screen's events: opened as single player / host / client, closed by Start or Cancel */
 typedef int(__attribute__((thiscall)) *ev_fn)(void *, void *, void *);
-static ev_fn o_sp, o_srv, o_cli, o_start, o_cancel;
-static void opened(int ctx) { s_ctx = ctx; s_open_list = 0; s_random = 0; g_mode = 0; }
-static int __attribute__((thiscall)) my_sp(void *s, void *a, void *b) { opened(1); return o_sp(s, a, b); }
-static int __attribute__((thiscall)) my_srv(void *s, void *a, void *b) { opened(2); return o_srv(s, a, b); }
-static int __attribute__((thiscall)) my_cli(void *s, void *a, void *b) { opened(3); return o_cli(s, a, b); }
+static ev_fn o_start, o_cancel;
+static int s_ui;                                          /* the setup screen is watched: [Modes] is on */
+/* net.c owns the single player / host / join events and tells of each: 1 single player, 2 host, 3 join */
+void modes_opened(int ctx)
+{
+    if (!s_ui) return;
+    mode_off("a game setup screen opened");
+    s_ctx = ctx; s_open_list = 0; s_random = 0;
+    cp_match_starts(0, 0);   /* the game's own values, if a match never ran */
+}
 static int __attribute__((thiscall)) my_start(void *s, void *a, void *b)
 {
+    BYTE *w;
     g_mode = usable() && s_random ? choice() : 0;
+    s_test = 0;
+    s_life = g_mode > 0 ? L_STARTED : L_NONE;
+    s_start_ms = world_ms(&w);                            /* an earlier match's time may still stand there */
     s_note_pending = g_mode > 0;
-    { extern void cp_match_starts(int sp, int mode); cp_match_starts(usable() && s_random, g_mode); }   /* 3.10: the computer players */
+    cp_match_starts(usable() && s_random, g_mode);   /* 3.10: the computer players */
     ee_log("modes: the game starts (%s, %ls)", s_ctx == 1 ? "single player" : s_ctx == 2 ? "host" : "client", MODE_NAME[g_mode]);
     s_ctx = 0; s_open_list = 0;
     return o_start(s, a, b);
@@ -537,12 +537,11 @@ static int hook_ev(DWORD at, DWORD expect, void *repl, ev_fn *orig)
     VirtualProtect((void *)at, 4, old, &old);
     return 1;
 }
-void modes_ui_init(void)
+static void modes_ui_init(void)
 {
-    int n = hook_ev(0x8311bc, 0x5cecd9, (void *)my_sp, &o_sp) + hook_ev(0x824c48, 0x5ce4bd, (void *)my_srv, &o_srv) +
-            hook_ev(0x824c5c, 0x5ceb65, (void *)my_cli, &o_cli) + hook_ev(0x830e00, 0x5c9b91, (void *)my_start, &o_start) +
-            hook_ev(0x830e14, 0x5c9a0b, (void *)my_cancel, &o_cancel);
-    ee_log("modes: setup screen watched (%d of 5)", n);
+    int n = hook_ev(0x830e00, 0x5c9b91, (void *)my_start, &o_start) + hook_ev(0x830e14, 0x5c9a0b, (void *)my_cancel, &o_cancel);
+    s_ui = n == 2;
+    ee_log("modes: setup screen watched (%d of 2)", n);
 }
 void modes_release(void)
 {

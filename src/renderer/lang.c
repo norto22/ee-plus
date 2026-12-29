@@ -66,6 +66,7 @@ static int patch_block(BYTE *data, DWORD size)
     static WORD nb[16384];
     WORD *q = nb;
     int changed = 0;
+    if (size > sizeof nb) return 0;                   /* an unusual Language.dll: this block stays as it is */
     for (int i = 0; i < 16; i++) {
         if (p >= end) return 0;
         int len = *p;

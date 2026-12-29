@@ -4,7 +4,8 @@
      exe     Empire Earth.exe lost its "large address aware" flag (the game then runs out of memory with
              EE+'s textures), or the GOG / Gold exe lost EE+'s patches (menus, zoom, sound fade)
      dll     EEPlusDisplay.dll (the EE+ Renderer) is gone: Setup keeps a copy in EEPlus\repair
-     rast    the game's registry names another renderer, so EE+'s is not used
+     rast    the game's registry names another renderer, so EE+'s is not used (not when it is the plain "Direct3D"
+             that Safe Renderer.bat sets: that is the player's choice)
      ui      Data\db\dbui*.dat are not EE+'s (menus and HUD in the old look, or broken)
      ini     eeplus_renderer.ini is gone
      files   files Setup installed are missing (only Setup can bring those back)
@@ -77,7 +78,7 @@ static int ui_is_ours(void)
     if (!screen_set(scr >= 0 ? scr : 1, hud, set) && !screen_set(1, hud, set)) return 1;     /* nothing to compare with */
     static const wchar_t *marked[2] = { L"dbuiback.dat", L"dbuicontrols.dat" };
     for (int i = 0; i < 2; i++) {                            /* EE+'s own textures are named EEP_TEX_PREFIX... */
-        _snwprintf(p, MAX_PATH, L"%s\\Data\\db\\%s", g_dir, marked[i]);
+        wfmt(p, MAX_PATH, L"%s\\Data\\db\\%s", g_dir, marked[i]);
         long n = 0;
         BYTE *b = read_all(p, &n);
         int ok = 0;
@@ -87,8 +88,8 @@ static int ui_is_ours(void)
     }
     static const wchar_t *same[2] = { L"dbuifonts.dat", L"dbuiforms.dat" };
     for (int i = 0; i < 2; i++) {
-        _snwprintf(p, MAX_PATH, L"%s\\Data\\db\\%s", g_dir, same[i]);
-        _snwprintf(s2, MAX_PATH, L"%s\\%s", set, same[i]);
+        wfmt(p, MAX_PATH, L"%s\\Data\\db\\%s", g_dir, same[i]);
+        wfmt(s2, MAX_PATH, L"%s\\%s", set, same[i]);
         if (!exists(p) || !same_file(p, s2)) return 0;
     }
     return 1;
@@ -109,9 +110,9 @@ static void repair_check(void)
         if (!_stricmp(line, "Data\\db\\dbtechtree.dat") || !_stricmp(line, "Data/db/dbtechtree.dat") ||
             !_stricmp(line, EEP_INI) || !_stricmp(line, "WONLobby.cfg")) continue;   /* switched by the launcher */
         wchar_t w[600];
-        MultiByteToWideChar(CP_UTF8, 0, line, -1, w, 600);
+        widen(CP_UTF8, line, w, 600);
         for (wchar_t *c = w; *c; c++) if (*c == L'/') *c = L'\\';
-        _snwprintf(q, MAX_PATH, L"%s\\%s", g_dir, w);
+        wfmt(q, MAX_PATH, L"%s\\%s", g_dir, w);
         if (!exists(q)) g_missing++;
     }
     fclose(mf);
@@ -122,7 +123,7 @@ static void repair_check(void)
     free(b);
     path(p, EEP_W(EEP_DLL));
     if (!exists(p)) g_repair |= RP_DLL;
-    if (g_renderer_other) g_repair |= RP_RAST;
+    if (g_renderer_other && !g_renderer_safe) g_repair |= RP_RAST;
     if (!ui_is_ours()) g_repair |= RP_UI;
     if (!exists(g_ini)) g_repair |= RP_INI;
     if (g_missing > (g_repair & RP_DLL ? 1 : 0)) g_repair |= RP_FILES;
@@ -132,9 +133,9 @@ static void repair_check(void)
     if (g_repair & (RP_DLL | RP_RAST)) wcscat(what, L"renderer, ");
     if (g_repair & RP_UI) wcscat(what, L"menus and HUD, ");
     if (g_repair & RP_INI) wcscat(what, L"settings file, ");
-    if (g_repair & RP_FILES) _snwprintf(what + wcslen(what), 40, L"%d missing files, ", g_missing);
+    if (g_repair & RP_FILES) wfmt(what + wcslen(what), 40, L"%d missing files, ", g_missing);
     what[wcslen(what) - 2] = 0;
-    _snwprintf(g_status, 256, EEP_W(EEP_NAME) L" needs a repair (%s) - click here", what);
+    wfmt(g_status, 256, EEP_W(EEP_NAME) L" needs a repair (%s) - click here", what);
 }
 
 /* the parts in the program folder; run as administrator when Windows asks for it (--repair-admin) */
@@ -183,7 +184,7 @@ static void repair_now(HWND h)
             se.nShow = SW_HIDE;
             DWORD code = 1;
             if (ShellExecuteExW(&se) && se.hProcess) {
-                WaitForSingleObject(se.hProcess, 60000);
+                wait_process(se.hProcess, 60000);
                 GetExitCodeProcess(se.hProcess, &code);
                 CloseHandle(se.hProcess);
             }
@@ -216,13 +217,13 @@ static void repair_now(HWND h)
         else failed |= RP_UI;
     }
     if (g_repair & RP_FILES) failed |= RP_FILES;
-    if (!failed) _snwprintf(g_status, 256, L"Repaired - " EEP_W(EEP_NAME) L" is complete again.");
+    if (!failed) wfmt(g_status, 256, L"Repaired - " EEP_W(EEP_NAME) L" is complete again.");
     else if (failed & RP_FILES)
-        _snwprintf(g_status, 256, L"%s %d " EEP_W(EEP_NAME) L" files are missing: run " EEP_W(EEP_NAME) L" Setup again to put them back.",
+        wfmt(g_status, 256, L"%s %d " EEP_W(EEP_NAME) L" files are missing: run " EEP_W(EEP_NAME) L" Setup again to put them back.",
                    fixed ? L"Repaired what the launcher can." : L"", g_missing);
     else if ((failed & RP_EXE) && g_from_game)
-        _snwprintf(g_status, 256, L"Close the game and open the launcher again to repair Empire Earth.exe.");
-    else _snwprintf(g_status, 256, L"Could not repair everything (Windows refused the change) - run " EEP_W(EEP_NAME) L" Setup again.");
+        wfmt(g_status, 256, L"Close the game and open the launcher again to repair Empire Earth.exe.");
+    else wfmt(g_status, 256, L"Could not repair everything (Windows refused the change) - run " EEP_W(EEP_NAME) L" Setup again.");
     g_repair = failed & RP_FILES ? RP_FILES : 0;
     if (failed & ~RP_FILES) g_repair = failed;
     InvalidateRect(h, NULL, FALSE);

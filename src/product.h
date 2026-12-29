@@ -14,6 +14,8 @@
 #define EEP_NAME_CAPS               "EE+"                          /* the name in small gold capitals on the game's own screens */
 #define EEP_SHORT                   "EE+"                          /* log lines and the graphics driver's description */
 #define EEP_EDITIONS                "Steam / GOG"  /* the copies of the game that are not NeoEE's, on the launcher's and Setup's lists */
+#define EEP_EDITION_STEAM           "Steam"                        /* Steam's copy (its folder is inside "steamapps"); also its name in the registry */
+#define EEP_EDITION_GOG             "GOG / CD"                     /* any other copy that is not NeoEE's */
 #define EEP_WORDMARK                "P L U S"                      /* the line under EMPIRE EARTH in the launcher */
 #define EEP_RENDERER_NAME           "EE+ Renderer"                 /* as the game lists it; also the registry's "Rasterizer Name" */
 

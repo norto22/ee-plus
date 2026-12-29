@@ -6,7 +6,7 @@
  * DirectDraw / Direct3D 7 object it creates is ours and is drawn with Direct3D 11:
  *   - surfaces, textures and mip chains live in system memory and are uploaded on change
  *   - the fixed-function pipeline (transforms, lights, fog, texture stages, alpha test) runs in
- *     two HLSL shaders compiled at start-up
+ *     two HLSL shaders (shaders/, compiled by the build)
  *   - the game renders into an off-screen target of its own resolution; Flip() scales it onto a
  *     borderless full-screen window (no real display-mode changes, instant Alt+Tab)
  * No dgVoodoo or other wrapper is needed with this backend.
@@ -149,6 +149,9 @@ struct Surf {
     int avg_ok;               /* stage 6: average colour of level 0 (ground textures: the map's climate) */
     float avg[3];
     DDSURFACEDESC2 desc;
+    unsigned mm_hash;         /* the minimap's pixels when that copy was made: the same ones are not drawn again */
+    unsigned fail_gen;        /* its texture could not be made: tried again when g_target_gen has moved on */
+    Surf *all_prev, *all_next;   /* every surface, for a new device after the card was reset (dd_main.c) */
 };
 
 struct DDraw {
@@ -210,8 +213,8 @@ typedef struct {
     ID3D11DepthStencilView *ms_dsv;
     ID3D11Texture2D *staging;
     /* shaders */
-    ID3D11VertexShader *vs, *vs_present, *vs_quad;
-    ID3D11PixelShader *ps, *ps_present, *ps_quad, *ps_copy;
+    ID3D11VertexShader *vs, *vs_quad;
+    ID3D11PixelShader *ps, *ps_quad, *ps_minimap;
     ID3D11InputLayout *il;
     ID3D11Buffer *vcb, *pcb, *qcb;
     ID3D11Buffer *ring_vb, *ring_ib;
@@ -225,8 +228,7 @@ typedef struct {
     int gamma_on;
     /* desktop */
     RECT mon;
-    WNDPROC old_proc;
-    HWND sub_hwnd;
+    HWND sub_hwnd;            /* the game's window, sub_proc in front of its own window procedure */
     DWORD frames;
     /* GDI drawing on the back buffer (the game's text): a DIB overlay composited on ReleaseDC */
     ID3D11Texture2D *ovl;
@@ -274,6 +276,8 @@ extern IDirectDrawSurface7Vtbl surf_vtbl;
 Surf *surf_from(IDirectDrawSurface7 *p);
 int backend_init(void);
 int backend_set_mode(DDraw *dd, int w, int h);
+extern unsigned g_target_gen;            /* +1 with every new resolution, graphics setting or device: what did not
+                                            fit in video memory is tried again then, and not before */
 void backend_present(int interval);
 void surf_upload(Surf *s);
 void surf_readback(Surf *s);
@@ -289,6 +293,7 @@ HRESULT d3d7_query(DDraw *dd, REFIID iid, void **out);
 void text_init(HMODULE base);
 void text_session_begin(HDC dc);
 void text_session_end(void);
+void text_device_release(void);
 int ee_patch_iat(HMODULE mod, const char *dll, const char *fn, void *repl);
 
 /* msaa.c (stage 5) */
@@ -305,6 +310,7 @@ void msaa_end(void);
 void shadow_flush_3d(void);
 void shadow_set_mode(int w, int h);
 void shadow_release(void);
+void shadow_device_release(void);
 void shadow_lz_clear(const RECT *r);
 void shadow_caster(const BYTE *v, int stride, const D3DMATRIX *wv, const D3DMATRIX *proj, int base, int nv, int io, int nidx,
                    D3D11_PRIMITIVE_TOPOLOGY topo, ID3D11ShaderResourceView *srv, float aref);
@@ -313,6 +319,7 @@ void shadow_sun(const float dir[3], const D3DMATRIX *view);
 int shadow_pending(void);
 void shadow_flush(void);
 void shadow_frame_end(void);
+int shadow_camera(float V[16], float proj[4], RECT *vp, float *zmin, float *zmax);
 extern int g_shadow_bypass;
 
 /* post.c (stage 6) */
@@ -321,25 +328,44 @@ void post_apply(void);
 void post_release(void);
 int post_note_text(const char *s, int x, int y);
 void post_note_ground(const Surf *t, int nv);
-extern int g_epoch;
+void post_set_mode(void);                /* the shaders for the sample count of now */
+void post_device_release(void);
+extern int g_epoch;                      /* the player's age, 1..14; 0 = unknown */
 extern int g_world_off;
 int post_is_water(const Surf *t);
+void post_note_fire(const float w[3], float radius, const float rgb[3], float strength);
+float post_rain(void);
 int shadow_sun_view(float out[3]);
 
-/* d3d_device.c */
-void device_frame_end(void);
+/* trace.c: what the game draws, for the log and as pictures (Debug TraceCalls, Ctrl+Shift+F12) */
 int dump_frame_active(void);
 int trace_blits_now(void);
 DWORD dump_frame_no(void);
 void dump_rt(const char *name);
 void dump_texture(ID3D11Texture2D *src, const char *name, int kind);
 void dump_bmp(const char *name, const DWORD *px, int w, int h, int pitch_px);
+
+/* d3d_device.c */
+void device_frame_end(void);
+extern unsigned g_ring_gen;              /* +1 whenever a ring of vertices restarts: older data is gone */
+extern int g_nodepth;
 void text_draw_batch(ID3D11Buffer *vb, UINT n, ID3D11ShaderResourceView *srv, int dark);
 extern IDirect3D7Vtbl d3d7_vtbl;
 int device_shaders_init(void);
+void device_release(void);               /* every object made on the device, before a new one takes its place */
+void device_set_mode(void);              /* after a new resolution, sample count or device */
+/* a shader of the build (tools/ci/shaders.py) for so many samples per pixel; NULL and a line in the log when the card refuses it */
+ID3D11VertexShader *shader_vs(const char *name);
+ID3D11PixelShader *shader_ps(const char *name, int samples);
+const void *shader_bytes(const char *name, int samples, SIZE_T *size);
 void device_invalidate_rt(void);
-void quad_draw(ID3D11ShaderResourceView *srv, const RECT *dst, const RECT *src, int sw, int sh, int linear,
+typedef struct { float dst[4], src[4], col[4]; int mode[4]; } QC;     /* the settings of vs_quad and ps_quad */
+enum { QUAD_SMOOTH = 1,                  /* scaled smoothly, else the nearest pixel */
+       QUAD_GAMMA = 2,                   /* with the game's brightness (its gamma ramp): only for the window */
+       QUAD_BLEND = 4 };                 /* keeps alpha and blends over the target */
+void quad_draw(ID3D11ShaderResourceView *srv, const RECT *dst, const RECT *src, int sw, int sh, int flags,
                int dst_w, int dst_h, const float *color);
+void minimap_draw(ID3D11RenderTargetView *rtv, ID3D11ShaderResourceView *srv, int size, int dots);
 
 #define DDRAW_OF_D3D(p) ((DDraw *)((char *)(p) - offsetof(DDraw, d3dVtbl)))
 #define SURF_OF_GAMMA(p) ((Surf *)((char *)(p) - offsetof(Surf, gammaVtbl)))
@@ -351,7 +377,7 @@ void panel_apply_pending(void);
 void panel_draw(int W, int H);
 /* net.c (3.4) */
 void net_poll(void);
-int net_role(void);                      /* 0 no network game, 1 this PC hosts, 2 client */
+int net_role(void);                      /* -1 not known, 0 single player, 1 host, 2 client */
 void toast_show(const wchar_t *line1, const wchar_t *line2, double ms);
 void toast_draw(int W, int H);
 void toast_release(void);
@@ -362,5 +388,83 @@ int panel_is_open(void);
 /* first-call tracing (Debug=1 in the ini) */
 #define TRACE(name) do { static LONG n_; if (cfg.debug && InterlockedIncrement(&n_) <= 3) ee_log("call %s", name); } while (0)
 #define UNIMPL(name) do { static LONG n_; if (InterlockedIncrement(&n_) <= 2) ee_log("not implemented: %s", name); } while (0)
+
+/* what the files of the match and the HUD offer each other */
+/* eeplus_renderer.c */
+void eeplus_reload_config(void);
+void ee_session_note(const char *what);  /* one word about this session, for the launcher's report */
+int ee_memory(const void *p, size_t n, const BYTE **from, const BYTE **to);
+static inline int ee_readable(const void *p, size_t n) { return ee_memory(p, n, NULL, NULL); }   /* n bytes of the game can be read there */
+int ee_is_code(DWORD a);
+void ee_addr_name(DWORD a, char *out, size_t n);
+/* dd_main.c */
+extern int g_cursor_x, g_cursor_y;       /* the game's cursor (its sprite's top-left = the tip) */
+extern RECT g_game_dst;                  /* where the game's picture is on the window */
+int gamma_inverse(int ch, int v);        /* the game's gamma ramp, undone for our colours */
+extern volatile LONG g_occluded_presents;
+/* minimap.c */
+int minimap_is_games(void *frame);       /* the function with this stack frame was called by the game's minimap */
+int minimap_upload(Surf *r);
+void minimap_release(void);
+/* matchinfo.c */
+void mi_release(void);
+void mi_army_release(void);
+void mi_topbar_release(void);
+void mi_army_draw(int W, int H);
+void mi_alert_draw(int W, int H);
+void mi_topbar_draw(void);
+void mi_draw_in_panel(const RECT *b);
+void mi_net_frame(void);
+void mi_probe(void);
+void mi_apply_pending(void);             /* a game-speed button */
+void mi_note_number(const char *str, int x, int y);
+void mi_note_title(int x, int y, int w, int h);
+int mi_in_match(void);
+double mi_match_seconds(void);
+int mi_last_attack(float p[3], double *t);
+int mi_selected_units(float (*out)[5], int max);
+int mi_camera(float M[12]);
+int mi_click(void);                      /* a click on the match information (speed buttons) */
+int mi_alert_click(int gx, int gy);
+int mi_alert_key(void);
+/* gamemodes.c */
+void modes_init(void);
+void modes_release(void);
+void modes_frame(void);
+void modes_draw(void);
+void modes_match_over(void);
+void modes_opened(int ctx);              /* 1 single player, 2 host, 3 join */
+int modes_click(int gx, int gy);         /* the Mode list on the game setup screen */
+int modes_note_text(const char *s, int x, int y, int w, int h);
+/* computer.c */
+void cp_frame(int in_match);
+void cp_match_starts(int sp, int mode);
+/* graphs.c: the match report over the game's statistics takes the mouse and keys like the panel */
+void graphs_frame(void);
+void graphs_release(void);
+int graphs_player_count(void);
+int graphs_capture(void);
+void graphs_click(float wx, float wy);
+void graphs_key(int dik);
+int graphs_button_click(int gx, int gy);
+void graphs_draw(int W, int H, float cx, float cy);
+/* techtree.c */
+void techtree_release(void);
+int techtree_capture(void);
+void techtree_toggle(void);
+void techtree_key(int dik);
+void techtree_click(float wx, float wy);
+void techtree_draw(int W, int H);
+int techtree_key_code(int *vk);
+void techtree_age_name(int e, wchar_t *out, int n);
+/* net.c, lang.c, discord.c, diag.c, panel.c */
+void net_early(void);                    /* before the game makes its data-check number */
+void net_watch_mode(void);               /* single player, host or join */
+void lang_patch(void);
+void discord_start(void);
+void diag_start(void);
+void diag_windows_above(HWND game);
+int panel_diag_state(int *panel_open, int *report_open, int *paused);
+extern volatile LONG g_diag_mouse_reads, g_diag_key_reads, g_diag_clicks, g_diag_clicks_kept, g_diag_msg_clicks;   /* the input hooks */
 
 #endif

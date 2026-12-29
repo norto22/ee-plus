@@ -1,7 +1,7 @@
 """dbtechtree.dat: fixed records (DB Editor layout) each followed by 'Num of tech builders' object IDs."""
 import functools, struct, sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from eedb import load_struct
+from eedb import load_struct, pack_record, read_record
 
 
 @functools.lru_cache(maxsize=None)
@@ -12,28 +12,20 @@ def fields():
 
 def read(path):
     F = fields()
-    B = open(path, 'rb').read()
+    with open(path, 'rb') as f:
+        B = f.read()
     o = 0
     groups = []
     while o < len(B):
         n = struct.unpack_from('<i', B, o)[0] + 1; o += 4      # the count is one less than the entries (DB Editor: adjustNumEntries)
         recs = []
         for _ in range(n):
-            vals = []
-            for name, size, typ in F:
-                if typ in ('STRING', 'DYNAMIC_STRING'):
-                    vals.append(B[o:o + size]); o += size
-                elif typ == 'FLOAT':
-                    vals.append(struct.unpack_from('<f', B, o)[0]); o += 4
-                elif size == 1:
-                    vals.append(struct.unpack_from('<b', B, o)[0]); o += 1
-                else:
-                    vals.append(struct.unpack_from('<i', B, o)[0]); o += 4
+            vals, o = read_record(F, B, o)
             nb = vals[-1]
-            builders = list(struct.unpack_from('<%di' % nb, B, o)); o += 4 * nb
-            recs.append([vals, builders])
+            if nb < 0 or o + 4 * nb > len(B):
+                raise ValueError('the file ends inside the builders')
+            recs.append([vals, list(struct.unpack_from('<%di' % nb, B, o))]); o += 4 * nb
         groups.append(recs)
-    assert o == len(B), (o, len(B))
     return groups
 
 
@@ -43,19 +35,9 @@ def write(groups, path):
     for recs in groups:
         out += struct.pack('<i', len(recs) - 1)
         for vals, builders in recs:
-            vals = list(vals)
-            vals[-1] = len(builders)
-            for (name, size, typ), v in zip(F, vals):
-                if typ in ('STRING', 'DYNAMIC_STRING'):
-                    out += v
-                elif typ == 'FLOAT':
-                    out += struct.pack('<f', v)
-                elif size == 1:
-                    out += struct.pack('<b', v)
-                else:
-                    out += struct.pack('<i', v)
-            out += struct.pack('<%di' % len(builders), *builders)
-    open(path, 'wb').write(out)
+            out += pack_record(F, vals[:-1] + [len(builders)]) + struct.pack('<%di' % len(builders), *builders)
+    with open(path, 'wb') as f:
+        f.write(out)
 
 
 def name(v):

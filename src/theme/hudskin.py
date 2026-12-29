@@ -8,8 +8,6 @@ rails instead of wooden poles, and the epochs' icons instead of cave paintings.
 """
 import os
 import sys
-import cv2
-import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +16,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from theme import era_color, icon, _fonts  # noqa: E402
 from paths import need  # noqa: E402
 from sst import sst_to_image  # noqa: E402
+from upscale import upscale  # noqa: E402
 
 S = 2                                      # atlas scale factor (256 -> 512)
 UNIT_PANEL = '#0c1628'                     # flat colour of the unit info panel and the panel right of the minimap
@@ -73,17 +72,6 @@ def trim_h(x, y, w, c, down=False):
 def flat(x, y, w, h):
     """the unit panel's own flat colour: the dividers' inner strip meets it without a step (v2.7.1)"""
     return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{UNIT_PANEL}"/>'
-
-
-def rail(x, y0, y1, c, node_top=None, node_bottom=None):
-    out = (f'<rect x="{x}" y="{y0}" width="28" height="{y1 - y0}" rx="6" fill="#070d19"/>'
-           f'<rect x="{x + 12}" y="{y0 + 4}" width="4" height="{y1 - y0 - 8}" rx="2" fill="{c}"/>'
-           f'<rect x="{x + 8}" y="{y0 + 4}" width="12" height="{y1 - y0 - 8}" fill="{c}" opacity="0.18" filter="url(#g)"/>')
-    for ny in (node_top, node_bottom):
-        if ny is not None:
-            out += (f'<path d="M{x + 14} {ny - 20} l18 20 l-18 20 l-18 -20 Z" fill="#0b1424" stroke="{c}" stroke-width="3"/>'
-                    f'<path d="M{x + 14} {ny - 9} l9 9 l-9 9 l-9 -9 Z" fill="{c}"/>')
-    return out
 
 
 EDGE_X, EDGE_OUT = 36, 45                  # the side edge's line (centre) and the end of its dark bezel, in texels
@@ -209,15 +197,7 @@ def upscale_icons(skin):
     """resource icons (stone, gold, wood / food, iron, population) from the original atlas, EDSR 2x"""
     src = sst_to_image(f'{need("EEP_UNPACKED")}/textures/ingamebackground_0{skin}a.sst')[1].convert('RGBA')
     box = (95, 0, 251, 70)
-    crop = src.crop(box)
-    m = cv2.dnn_superres.DnnSuperResImpl_create()
-    m.readModel(os.path.join(need('EEP_SR_MODELS'), 'EDSR_x2.pb'))
-    m.setModel('edsr', 2)
-    rgb = np.pad(np.array(crop.convert('RGB')), ((4, 4), (4, 4), (0, 0)), mode='edge')
-    up = m.upsample(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-    up = cv2.cvtColor(up, cv2.COLOR_BGR2RGB)[8:-8, 8:-8]
-    out = Image.fromarray(up).convert('RGBA')
-    out.putalpha(crop.getchannel('A').resize(out.size, Image.LANCZOS))
+    out = upscale(src.crop(box), 'edsr', S)
     return out, (box[0] * S, box[1] * S)
 
 
