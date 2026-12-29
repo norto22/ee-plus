@@ -14,9 +14,12 @@ static BOOL t_cursor(POINT *p) { p->x = t_x; p->y = t_y; return TRUE; }
 #define net_role t_net_role
 #define mi_in_match t_mi_in_match
 #define GetCursorPos t_cursor
+#define popup_place t_popup_place
 #define ScreenToClient(w, p) ((void)(w), (void)(p), TRUE)
 int t_net_role(void) { return t_role; }
 int t_mi_in_match(void) { return t_in; }
+static RECT t_popup;                         /* the game's own open list */
+RECT t_popup_place(void) { return t_popup; }
 #include "../../src/renderer/gamemodes.c"
 #undef GetCursorPos
 #undef ScreenToClient
@@ -110,6 +113,17 @@ int main(void)
     s_k = 1; s_row_h = 30; s_open_list = 1; s_choice = 0;
     t_x = 150; t_y = 120 + 4 + 2 * 30 + 5;
     CHECK("the line under Windows' pointer is chosen", modes_click(5, 160) == 1 && s_choice == 2);
+
+    /* the game's own list opens over the box */
+    RECT box = { 100, 80, 300, 120 }, part[4];
+    SetRect(&t_popup, 100, 20, 300, 110);
+    t_x = t_y = 900; t_time += 1000;
+    CHECK("a click on the game's open list is the game's", modes_click(150, 105) == 0 && !s_open_list);
+    CHECK("the box leaves that list's place out", popup_beside(&box, &t_popup, part) == 1 && part[0].top == 110 && part[0].bottom == 120 && part[0].left == 100 && part[0].right == 300);
+    SetRect(&t_popup, 150, 90, 200, 100);
+    CHECK("  also in the middle of it", popup_beside(&box, &t_popup, part) == 4 && part[2].right == 150 && part[3].left == 200 && part[1].top == 100);
+    SetRectEmpty(&t_popup);
+    CHECK("no list: the whole box, and the click opens it", popup_beside(&box, &t_popup, part) == 1 && EqualRect(&part[0], &box) && modes_click(150, 105) == 1);
 
     DeleteFileA(p); RemoveDirectoryA(d);
     *strrchr(d, '\\') = 0; RemoveDirectoryA(d);

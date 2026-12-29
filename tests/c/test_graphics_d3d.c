@@ -161,13 +161,52 @@ static void state_blocks(DDraw *dd)
     IDirectDrawSurface7_Release((IDirectDrawSurface7 *)u);
 }
 
+static int same_area(const RECT *r, int left, int top, int right, int bottom) { return r->left == left && r->top == top && r->right == right && r->bottom == bottom; }
+/* the depth the game clears under its panels: made as large as the panels of this layout really are */
+static void panels(DDraw *dd)
+{
+    RECT a, unit = { 0, 540, 300, 684 }, map = { 1100, 520, 1280, 684 }, top = { 0, 0, 300, 100 }, middle = { 400, 540, 900, 684 };
+    s_layout = (HudLayout){ .unit_top = 0.75f, .unit_bottom = 0.95f, .unit_right = 0.5f, .map_top = 0.7f, .map_left = 0.8f };
+    s_layout_read = 1;
+    cfg.hud_protect = 1;
+    backend_set_mode(dd, 1280, 720);
+    CHECK("the whole unit panel is protected", hud_protect_clear(&unit, &a) && same_area(&a, 0, 540, 640, 684));
+    CHECK("the map's too, to the screen's edge", hud_protect_clear(&map, &a) && same_area(&a, 1024, 504, 1280, 684));
+    CHECK("other clears stay as they are", !hud_protect_clear(&top, &a) && !hud_protect_clear(&middle, &a));
+    backend_set_mode(dd, 1600, 900);
+    SetRect(&unit, 0, 675, 300, 855);
+    CHECK("a new resolution moves them", hud_protect_clear(&unit, &a) && same_area(&a, 0, 675, 800, 855));
+    cfg.hud_protect = 0;
+    CHECK("switched off in the settings file", !hud_protect_clear(&unit, &a));
+    s_layout_read = -1;
+    cfg.hud_protect = 1;
+    CHECK("nothing without the interface's tables", !hud_protect_clear(&unit, &a));
+    backend_set_mode(dd, 1280, 720);
+}
+static void popups(void)
+{
+    CVert v[4];
+    RECT at = { 10, 20, 110, 220 }, light = { 0, 0, 500, 500 }, box = { 0, 0, 100, 20 }, r;
+    memset(v, 0, sizeof v);
+    for (int i = 0; i < 4; i++) v[i].diff = 0xc0000000u;
+    popup_solid(v, 4, &at);
+    CHECK("an open list is solid", v[0].diff == (0xff000000u | LOOK_LIST) && v[3].diff == v[0].diff);
+    for (int i = 0; i < 4; i++) v[i].diff = 0x60000000u;
+    popup_solid(v, 4, &light);
+    CHECK("a light shade over the screen is not", v[0].diff == 0x60000000u);
+    for (int i = 0; i < 4; i++) v[i].diff = 0xff000000u;
+    popup_solid(v, 4, &box);
+    CHECK("a black box stays as it is", v[0].diff == 0xff000000u);
+    r = popup_place();
+    InflateRect(&at, 2, 2);
+    CHECK("the open list is the largest black box, with its border", EqualRect(&r, &at));
+    G.frames += 2;
+    r = popup_place();
+    CHECK("  until it is closed", IsRectEmpty(&r));
+}
+
 static void without_targets(DDraw *dd)
 {
-    RECT areas[MAX_ZPROT] = { { 0, 0, 1, 1 }, { 0, 0, 2, 2 }, { 0, 0, 3, 3 }, { 0, 0, 4, 4 } }, one = { 0, 0, 5, 5 };
-    for (int i = 0; i < MAX_ZPROT; i++) zprot_slot(&areas[i]);
-    int full = zprot_slot(&one) < 0;
-    backend_set_mode(dd, 1280, 720);
-    CHECK("a new resolution frees the protected HUD areas of the old one", full && zprot_slot(&one) >= 0);
     f_max_width = 100;
     backend_set_mode(dd, 1600, 900);
     f_null_clears = 0;
@@ -214,6 +253,8 @@ int main(void)
     draws();
     shadows(dd);
     state_blocks(dd);
+    panels(dd);
+    popups();
     without_targets(dd);
     fflush(stdout);
     TerminateProcess(GetCurrentProcess(), (UINT)g_failed);

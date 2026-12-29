@@ -53,7 +53,6 @@ typedef struct {
     int hud_skip_test;     /* debug: leave out the unit panel in 4 of 6 frames, like the game at high frame rates */
     int hud_protect;       /* v2.7.3: keep the 3D view off the whole EE+ unit panel */
     int text_light;        /* v2.7.2: dark text on a dark panel is drawn light */
-    int dialog_skin;       /* v2.7.1/2.7.2: message boxes, tooltips and controls in navy and cyan */
     int text_mode;         /* 0 original GDI pixels, 1 smooth (grayscale), 2 ClearType */
     float text_contrast;   /* >1 = bolder, crisper edges */
     char font_replace[128];/* "Tahoma:Segoe UI,Arial:Segoe UI" (empty = game fonts) */
@@ -292,13 +291,20 @@ HRESULT d3d7_query(DDraw *dd, REFIID iid, void **out);
 /* text.c (stage 4) */
 void text_init(HMODULE base);
 void text_session_begin(HDC dc);
+/* hud.c */
+/* where the panels of a match are: shares of the screen's width and height. NULL: the interface tables do not say */
+typedef struct { float unit_top, unit_bottom, unit_right, info_right, map_top, map_left, map_x0, map_x1;
+                 float title_left, title_right, bar_bottom, clock_left; } HudLayout;         /* clock_left: what is free in the top bar */
+const HudLayout *hud_layout(void);
+RECT popup_place(void);                  /* the largest black box the game drew (game pixels): its open list, when one is open */
+int popup_beside(const RECT *r, const RECT *list, RECT part[4]);
+
 void text_session_end(void);
 void text_device_release(void);
 int ee_patch_iat(HMODULE mod, const char *dll, const char *fn, void *repl);
 
 /* msaa.c (stage 5) */
 extern int g_msaa;
-int ui_on_parchment(const RECT *r);
 void msaa_set_mode(int w, int h);
 void msaa_release(void);
 int msaa_active(void);
@@ -436,6 +442,9 @@ void modes_match_over(void);
 void modes_opened(int ctx);              /* 1 single player, 2 host, 3 join */
 int modes_click(int gx, int gy);         /* the Mode list on the game setup screen */
 int modes_note_text(const char *s, int x, int y, int w, int h);
+/* vanilla.c */
+void vanilla_early(void);                /* the cursor's speed and the camera's angle, before the game uses them */
+void vanilla_frame(void);
 /* computer.c */
 void cp_frame(int in_match);
 void cp_match_starts(int sp, int mode);

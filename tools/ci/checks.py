@@ -1,4 +1,4 @@
-"""The checks that read the whole tree: checks.py tree-check | paths-check | names-check | docs-check
+"""The checks that read the whole tree: checks.py tree-check | paths-check | names-check | look-check | docs-check
 
 The files that count are the ones git tracks or would add; docs/plans is left out. The copy on the build server has no
 git: tools/ci/pierre.sh leaves the list in build/tree.txt (checks.py list writes it)."""
@@ -67,7 +67,7 @@ def tree_check():
 
 # ---------------------------------------------------------------- paths-check
 NEEDS = [('src/build_mod.py', ['build/scratch/x']), ('src/hdtex.py', ['build/scratch/x']), ('src/tools/gen_hdicons.py', ['build/scratch/x', 'x']),
-         ('src/tools/gen_techtree.py', ['x']), ('src/rules/rules_mod.py', ['README.md', 'build/scratch/x']), ('src/theme/hudskin.py', ['build/scratch/x']),
+         ('src/tools/gen_techtree.py', ['x']), ('src/rules/rules_mod.py', ['README.md', 'build/scratch/x']), ('src/art.py', ['build/scratch/x']),
          ('tools/dev/eedis.py', ['401000']), ('tools/dev/neo.py', [])]
 
 
@@ -103,17 +103,17 @@ def c_literals(source):
 
 # made on the player's PC, so not in the package: the installer's copy of the game's own renderer, the launcher's hotkeys,
 # the list of open router ports
-MADE_THERE = ('EEPlus/eeplus_tnl_base.dll', 'EEPlus/hotkeys/active.txt', 'EEPlus/open_ports.txt*', 'EEPlus/hotkeys/dbbuttons.base.dat', 'EEPlus/hotkeys', 'EEPlus/hud/*',
-              'EEPlus/fonts', 'EEPlus/fonts): using Georgia and Segoe UI')
+MADE_THERE = ('EEPlus/eeplus_tnl_base.dll', 'EEPlus/hotkeys/active.txt', 'EEPlus/open_ports.txt*', 'EEPlus/hotkeys/dbbuttons.base.dat', 'EEPlus/hotkeys', 'EEPlus/hud/*')
 # the game's own button list: the package must not hold it (docs/AUDIT.md, packaging)
 GAME_OWNED = ('EEPlus/hotkeys/dbbuttons.original.dat',)
 
 
 def made_textures():
     """the names, without prefix and tile numbers, of the textures the build scripts write"""
-    screens = re.search(r'^SCREENS = \{(.*?)^\}', text('src/theme/theme.py'), re.S | re.M)
-    made = {k.replace(' ', '_') for k in re.findall(r"^    'textures\\\\([\w ]+)':", screens[1], re.M)}
-    made |= set(re.findall(r"\{TEX\}(\w+)\.sst", text('src/build_mod.py')))
+    screens = re.search(r'^SCREENS = \{(.*?)^\}', text('src/art.py'), re.S | re.M)
+    larger = re.search(r'^CONTROL_ART = \{(.*?)^\}', text('src/art.py'), re.S | re.M)
+    made = {k.replace(' ', '_') for k in re.findall(r"^    'textures\\\\([\w ]+)',", screens[1], re.M)}
+    made |= set(re.findall(r"^    '[\w ]+': '(\w+)',", larger[1], re.M))
     if len(made) < 12:
         raise SystemExit(f'names-check: only {len(made)} texture names found in the build scripts: the patterns in checks.py no longer match')
     return made
@@ -177,9 +177,9 @@ def missing_textures(patterns):
     """textures of ours that a program or the package list names and the build scripts do not make"""
     made, ours = made_textures(), (product.NAMES['EEP_TEX_PREFIX'], product.NAMES['EEP_TEX_WIDE_PREFIX'])
     asked = [(f'{where} asks for', s) for where, s in program_strings() if s.startswith(ours) and len(s) > 7]
-    if not asked:
-        return ['no texture was cross-checked: the patterns in checks.py no longer match']
     asked += [('package-manifest.txt lists', p.split('/')[-1]) for p in patterns if p.split('/')[-1].startswith(ours)]
+    if not any(texture(s) for _, s in asked):
+        return ['no texture was cross-checked: the patterns in checks.py no longer match']
     return [f'{who} the texture "{s}", which the build scripts do not make' for who, s in asked if texture(s) and texture(s) not in made]
 
 
@@ -215,7 +215,54 @@ def names_check():
     return bad + cross_check()
 
 
+# ---------------------------------------------------------------- look-check
+# the colours of the navy and cyan theme EE+ had up to 3.11.0; the look of the original game has none of them
+OLD_COLOURS = set("""5dc8d2 4a9aa6 3f8f99 9fe6ec 9fc4ff 58d4c4 7fb6d6 1c4a6e 183a5c 1d3350 21405f 22384f 2a4560 13263f 1a2b42 14243a 0e1c30 0e1a30
+0c1729 0c1628 0b1424 0b1526 0a1424 0a1322 0a1222 08111f 070d18 3a4a5c 4a5a6c 52627a 6a7a8e 7d8ea6 8a9ab0 8fa3b8 9aaac0 9fb0c8 a9b8cc b8c7dc
+d5deea dfe8ff e2e8f2 e6f4ff""".split())
+DRAWN = ('src/*.py', 'src/*.h', 'src/renderer/*', 'src/renderer/shaders/*', 'src/launcher/*', 'src/setup/*.nsi', 'src/tools/*', 'docs/index.html')
+COLOUR = re.compile(r'(?:0x|#)(?:[0-9a-f]{2})?([0-9a-f]{6})(?![0-9a-f])|\bRGB\((\d+), ?(\d+), ?(\d+)\)', re.I)
+
+
+def look_check():
+    """no colour of the old theme in anything that draws: the file, the line and the value"""
+    bad, seen = [], 0
+    for p in tree():
+        t = text(p) if any(fnmatch.fnmatchcase(p, d) for d in DRAWN) else None
+        for i, line in enumerate((t or '').split('\n'), 1):
+            for m in COLOUR.finditer(line):
+                seen += 1
+                value = (m[1] or '%02x%02x%02x' % tuple(int(m[k]) & 255 for k in (2, 3, 4))).lower()
+                if value in OLD_COLOURS:
+                    bad.append(f'{p}:{i}: {m[0]} is a colour of the old navy theme')
+    return bad if seen > 100 else bad + ['look-check: hardly any colour was found: the patterns in checks.py no longer match']
+
+
 # ---------------------------------------------------------------- docs-check
+GONE = 'src/theme/'                       # what 3.12.0 took out; the audit is about 3.10.0
+
+
+def audit_problems(files):
+    """docs/AUDIT.md: what it refers to exists, and every finding and improvement is complete"""
+    bad = []
+    audit = text('docs/AUDIT.md')
+    known = set(re.findall(r'^### (F\d+) ', audit, re.M))
+    bad += [f'docs/AUDIT.md refers to {r}, which is not a finding' for r in sorted(set(re.findall(r'(?<![\w`./-])[A-HL-N]\d{1,2}(?![\w`.-]*`)\b', audit)) - known)]
+    cited = re.findall(r'`([\w./ -]+\.\w+):(\d+)(?:-(\d+))?`', audit)
+    bad += [f'docs/AUDIT.md cites {p}:{a}: no such file' for p, a, _ in cited if p not in files and not p.startswith(GONE)]        # the lines are those of 3.10.0
+    findings = re.findall(r'^#+ (F\d+)\b.*', audit, re.M)
+    if not findings or not cited:
+        bad.append('docs/AUDIT.md: no findings (### F1 ...) or no file:line')
+    for f, body in re.findall(r'^#+ (F\d+)\b(.*?)(?=^#+ |\Z)', audit, re.M | re.S):
+        if not re.search(r'\b(High|Medium|Low)\b', body):
+            bad.append(f'docs/AUDIT.md: {f} has no severity')
+    tasks = re.findall(r'^\| *(\d+) *\|(.*)\|$', audit, re.M)
+    if not tasks:
+        bad.append('docs/AUDIT.md: no ranked list of improvements')
+    bad += [f'docs/AUDIT.md: improvement {n} has no size' for n, row in tasks if not re.search(r'\| *(S|M|L) *(\||$)', row)]
+    return bad
+
+
 def docs_check():
     bad = []
     files = set(tree())
@@ -236,22 +283,7 @@ def docs_check():
     title = re.search(r'<h1[^>]*>(.*?)</h1>|^# (.*)', text('README.md'), re.M)
     if version not in (title[1] or title[2]):
         bad.append(f'README.md: the title does not say {version} (src/version.h)')
-    audit = text('docs/AUDIT.md')
-    known = set(re.findall(r'^### (F\d+) ', audit, re.M))
-    bad += [f'docs/AUDIT.md refers to {r}, which is not a finding' for r in sorted(set(re.findall(r'(?<![\w`./-])[A-HL-N]\d{1,2}(?![\w`.-]*`)\b', audit)) - known)]
-    cited = re.findall(r'`([\w./ -]+\.\w+):(\d+)(?:-(\d+))?`', audit)
-    bad += [f'docs/AUDIT.md cites {p}:{a}: no such file' for p, a, _ in cited if p not in files]        # the lines are those of 3.10.0
-    findings = re.findall(r'^#+ (F\d+)\b.*', audit, re.M)
-    if not findings or not cited:
-        bad.append('docs/AUDIT.md: no findings (### F1 ...) or no file:line')
-    for f, body in re.findall(r'^#+ (F\d+)\b(.*?)(?=^#+ |\Z)', audit, re.M | re.S):
-        if not re.search(r'\b(High|Medium|Low)\b', body):
-            bad.append(f'docs/AUDIT.md: {f} has no severity')
-    tasks = re.findall(r'^\| *(\d+) *\|(.*)\|$', audit, re.M)
-    if not tasks:
-        bad.append('docs/AUDIT.md: no ranked list of improvements')
-    bad += [f'docs/AUDIT.md: improvement {n} has no size' for n, row in tasks if not re.search(r'\| *(S|M|L) *(\||$)', row)]
-    return bad
+    return bad + audit_problems(files)
 
 
 def main():
@@ -260,7 +292,7 @@ def main():
         with open(os.path.join(ROOT, 'build', 'tree.txt'), 'w', encoding='utf-8') as f:
             f.writelines(p + '\n' for p in tree())
         return
-    bad = {'tree-check': tree_check, 'paths-check': paths_check, 'names-check': names_check, 'docs-check': docs_check}[name]()
+    bad = {'tree-check': tree_check, 'paths-check': paths_check, 'names-check': names_check, 'look-check': look_check, 'docs-check': docs_check}[name]()
     if bad:
         print('\n'.join(bad))
         sys.exit(f'{name}: FAILED ({len(bad)})')

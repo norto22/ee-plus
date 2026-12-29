@@ -43,14 +43,6 @@
 #define EEP_TEX_WIDE_PREFIX         "eeplw_"                       /* ultrawide backgrounds */
 #define EEP_HD_EXT                  ".eept"                        /* the sharp button pictures in EEPlus\hd */
 
-/* Fonts (the family names inside the .ttf files) */
-#define EEP_FONT_TITLE              "EE Plus Title"
-#define EEP_FONT_UI                 "EE Plus UI"
-#define EEP_FONT_REPORT_TITLE       "EE Plus Report Title"
-#define EEP_FONT_REPORT_LABEL       "EE Plus Report Label"
-#define EEP_FONT_REPORT_TITLE_FILE  "EEPlusReportTitle.ttf"
-#define EEP_FONT_REPORT_LABEL_FILE  "EEPlusReportLabel.ttf"
-
 /* Windows and the network */
 #define EEP_REG_KEY                 "Software\\EE Plus"            /* under HKEY_CURRENT_USER */
 #define EEP_UNINSTALL_ID            "EEPlus"                       /* under ...\CurrentVersion\Uninstall */

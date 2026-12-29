@@ -16,7 +16,7 @@ endif
 
 .PHONY: all
 .DELETE_ON_ERROR:
-all: $(SIZES:%=$(DONE)/screen_%) $(DONE)/civ-light $(PARTS:%=$(DONE)/hd_%) $(PARTS:%=$(DONE)/buttons_%) $(DONE)/rules $(DONE)/modes
+all: $(SIZES:%=$(DONE)/screen_%) $(DONE)/art $(PARTS:%=$(DONE)/hd_%) $(PARTS:%=$(DONE)/buttons_%) $(DONE)/rules $(DONE)/modes
 
 $(DONE):
 	mkdir -p $@
@@ -24,11 +24,11 @@ $(DONE)/unpacked: | $(DONE)
 	$(PYTHON) src/ssa.py "$(EEP_GAME)/Data/data.ssa" "$(EEP_UNPACKED)" 4
 	touch $@
 $(DONE)/screen_%: $(UNPACK) | $(DONE)
-	$(PYTHON) src/build_mod.py "$(OUT)/screen/$(subst _,/,$*)" --theme epoch --screen $(firstword $(subst _, ,$*)) \
+	$(PYTHON) src/build_mod.py "$(OUT)/screen/$(subst _,/,$*)" --screen $(firstword $(subst _, ,$*)) \
 		--hud $(patsubst 1%,1.%,$(lastword $(subst _, ,$*)))
 	touch $@
-$(DONE)/civ-light: $(UNPACK) | $(DONE)
-	EEP_CIV_LIGHT=1 $(PYTHON) src/build_mod.py "$(OUT)/civ-light" --theme epoch
+$(DONE)/art: $(UNPACK) | $(DONE)
+	$(PYTHON) src/art.py "$(OUT)/art"
 	touch $@
 $(PARTS:%=$(DONE)/hd_%): $(DONE)/hd_%: $(UNPACK) | $(DONE)
 	$(PYTHON) src/hdtex.py "$(OUT)/hd" icons,world $$(($* - 1))/$(N)

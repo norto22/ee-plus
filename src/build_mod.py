@@ -2,7 +2,8 @@
 
 Produces a folder that is copied over the game directory:
   Data/db/dbuiback.dat, dbuicontrols.dat, dbuiforms.dat, dbuifonts.dat   (loose files override data.ssa)
-  Data/Textures/eepl_*.sst                                             (16:9 2560x1440 menu backgrounds)
+  Data/Textures/eepl_*.sst                                             (menu backgrounds)
+The art is the game's own, made larger; src/art.py makes the parts that are the same for every screen.
   WONLobby.cfg                                                         (the closed lobby servers switched off)
 """
 import argparse
@@ -11,7 +12,9 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(HERE, 'theme')]
+sys.path.insert(0, HERE)
+from art import SCREENS, double_coords  # noqa: E402
+from dropdowns import DROPDOWN, dropdown_fonts, size_dropdowns  # noqa: E402
 from eedb import DB  # noqa: E402
 from paths import need  # noqa: E402
 from product import NAMES  # noqa: E402
@@ -24,35 +27,28 @@ TEX, TEX_WIDE, TEX_STEM = NAMES['EEP_TEX_PREFIX'], NAMES['EEP_TEX_WIDE_PREFIX'],
 SCREEN_W, SCREEN_H = 2560, 1440
 SQUEEZE = (4 / 3) / (SCREEN_W / SCREEN_H)       # 0.75 for 16:9: keeps 4:3-designed UI in proportion
 FONT_SCALE = 1.65                                 # 1440/768 = 1.875 overflows some 800x600-era lists
-EPOCH_HUD = False                                 # set by --theme epoch
 INGAME_FORM = 11                                  # "Scott Main Game Form" (the in-game HUD)
 WORLD_CONTROL_TYPES = {1003, 1007, 1008}         # error log / select units / command units: full-screen world areas
-MINIMAP_DRAWN_W = 0.16                            # minimap draws 0.16 x screen width regardless of its control
+MATCH_INFO_W = 322                                # the match information in the unit panel (matchinfo.c), at 1440 lines
 
 
 def sq(x):
     return 0.5 + (x - 0.5) * SQUEEZE
 
 
-CIV_FORM, CIV_SQUEEZE = 7, 0.88
 BG_PREFIX = TEX                                   # 3.1: ultrawide backgrounds have their own (both sets installed)
 
 
 def set_screen(w, h):
     """3.1: build for another screen size. Positions in the UI database are fractions of the screen, so a
     16:9 size only changes the text (fonts are in pixels); a wider screen also squeezes the 4:3 menus
-    more, keeps the Civilization Builder as wide in pixels and needs its own backgrounds."""
-    global SCREEN_W, SCREEN_H, SQUEEZE, FONT_SCALE, CIV_SQUEEZE, BG_PREFIX
+    more and needs its own backgrounds."""
+    global SCREEN_W, SCREEN_H, SQUEEZE, FONT_SCALE, BG_PREFIX
     SCREEN_W, SCREEN_H = w, h
     SQUEEZE = (4 / 3) / (w / h)
     FONT_SCALE = 1.65 * h / 1440
-    CIV_SQUEEZE = 0.88 * (16 / 9) / (w / h)
     if abs(w / h - 16 / 9) > 0.01:
         BG_PREFIX = TEX_WIDE if w / h > 16 / 9 else '%s%dx%d_' % (TEX_STEM, w, h)
-
-
-def sqw(x):
-    return 0.5 + (x - 0.5) * CIV_SQUEEZE
 
 
 def is_fullscreen_back(r):
@@ -79,17 +75,14 @@ def in_game(key):
 
 
 def all_there(done, only):
-    from theme import SCREENS
-    missing = sorted(k for k in SCREENS if k.startswith('textures') and k not in done and (not only or k in only))
+    missing = sorted(k for k in SCREENS if k not in done and (not only or k in only))
     if missing:
         raise SystemExit('missing menu backgrounds (is EEP_UNPACKED complete?): ' + ', '.join(missing))
 
 
-def build_backgrounds(back, out, only=None, preview_dir=None, theme_pngs=None):
+def build_backgrounds(back, out, only=None, preview_dir=None):
     from widescreen import widescreen
-    from PIL import Image
     done, skipped = {}, {}
-    theme_pngs = theme_pngs or {}
     for r in back.records():
         atlas = DB.s(r[1])
         if not atlas or not is_fullscreen_back(r) or r[21] <= 0 or r[22] <= 0 or r[15] <= 0:
@@ -104,7 +97,7 @@ def build_backgrounds(back, out, only=None, preview_dir=None, theme_pngs=None):
             src = key.replace('\\', '/')
             name = BG_PREFIX + os.path.basename(src).replace(' ', '_')
             img = load_atlas(src, r[21], r[22], r[15], r[14])
-            wide = Image.open(theme_pngs[key]).convert('RGB') if key in theme_pngs else widescreen(img)     # brand-new Epoch Timeline art
+            wide = widescreen(img)
             if preview_dir:
                 wide.resize((1280, 720)).save(f'{preview_dir}/{name}.png')
             cols, rows = write_tiles(wide, f'{out}/Data/Textures', name)
@@ -121,17 +114,19 @@ def build_backgrounds(back, out, only=None, preview_dir=None, theme_pngs=None):
     return done
 
 
+def video_lists(ctrls):
+    """The video settings' lists: entries like '2560 x 1440 x 32 Bit' are too long for the box at 1.65x text."""
+    for r in ctrls.records():
+        if r[20] == 5 and r[21] == 1 and r[22] in (DROPDOWN, 9):
+            r[34] = 26                              # Tahoma 12 instead of Tahoma 16
+
+
 def squeeze_ui(back, ctrls, forms):
     n = 0
     for r in ctrls.records():
-        if r[20] <= 0:
+        if r[20] <= 0 or r[20] == INGAME_FORM:      # the interface of a match: layout_hud
             continue
-        if r[20] == INGAME_FORM and (r[22] in WORLD_CONTROL_TYPES or (r[14] <= 0.001 and r[15] >= 0.999)):
-            continue                     # world selection/command areas must keep covering the whole screen
-        if r[20] == CIV_FORM and EPOCH_HUD:
-            r[14], r[15] = sqw(r[14]), sqw(r[15])     # wider Civilization Builder (matches theme art)
-        else:
-            r[14], r[15] = sq(r[14]), sq(r[15])
+        r[14], r[15] = sq(r[14]), sq(r[15])
         n += 1
     for r in forms.records():
         if DB.s(r[0]) in ('Scenario Load Screen', 'Predefined Civ Form'):
@@ -141,344 +136,150 @@ def squeeze_ui(back, ctrls, forms):
         if r[6] or r[7]:
             r[6], r[7] = sq(r[6]), sq(r[7])
     for r in back.records():
-        if DB.s(r[1]) and not is_fullscreen_back(r) and tuple(r[17:21]) == (4, 4, 4, 4):
+        if DB.s(r[1]) and not is_fullscreen_back(r) and tuple(r[17:21]) == (4, 4, 4, 4) and not DB.s(r[0]).startswith('SRM'):
             r[4], r[5] = sq(r[4]), sq(r[5])
-    for r in ctrls.records():                      # video settings lists: entries like '2560 x 1440 x 32 Bit'
-        if r[20] == 5 and r[21] == 1 and r[22] in (4, 9):  # are too long for the box at 1.65x text
-            r[34] = 26                              # Tahoma 12 instead of Tahoma 16
-    for r in ctrls.records():                      # drop-down boxes keep their original pixel height, so
-        if r[22] == 4 and r[20] in (26, 30, 32, 33) and r[34] == 27:   # Tahoma 14 at 1.65x overflows them:
-            r[34] = 26                              # game setup, multiplayer, lobby, campaign -> Tahoma 12
     print(f'  squeezed {n} controls to a centred 4:3 area')
 
 
-def fix_ingame_hud(back, ctrls):
-    """The squeezed HUD leaves strips at the screen edges that the 3D view never draws (left of the
-    unit panel, right of the minimap, both ends of the bottom bars).
-
-    v2.3 covered them with new filler records. Those stay on screen in campaign cutscenes (the game
-    hides only its own HUD records there) and look like separate blocks. Since v2.4 the HUD's own
-    records are stretched to the screen edges instead, so the panels are continuous and hide with
-    the rest of the HUD. Only the contents (buttons, portraits, counters) stay in the centred area."""
-    by = {DB.s(r[0]): r for r in back.records()}
-
-    def stretch(name, x0=None, x1=None, keep_texels=True):
-        r = by[name]
-        old = r[5] - r[4]
-        if x0 is not None:
-            r[4] = x0
-        if x1 is not None:
-            r[5] = x1
-        if keep_texels and abs(r[6]) not in (0.0, float('inf')):
-            r[6] *= (r[5] - r[4]) / old        # same texel scale: more repeats across the wider piece
-        return r
-
-    # The minimap always draws MINIMAP_DRAWN_W of the screen width from its left edge (measured in
-    # game). v2.6.1: it sits at the right screen edge (the engine keeps the 3D view out of the
-    # rightmost 442 px anyway), so the drawn map fills its whole frame instead of ending in a
-    # plain panel; the frame's left book-end moves with it and the resource bar runs up to it.
-    mm_right = 1.0
-    mm_left = mm_right - MINIMAP_DRAWN_W
-    old_left = by['SRM Minimap BG Left'][5]
-    shift = mm_left - old_left
-    for r in ctrls.records():
-        if r[20] == INGAME_FORM and DB.s(r[0]) == 'SRMMiniMap*':
-            r[14], r[15] = mm_left, mm_right
-    top = stretch('SRM Top Bar Tileable', 0.0, 1.0, keep_texels=False)
-    top[6] = 12.698 / SQUEEZE                          # keep the texels square across the wider bar
-    if EPOCH_HUD:
-        for n in ('SRM Unit Info Translucent BG', 'SRM No-Unit-Info Background'):
-            by[n][6], by[n][7] = 1.0, 1.0             # flat glass panels: stretch instead of tiling
-    # left: unit info panel, its top trim and the resource-row ledge run to the left screen edge
-    stretch('SRM Unit Info Top Edge', 0.0)
-    stretch('SRM Unit Info Translucent BG', 0.0, keep_texels=not EPOCH_HUD)
-    stretch('SRM No-Unit-Info Background', 0.0, keep_texels=not EPOCH_HUD)
-    # bottom bar: its left end cap moves to the screen edge and the plain middle piece runs from
-    # there to the right screen edge (v2.7.1: under the saved groups as well, which had their own
-    # copy of it - that copy now closes the gap in the resource row, see below)
-    cap = by['SRM Unit Icons Left']
-    cap_w = cap[5] - cap[4]
-    cap[4], cap[5] = 0.0, cap_w
-    stretch('SRM Unit Icons Middle', cap_w, 1.0)
-    # right: the minimap frame moves to the screen edge with the map
-    for n in ('SRM Minimap BG Left', 'SRM Minimap Top Book End Left Edge', 'SRM Minimap Bottom BookEnd Left Edge'):
-        by[n][4] += shift
-        by[n][5] += shift
-    edge = by['SRM Minimap Top Book End Left Edge'][5]
-    stretch('SRM Minimap Top Edge', edge, 1.0)
-    for n in ('SRM Minimap BG Top', 'SRM Minimap BG Bottom'):
-        by[n][4], by[n][5] = mm_left, mm_right
-    # the short gap between the end of the resource bar and the minimap frame: a plain bottom-bar
-    # piece with the trim on top (stretching the resource bar itself would repeat its counter boxes
-    # and show an empty one). v2.7.1: this is the freed 'SRM Saved Groups End', one of the pieces the
-    # engine re-skins for every epoch; v2.6.1 used the old frame line 'SRM Minimap BG Right', which
-    # the engine never re-skins, so its trim stayed in the first epochs' gold.
-    fill, bar = by['SRM Saved Groups End'], by['SRM Resource Bar']
-    rows = (fill[14] - fill[12]) * (bar[3] - bar[2]) / (fill[3] - fill[2])     # same texel size, top rows only
-    fill[14] = fill[12] + round(rows)
-    texel_w = (fill[5] - fill[4]) / fill[6]
-    fill[2], fill[3] = bar[2], bar[3]
-    place_filler(by)
-    fill[6] = (fill[5] - fill[4]) / texel_w
-    side = by['SRM Minimap BG Right']                  # not needed any more: no size, never drawn
-    side[4] = side[5] = 1.0
-    print('  in-game HUD: panels stretched to the screen edges (no separate fillers), minimap at the right edge')
+HUD_NUMBER_FONT = 59                 # 'Tahoma 14 - Bold' (was Tahoma 10): resource and population counters, the age
+MAP_Y0 = 0.715                       # the top of the minimap's frame in the original
+MAP_NAMES = ('SRMMiniMap*', 'SRM Large Scen Briefing Alert*')
+CROWN = 'SRM Large Civ Builder Alert*'   # a second, larger copy of the top bar's crown, floating over the ground above the map
 
 
-def place_filler(by):
-    """the resource-row filler runs from the end of the resource bar a little under the minimap frame"""
-    fill, bar = by['SRM Saved Groups End'], by['SRM Resource Bar']
-    fill[4], fill[5] = bar[5], by['SRM Minimap Bottom BookEnd Left Edge'][4] + 0.001
+class MatchLayout:
+    """The interface of a match on a screen wider than 4:3, `k` times its normal size. Every piece keeps the
+    proportions it has in the original and goes to where it belongs there: the unit panel and the units to the left
+    edge, the map, the groups and the messages to the right one, the age to the middle; bars and panels run on between
+    them. The match information gets a place of its own at the left of the unit panel where the screen has room for
+    it, so nothing shares one. The map stays a square of the same size (vanilla.c tells the engine), as the engine
+    draws it at one height whatever the size of the rest."""
 
+    def __init__(self, k):
+        self.u = 4 / 3 * SCREEN_H / SCREEN_W          # one 4:3 screen as a share of this one
+        self.k, self.uk = k, self.u * k
+        self.map_dy = self.bottom(0.9417) - 0.9417
+        room = self.map_x(0.8138) - self.left(0.8206)     # what the last command button leaves free
+        info = MATCH_INFO_W / 1440 * SCREEN_H / SCREEN_W * k
+        self.info = min(info, room) if room >= info * 0.75 else 0.0
+        self.bar0, self.bar1 = self.unit(0.175), self.map_x(0.8256)      # the row of the resources, from the unit panel to the map
+        self.groups = self.right(0.5)
 
-DIVIDER_X0 = 2117 / 2560   # the engine keeps the 3D view out of x >= 2118 next to the minimap
+    def map_x(self, x):
+        return 1 - (1 - x) * self.u
 
+    def left(self, x):
+        return x * self.uk
 
-def align_epoch_hud(back):
-    """v2.7.1 clean-ups of the Epoch Timeline HUD (atlas coordinates are final, i.e. doubled):
-    - the two halves of each vertical divider (unit panel, minimap) sample their rails at the same
-      offset, so the rail is one straight line; no wrap-around sliver at the ends (scale 1.0)
-    - the minimap divider is drawn from its opaque part only and starts where the engine stops
-      drawing the 3D view, so no stale strip shows beside it
-    - the top bar: a narrow tile (its old place holds the right epoch bookend, which no longer
-      samples the left one mirrored), both bookends carry the bar's trim, so the line is unbroken,
-      and the dark title plate runs from the top edge down to the trim"""
-    by = {DB.s(r[0]): r for r in back.records()}
-    by['SRM Unit Info Top BookEnd Right Edge'][12:16] = [0, 0, 322, 80]
-    by['SRM Unit Info Top BookEnd Right Edge'][6] = 1.0
-    by['SRM Unit Info Bottom BookEnd  Right Edge'][6] = 1.0
-    # 3.1.1: the side edge's dark bezel ends at texel 45 (it was a plate up to texel 49)
-    for name, tex in (('SRM Minimap Top Book End Left Edge', [0, 45, 322, -1]),
-                      ('SRM Minimap Bottom BookEnd Left Edge', [0, 151, 224, 105])):
-        r = by[name]
-        r[12:16] = tex
-        r[6] = -1.0
-        r[4] = DIVIDER_X0
-    fill = by['SRM Saved Groups End']
-    texel_w = (fill[5] - fill[4]) / fill[6]
-    place_filler(by)
-    fill[6] = (fill[5] - fill[4]) / texel_w
-    top = by['SRM Top Bar Tileable']
-    old_w = top[15] - top[13]
-    top[12:16] = [328, 4, 398, 60]
-    top[6] *= old_w / (top[15] - top[13])
-    right = by['SRM Epoch Top Right Bookend']
-    right[12:16] = [328, 72, 398, 326]
-    right[6] = abs(right[6])
-    plate = by['SRM Epoch Translucent BG']
-    plate[2], plate[3] = 0.0, 36 / 1440
-    print('  HUD v2.7.1: straight dividers, minimap divider opaque, unbroken top-bar trim, right bookend unmirrored')
+    def right(self, x):
+        return 1 - (1 - x) * self.uk
 
+    def middle(self, x):
+        return 0.5 + (x - 0.5) * self.uk
 
-DIALOG_BUTTON_TYPES = (1,)           # plain text buttons; type 27 ('Start Game') must keep the engine look
-THEME_TEXT = (236, 228, 210)        # light parchment text on the new dark panels
-THEME_LABEL = (240, 196, 108)       # gold for headings that were dark blue on parchment
-THEME_SELECT = (44, 74, 118)        # list selection bar
-CIV_LIST_FONT = 25                  # 'Tahoma 10' (scaled to 17 px)
+    def unit(self, x):
+        return self.info + x * self.uk
 
+    def resource(self, x):
+        return self.bar0 + (x - 0.175) / 0.6506 * (self.bar1 - self.bar0)
 
-def eep_buttons(out, ctrls, theme_pngs):
-    """The last painted buttons as line icons (theme/eep_icons.py). Each control is pointed at
-    a new texture drawn at twice the size, with its texel rectangles doubled; the original textures stay
-    as they are for anything the engine draws from them by itself."""
-    from PIL import Image
-    from sstwrite import write_sst
-    tex = f'{out}/Data/Textures'
-    names = ('eep_topbar', 'eep_scenario_map', 'eep_scenario_history', 'eep_scenario_movie', 'eep_scenario_cancel',
-             'eep_civbuttons_01', 'eep_civbuttons_02', 'eep_hud', 'eep_ring')
-    for n in names:
-        write_sst(f'{tex}/{n}.sst', Image.open(theme_pngs[n]).convert('RGBA'))
+    def bottom(self, y):
+        return 1 - (1 - y) * self.k
 
-    def dbl(v):
-        return v * 2 + (1 if v % 2 else 0)
-    direct = {'textures\\topbuttons': 'eep_topbar', 'textures\\scenario_map': 'eep_scenario_map',
-              'textures\\scenario_history': 'eep_scenario_history', 'textures\\scenario_movie': 'eep_scenario_movie',
-              'textures\\scenario_cancel': 'eep_scenario_cancel', 'textures\\civ buttons_01': 'eep_civbuttons_01',
-              'textures\\civ buttons_02': 'eep_civbuttons_02'}
-    hud = {(0, 40, 0, 40, 40, 0, 40, 0): (0, 80, 0, 80, 80, 0, 80, 0),            # command / group button frame
-           (0, 40, 0, 40, 0, 0, 0, 0): (0, 80, 0, 80, 0, 0, 0, 0),                # unit icon bar
-           (95, 152, 0, 57, 153, 210, 0, 57): (96, 210, 0, 114, 212, 326, 0, 114),   # idle citizen
-           (0, 57, 67, 124, 58, 115, 67, 124): (0, 114, 128, 242, 116, 230, 128, 242),   # hidden units
-           (116, 173, 67, 124, 174, 231, 67, 124): (232, 346, 128, 242, 348, 462, 128, 242),   # minimap flare
-           (0, 32, 158, 190, 32, 64, 158, 190): (0, 64, 256, 320, 64, 128, 256, 320),   # Civilization Builder alert
-           (0, 32, 193, 222, 32, 64, 193, 222): (0, 64, 330, 388, 64, 128, 330, 388)}   # briefing alert
-    n = 0
-    for r in ctrls.records():
-        if r[20] <= 0:
-            continue
-        t1, t2 = (DB.s(r[1]) or '').lower(), (DB.s(r[2]) or '').lower()
-        rect = tuple(r[39:47])
-        new = None
-        if t1 in direct:
-            new = direct[t1], tuple(dbl(v) for v in rect)
-        elif t1 == 'textures\\mgbevels' and rect in hud:
-            new = 'eep_hud', hud[rect]
-        elif t1 == 'textures\\se buttons' and rect == (0, 32, 82, 114, 32, 64, 82, 114):      # idle military
-            new = 'eep_hud', (140, 204, 256, 320, 204, 268, 256, 320)
-        elif t1 == 'textures\\act_borderup' and t2 == 'textures\\act_borderdown':            # ring of the round buttons
-            new = 'eep_ring', (0, 127, 0, 127, 128, 255, 0, 127)
-        if not new:
-            continue
-        name, rr = new
-        r[1] = DB.mk('textures\\' + name)
-        if t2:
-            r[2] = DB.mk('textures\\' + name)
-        r[39:47] = list(rr)
-        n += 1
-    print(f'  {n} buttons redrawn (top bar, briefing, Civilization Builder, command frames, minimap buttons)')
+    def top(self, y):
+        return y * self.k
 
+    # ---- panels
+    def across(self, r, x0, x1, old):
+        """a tiled piece from x0 to x1, its pattern as large as in the original"""
+        if abs(r[6]) not in (0.0, float('inf')):
+            r[6] *= (x1 - x0) / (old * self.uk)
+        r[4], r[5] = x0, x1
 
-def navy_fills(back, ctrls):
-    """v2.7.2: flat fills that still had the old olive / grey look: the in-game menu's button
-    plates, the message log panel, the post-game graph, the chat buttons and the old online
-    account forms. They become the HUD's navy."""
-    n = 0
-    for r in back.records():
-        if tuple(r[24:27]) in ((75, 75, 35), (75, 75, 75)):
-            r[24], r[25], r[26] = 12, 22, 40
-            n += 1
-    for r in ctrls.records():
-        if r[20] <= 0 or r[22] != 1 and r[22] != 1016:
-            continue
-        col = tuple(r[29:32])
-        if col == (20, 20, 0):                      # in-game menu button plates
-            r[29], r[30], r[31] = 10, 20, 36
-        elif col == (100, 100, 20):                 # post-game graph and its button
-            r[29], r[30], r[31] = 16, 30, 52
-        elif col == (200, 200, 0):                  # chat whisper / reply / ignore
-            r[29], r[30], r[31] = 24, 48, 76
+    def tiled(self, name, x0, x1):
+        """(from, to, its width in the original) of a piece that runs on over the wider screen, or None"""
+        if name.startswith('SRM Unit Info') and x0 <= 0:
+            return 0.0, self.unit(x1), x1
+        return {'SRM No-Unit-Info Background': (0.0, self.bar0, x1),
+                'SRM Unit Icons Middle': (self.left(x0), self.groups - self.left(0.125), x1 - x0),
+                'SRM Top Bar Tileable': (0.0, 1.0, 1.0)}.get(name)
+
+    def panel_x(self, name, x0, x1, y0):
+        """where a piece that keeps its shape goes"""
+        if name == 'SRM Resource Bar':
+            return self.bar0, self.bar1
+        if name == 'SRM Unit Icons Right':
+            return self.groups - self.left(0.125), self.groups
+        if name.startswith('SRM Unit Info') or name.endswith('Buttons BG'):
+            return self.unit(x0), self.unit(x1)
+        if 0.9 < y0 < 0.94:                          # the pictures of the resources: before their numbers
+            return self.resource(x0), self.resource(x0) + (x1 - x0) * self.uk
+        side = {'SRM Unit Icons Left': self.left, 'SRM Saved Groups': self.right, 'SRM Saved Groups End': self.right}
+        place = side.get(name, self.middle)          # the middle: the age and its ornaments
+        return place(x0), place(x1)
+
+    def panel(self, name, r):
+        y0, y1, x0, x1 = r[2:6]
+        if 'Minimap' in name:
+            r[2:6] = [y0 + self.map_dy, y1 + self.map_dy, self.map_x(x0), self.map_x(x1)]
+            return
+        place = self.bottom if y0 >= 0.5 else self.top
+        r[2], r[3] = place(y0), place(y1)
+        tiled = self.tiled(name, x0, x1)
+        if tiled:
+            self.across(r, *tiled)
         else:
-            continue
-        n += 1
-    print(f'  theme v2.7.2: {n} olive / grey fills made navy')
+            r[4], r[5] = self.panel_x(name, x0, x1, y0)
 
+    # ---- controls
+    def control_y(self, y0, y1):
+        if y0 <= 0.05 and y1 >= 0.6:
+            return y0, y1
+        place = self.bottom if y0 >= 0.55 else self.top
+        return place(y0), place(y1)
 
-def apply_theme(out, ctrls, theme_pngs):
-    """Epoch Timeline theme: new button plates, recoloured frame borders, readable text colours."""
-    from PIL import Image
-    from sstwrite import write_sst
-    tex = f'{out}/Data/Textures'
-    os.makedirs(tex, exist_ok=True)
-    btn = Image.open(theme_pngs['button']).convert('RGBA')
-    silver = Image.open(theme_pngs['button_silver']).convert('RGBA')
-    write_sst(f'{tex}/eegenericbutton_gold.sst', btn)
-    write_sst(f'{tex}/eegenericbutton.sst', silver)
-    write_sst(f'{tex}/eegenericbutton2.sst', silver)
-    frame = Image.open(theme_pngs['frame']).convert('RGBA')
-    write_sst(f'{tex}/eegenericback_gold.sst', frame)       # v2.7.1: menu and dialog frame
-    write_sst(f'{tex}/eegenericback.sst', frame)            # v2.7.2: the settings / list panel frame too
-    # v2.7.2: check boxes, radio buttons, scroll arrows and thumbs (drawn at twice the size and
-    # reduced: the engine computes the cell coordinates from the texture's own size, so it stays
-    # 128x128); the white blocks the engine samples for flat fills are kept from the original
-    from theme import UIC_CELLS
-    uic = sst_to_image(f'{need("EEP_UNPACKED")}/textures/uicontrols.sst')[1].convert('RGBA')
-    clear = Image.new('RGBA', (20, 20), (0, 0, 0, 0))
-    for (c, r) in UIC_CELLS:
-        uic.paste(clear, (c * 20, r * 20))
-    uic.alpha_composite(Image.open(theme_pngs['uicontrols']).convert('RGBA').resize((128, 128), Image.LANCZOS))
-    write_sst(f'{tex}/uicontrols.sst', uic)
-    n = 0
-    for r in ctrls.records():
-        if r[20] <= 0 or r[20] in (INGAME_FORM, 22, 39):      # in-game HUD, debug & demo forms keep theirs
-            continue
-        if tuple(r[35:38]) == (120, 120, 120) and r[22] in (13, 15):   # grey screen titles -> gold
-            r[35], r[36], r[37] = THEME_LABEL
-            n += 1
-            continue
-        if DB.s(r[0]) in ('Predefined List Box', 'Predefined Civ Stats List Box'):
-            r[29], r[30], r[31] = 14, 24, 42                 # v2.8: the civ chooser's lists: navy (were grey-green)
-            n += 1
-            continue
-        if r[22] in (1011, 1012):                            # list boxes: c29 = row text, c35 = selection bar
-            if 0.3 * r[29] + 0.59 * r[30] + 0.11 * r[31] < 130:
-                r[29], r[30], r[31] = THEME_TEXT
-            if 0.3 * r[35] + 0.59 * r[36] + 0.11 * r[37] < 110:
-                r[35], r[36], r[37] = THEME_SELECT
-            if tuple(r[56:59]) == (0, 0, 255):                # cost / value column
-                r[56], r[57], r[58] = THEME_LABEL
-            if r[20] == 7:
-                r[34] = CIV_LIST_FONT                         # civ builder rows: avoid running into the cost column
-            n += 1
-            continue
-        lum = 0.3 * r[35] + 0.59 * r[36] + 0.11 * r[37]
-        if lum < 110 and r[22] in (13, 15, 17, 20):    # labels / numbers / list text drawn on the backdrop
-            r[35], r[36], r[37] = THEME_LABEL if r[37] >= 90 and r[35] == 0 else THEME_TEXT
-            n += 1
-    write_sst(f'{tex}/{TEX}dlgbutton.sst', Image.open(theme_pngs['dlgbutton']).convert('RGBA'))
-    nb = 0
-    for r in ctrls.records():
-        if r[20] <= 0 or r[20] in (INGAME_FORM, 22, 39) or r[22] not in DIALOG_BUTTON_TYPES:
-            continue
-        if DB.s(r[1]) or DB.s(r[2]) or not r[32]:
-            continue                                         # icon buttons and unlabelled hot spots keep theirs
-        if r[14] > 1.01 or (r[15] - r[14]) * 2560 < 60 or (r[16] - r[17]) * 1440 < 20:
-            continue
-        r[1] = r[2] = DB.mk(f'textures\\{TEX}dlgbutton')
-        r[39], r[40], r[41], r[42] = 0, 256, 0, 64           # normal   x0 x1 y0 y1
-        r[43], r[44], r[45], r[46] = 0, 256, 128, 192        # pressed
-        r[24] = 0                                            # no flat engine border
-        r[70] = r[71] = 1
-        nb += 1
-    print(f'  theme: new buttons + borders, {n} text colours brightened, {nb} dialog buttons restyled')
-    # multiplayer lobby (WON) backgrounds: plain JPEGs in Data\WONLobby Resources\Images
-    lob = f'{out}/Data/WONLobby Resources/Images'
-    os.makedirs(lob, exist_ok=True)
-    Image.open(theme_pngs['lobby_main']).convert('RGB').save(f'{lob}/main_menu_compilation.jpg', quality=92)
-    Image.open(theme_pngs['lobby_panel']).convert('RGB').resize((1014, 600), Image.LANCZOS).save(
-        f'{lob}/bkg_german.jpg', quality=92)
-    Image.open(theme_pngs['lobby_tile']).convert('RGB').crop((0, 0, 100, 100)).save(
-        f'{lob}/MainBackgroundTile.jpg', quality=92)
-    Image.open(theme_pngs['lobby_logo']).convert('RGB').save(f'{lob}/Logo.jpg', quality=95)
-    Image.open(theme_pngs['lobby_banner']).convert('RGB').save(f'{lob}/DefaultBanner.jpg', quality=95)
-    # lobby colours: navy panels, gold titles (the WON skin's ColorScheme block)
-    with open(f'{need("EEP_GAME")}/Data/WONLobby Resources/_LobbySkin.cfg', 'rb') as f:
-        skin = f.read().decode('latin-1')
-    with open(f'{out}/Data/WONLobby Resources/_LobbySkin.cfg', 'wb') as f:
-        f.write(lobby_skin(skin).encode('latin-1'))
+    def control_side(self, name, x0, x1, y0):
+        """what the place across the screen is counted from"""
+        if name.startswith(('SRMResource', 'SRMPopulation')):
+            return self.resource
+        if y0 >= 0.95 or y0 < 0.02:                  # the bars at the bottom and the top
+            return self.left if x1 < 0.5 else self.middle if x0 < 0.5 else self.right
+        if y0 >= 0.55:                               # the unit panel, the orders, and the lines over them
+            return self.middle if x0 >= 0.18 and x1 - x0 > 0.5 else self.unit
+        if x0 <= 0.001:                              # the world: chat at the left, clocks and signs at the right
+            return self.left
+        return self.right if x1 >= 0.76 else self.middle
 
-
-def lobby_skin(skin):
-    for key, val in (('Scrollbar', '2C4A76'), ('Back', '0A1222'), ('Hilight', '2C4A76'), ('3DFace', '14223A'),
-                     ('3DShadow', '3A5070'), ('3DHilight', 'C9B27A'), ('3DDarkShadow', '0A1222'),
-                     ('GrayText', '7A8AA0'), ('ToolTipBack', '0A1222')):
-        skin = replace_line(skin, r'(\t' + key + r':\s*)[0-9A-Fa-f]{6}', r'\g<1>' + val)
-    return replace_line(skin, 'Define: LoginTitleColor FFFF55', 'Define: LoginTitleColor F0C46C')
-
-
-HUD_NUMBER_FONT = 59                 # 'Tahoma 14 - Bold' (was Tahoma 10) for resource / population counters
-HUD_NUMBER_COLOR = (255, 244, 222)
-HUD_TITLE_COLOR = (242, 208, 140)
-
-
-def apply_hud(out, back, ctrls):
-    """Epoch Timeline skins for the five in-game HUD atlases (512px) + clearer HUD numbers."""
-    from hudskin import render, double_coords
-    from PIL import Image
-    from sstwrite import write_sst
-    tex = f'{out}/Data/Textures'
-    os.makedirs(tex, exist_ok=True)
-    pngs = render(os.path.join(out, '_hud_png'))
-    write_sst(f'{tex}/{TEX}hudfill.sst', Image.open(pngs.pop('hudfill')).convert('RGB'))
-    for (skin, kind), path in pngs.items():
-        img = Image.open(path)
-        write_sst(f'{tex}/ingamebackground_0{skin}{kind}.sst', img.convert('RGBA' if kind == 'a' else 'RGB'))
-    n = double_coords(back, ctrls)
-    m = 0
-    for r in ctrls.records():
-        if r[20] != INGAME_FORM:
-            continue
-        name = DB.s(r[0])
-        if name.startswith('SRMResource ') or name.startswith('SRMPopulation'):
+    def control(self, name, r):
+        if name == CROWN:                            # beside the screen, where the original puts what it does not show
+            r[14], r[15] = 1.1, 1.1 + r[15] - r[14]
+        x0, x1, y0, y1 = r[14], r[15], r[17], r[16]                 # left, right, top, bottom
+        if name in MAP_NAMES:
+            r[14], r[15], r[17], r[16] = self.map_x(x0), self.map_x(x1), y0 + self.map_dy, y1 + self.map_dy
+            return
+        if x0 >= 1:                                  # switched off in the original: beside the screen
+            return
+        if r[22] in WORLD_CONTROL_TYPES:             # the world's own areas: all of the screen between the bars
+            r[17], r[16] = self.top(y0), self.bottom(y1) if y1 >= 0.85 else self.top(y1)
+            return
+        r[17], r[16] = self.control_y(y0, y1)
+        if x0 <= 0.001 and x1 >= 0.999:
+            return
+        place = self.control_side(name, x0, x1, y0)
+        r[14], r[15] = place(x0), place(x1)
+        if name.startswith(('SRMResource', 'SRMPopulation')) or name == 'SRMTitle*':
             r[34] = HUD_NUMBER_FONT
-            r[35], r[36], r[37] = HUD_NUMBER_COLOR
-            m += 1
-        elif name == 'SRMTitle*':
-            r[34] = HUD_NUMBER_FONT
-            r[35], r[36], r[37] = HUD_TITLE_COLOR
-            m += 1
-    import shutil as _sh
-    _sh.rmtree(os.path.join(out, '_hud_png'), ignore_errors=True)
-    print(f'  HUD: 5 epoch skins at 512px, {n} texel rectangles doubled, {m} counters/titles enlarged')
+
+
+def layout_hud(back, ctrls, k=1.0):
+    at = MatchLayout(k)
+    panels = {DB.s(r[0]): r for r in back.records() if DB.s(r[0]).startswith('SRM')}
+    for name, r in panels.items():
+        at.panel(name, r)
+    controls = [r for r in ctrls.records() if r[20] == INGAME_FORM]
+    for r in controls:
+        at.control(DB.s(r[0]), r)
+    print(f'  interface of a match at {k * 100:.0f}%: {len(panels)} panels and {len(controls)} controls placed, match information {at.info * SCREEN_W:.0f} px wide')
 
 
 QUEUE_FONT_SCALE = 1.4
@@ -546,76 +347,6 @@ def scale_fonts(fonts, ctrls, hud=1.0):
     print(f'  fonts: menus x{menu:.3f}, in-game HUD x{hud:.2f} ({len(remap)} HUD fonts, {n} controls)')
 
 
-def scale_hud(back, ctrls, k):
-    """HUD size option (v2.7): the in-game HUD grows or shrinks by k. The bottom panels scale from
-    the bottom screen edge and the top bar from the top edge, both around the screen centre, so
-    panels, icons, counters and buttons keep their proportions; pieces that run to a screen edge
-    keep that edge. The minimap is drawn by the engine at a fixed size: it keeps its size and only
-    moves to sit on the scaled bottom bar. Overlays (chat lines, clocks, messages) follow the top bar."""
-    if abs(k - 1) < 1e-6:
-        return
-    by = {DB.s(r[0]): r for r in back.records()}
-    sx = lambda x: 0.5 + (x - 0.5) * k
-    bot = lambda y: 1 - (1 - y) * k
-    top = lambda y: y * k
-    mm_old_bottom = by['SRM Minimap BG Left'][3]
-    dy = bot(mm_old_bottom) - mm_old_bottom
-    minimap = {n for n in by if 'Minimap' in n and n != 'SRM Minimap BG Right'}
-    filler = ('SRM Saved Groups End', 'SRM Minimap BG Right')      # placed after the rest / unused
-
-    def scale_x(r, i0, i1, rep=None):
-        x0, x1 = r[i0], r[i1]
-        old = x1 - x0
-        if x0 <= 0.001 and x1 >= 0.999:
-            pass
-        elif x0 <= 0.001:
-            r[i1] = sx(x1)
-        elif x1 >= 0.999:
-            r[i0] = sx(x0)
-        else:
-            r[i0], r[i1] = sx(x0), sx(x1)
-        if rep is not None and old > 0 and abs(r[rep]) not in (0.0, float('inf')):
-            r[rep] *= (r[i1] - r[i0]) / old / k     # same texel scale as the rest of the HUD
-
-    n = 0
-    for name, r in by.items():
-        if not name.startswith('SRM') or name in filler:
-            continue
-        if name in minimap:
-            r[2] += dy; r[3] += dy
-        else:
-            if r[2] >= 0.55:
-                r[2], r[3] = bot(r[2]), bot(r[3])
-            elif r[3] <= 0.12:
-                r[2], r[3] = top(r[2]), top(r[3])
-            scale_x(r, 4, 5, 6)
-        n += 1
-    # the filler between the resource bar and the minimap frame follows both (texels k times larger)
-    fill, bar = by['SRM Saved Groups End'], by['SRM Resource Bar']
-    texel_w = (fill[5] - fill[4]) / fill[6] * k
-    fill[2], fill[3] = bar[2], bar[3]
-    place_filler(by)
-    fill[6] = (fill[5] - fill[4]) / texel_w
-    for r in ctrls.records():
-        if r[20] != INGAME_FORM:
-            continue
-        name = DB.s(r[0])
-        y0, y1 = r[17], r[16]                         # top, bottom
-        if name in ('SRMMiniMap*', 'SRM Large Civ Builder Alert*'):
-            r[17], r[16] = y0 + dy, y1 + dy
-            continue
-        if r[22] in WORLD_CONTROL_TYPES or (y0 <= 0.05 and y1 >= 0.6):
-            r[17], r[16] = top(y0), bot(y1) if y1 >= 0.85 else top(y1)
-            continue
-        if y0 >= 0.55:
-            r[17], r[16] = bot(y0), bot(y1)
-        elif y1 <= 0.5:
-            r[17], r[16] = top(y0), top(y1)
-        scale_x(r, 14, 15)
-        n += 1
-    print(f'  HUD size {k * 100:.0f}%: {n} HUD pieces and controls scaled')
-
-
 def replace_line(text, pattern, new):
     """the one line that `pattern` matches from its start to its end becomes `new`, with the line end it had"""
     text, n = re.subn(r'(?m)^' + pattern + r'(?=\r?$)', lambda m: m.expand(new) if m.groups() else new, text)
@@ -643,7 +374,6 @@ def main():
     ap.add_argument('--only', nargs='*', help='only these background atlases (lowercase, e.g. textures\\mainmenuback)')
     ap.add_argument('--preview')
     ap.add_argument('--no-backgrounds', action='store_true')
-    ap.add_argument('--theme', choices=['remaster', 'epoch'], default='remaster')
     ap.add_argument('--hd', help='folder with AI-upscaled textures (hdtex.py output) to include')
     ap.add_argument('--hud', type=float, default=1.0, help='HUD and text size, e.g. 0.9 or 1.15')
     ap.add_argument('--screen', default='2560x1440', help='3.1: screen size, e.g. 1920x1080, 3440x1440, 3840x2160')
@@ -657,30 +387,19 @@ def main():
     ctrls = DB(f'{need("EEP_UNPACKED")}/db/dbuicontrols.dat')
     forms = DB(f'{need("EEP_UNPACKED")}/db/dbuiforms.dat')
     fonts = DB(f'{need("EEP_UNPACKED")}/db/dbuifonts.dat')
-    theme_pngs = None
-    global EPOCH_HUD
-    EPOCH_HUD = a.theme == 'epoch'
-    if a.theme == 'epoch':
-        import theme as _th
-        import widescreen as _ws
-        _th.W, _th.H, _th.CIV_SQUEEZE = SCREEN_W if BG_PREFIX == TEX_WIDE else 2560, 1440, CIV_SQUEEZE
-        _ws.W, _ws.H = _th.W, 1440
-        _th.L, _th.R = (_th.W - 1920) // 2, _th.W - (_th.W - 1920) // 2     # the 4:3 area of the menus
-        from theme import render_all
-        theme_pngs = render_all(os.path.join(out, '_theme_png'))
+    if SCREEN_W / SCREEN_H > 16 / 9 + 0.01:
+        import widescreen
+        widescreen.W = SCREEN_W * 1440 // SCREEN_H                    # the ultrawide backgrounds
     if not a.no_backgrounds:
-        build_backgrounds(back, out, set(a.only) if a.only else None, a.preview, theme_pngs)
-    if theme_pngs:
-        apply_theme(out, ctrls, theme_pngs)
-        navy_fills(back, ctrls)
-        eep_buttons(out, ctrls, theme_pngs)
+        build_backgrounds(back, out, set(a.only) if a.only else None, a.preview)
+    n = double_coords(back, ctrls, TEX)
+    print(f'  {n} places in the art doubled (src/art.py makes it)')
     squeeze_ui(back, ctrls, forms)
-    fix_ingame_hud(back, ctrls)
-    if theme_pngs:
-        apply_hud(out, back, ctrls)
-        align_epoch_hud(back)
-    scale_hud(back, ctrls, a.hud)
+    video_lists(ctrls)
+    size_dropdowns(ctrls)
+    layout_hud(back, ctrls, a.hud)
     scale_fonts(fonts, ctrls, a.hud)
+    dropdown_fonts(fonts, ctrls, forms, SCREEN_H)
     queue_font(fonts, ctrls)                            # 3.9
     if a.hd:
         import shutil as _sh
@@ -694,9 +413,6 @@ def main():
     for d, n in ((back, 'dbuiback'), (ctrls, 'dbuicontrols'), (forms, 'dbuiforms'), (fonts, 'dbuifonts')):
         d.save(f'{out}/Data/db/{n}.dat')
     write_lobby_cfg(f'{need("EEP_GAME")}/WONLobby.cfg', f'{out}/WONLobby.cfg')
-    if theme_pngs:
-        import shutil as _sh
-        _sh.rmtree(os.path.join(out, '_theme_png'), ignore_errors=True)
     print('built', out)
 
 

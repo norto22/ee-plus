@@ -10,7 +10,6 @@
  *   eeplus_renderer.ini            the EE+ Renderer's settings (keys are edited in place, comments stay)
  *   Data\db\dbui*.dat            the HUD size (copied from EEPlus\hud\<size>\), as "Change HUD size.bat"
  *   EEPlus-backup\hudsize.txt, screen.txt   the HUD and screen size chosen (read by the installer on upgrades)
- *   Data\Textures\eepl_civbuilder_back_*.sst   dark or light Civilization Builder lists (EEPlus\civ\)
  *   HKCU\Software\SSSI\Empire Earth  "Rasterizer Name" = "EE+ Renderer", the screen size and (at the first start) 32-bit colour
  *   Language.dll                 "Age" instead of "Epoch" in the game's text (3.4; the original is kept
  *                                as EEPlus-backup\Language.dll.original)
@@ -28,6 +27,8 @@
 #include <stdio.h>
 #include <wchar.h>
 #include <math.h>
+#define LOOK_GRAIN_HERE
+#include "look.h"
 #include <stdlib.h>
 #include <wctype.h>
 #include <ctype.h>
@@ -50,7 +51,7 @@
 #define LH (916 + TOPB)          /* 3.6: +60 for the Display row */
 #define SS 2                    /* supersampling */
 
-enum { IDR_BG = 101, IDR_FTITLE, IDR_FUI, IDR_FUIB, IDI_APP = 1 };
+enum { IDI_APP = 1 };
 
 /* ------------------------------------------------------------------ settings rows */
 enum { R_SCREEN, R_HUD, R_FPS, R_VSYNC, R_COUNTER, R_RENDERER, R_START, R_DISPLAY, R_PRESET, R_AA, R_SHADOWS, R_AO, R_WORLD, R_WATER, R_WEATHER, R_ENGINEER, NROWS };
@@ -167,8 +168,8 @@ static int g_fw, g_fh;          /* frame (supersampled) size */
 static HDC g_fdc;
 static HBITMAP g_fbm;
 static DWORD *g_px;             /* frame pixels */
-static DWORD *g_bg;             /* background at frame size */
-static HFONT f_title, f_sub, f_label, f_pill, f_pillb, f_hint, f_hint2, f_btn, f_small, f_close, f_mark;
+static DWORD *g_bg;             /* the stone behind everything, at frame size */
+static HFONT f_title, f_sub, f_label, f_pill, f_pillb, f_hint, f_hint2, f_btn, f_small, f_mark;
 static int g_preset_base = -1;  /* the last preset chosen: shown as "High, changed" after a single setting is changed */
 static const wchar_t *preset_names[4] = { L"Low", L"Medium", L"High", L"Ultra" };
 static int g_hover_row = -1, g_hover_opt = -1, g_hover_btn = 0;   /* buttons: 1 play, 2 exit, 3 close, 4 settings file */
@@ -321,7 +322,6 @@ static int ini_save(void)
 static void ini_seti(const wchar_t *sec, const wchar_t *key, int v) { wchar_t b[16]; wfmt(b, 16, L"%d", v); ini_set(sec, key, b); }
 static int L2F(float v) { return (int)floorf(v * g_scale * SS + 0.5f); }   /* logical -> frame pixels */
 
-static DWORD rgb(int r, int g, int b) { return (DWORD)r << 16 | (DWORD)g << 8 | (DWORD)b; }
 static COLORREF cref(DWORD c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); }
 
 /* wait for a program we started, at most ms, while the window goes on drawing (it takes no clicks meanwhile);
@@ -349,67 +349,12 @@ static int wait_process(HANDLE p, DWORD ms)
     return w == WAIT_OBJECT_0;
 }
 
-/* ------------------------------------------------------------------ pixel drawing (frame buffer) */
-static void blend(DWORD *d, DWORD c, int a)
-{
-    if (a <= 0) return;
-    if (a >= 255) { *d = c; return; }
-    int dr = *d >> 16 & 255, dg = *d >> 8 & 255, db = *d & 255;
-    int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
-    *d = (DWORD)(dr + (r - dr) * a / 255) << 16 | (DWORD)(dg + (g - dg) * a / 255) << 8 | (DWORD)(db + (b - db) * a / 255);
-}
-static int in_round(float px, float py, float x0, float y0, float x1, float y1, float r)
-{
-    if (px < x0 || py < y0 || px >= x1 || py >= y1) return 0;
-    float cx = px < x0 + r ? x0 + r : (px > x1 - r ? x1 - r : px), cy = py < y0 + r ? y0 + r : (py > y1 - r ? y1 - r : py);
-    float dx = px - cx, dy = py - cy;
-    return dx * dx + dy * dy <= r * r;
-}
-/* logical rectangle; fill with colour c at alpha a, then an outline of t logical px (0 = none) */
-static void round_rect(float x, float y, float w, float h, float r, DWORD fill, int fa, DWORD line, int la, float t)
-{
-    float X0 = x * g_scale * SS, Y0 = y * g_scale * SS, X1 = (x + w) * g_scale * SS, Y1 = (y + h) * g_scale * SS;
-    float R = r * g_scale * SS, T = t * g_scale * SS;
-    int ix0 = (int)X0, iy0 = (int)Y0, ix1 = (int)ceilf(X1), iy1 = (int)ceilf(Y1);
-    if (ix0 < 0) ix0 = 0;
-    if (iy0 < 0) iy0 = 0;
-    if (ix1 > g_fw) ix1 = g_fw;
-    if (iy1 > g_fh) iy1 = g_fh;
-    for (int py = iy0; py < iy1; py++)
-        for (int px = ix0; px < ix1; px++) {
-            float fx = px + 0.5f, fy = py + 0.5f;
-            if (!in_round(fx, fy, X0, Y0, X1, Y1, R)) continue;
-            DWORD *d = g_px + (size_t)py * g_fw + px;
-            int inner = T <= 0 || in_round(fx, fy, X0 + T, Y0 + T, X1 - T, Y1 - T, R - T > 0 ? R - T : 0);
-            if (inner) blend(d, fill, fa);
-            else blend(d, line, la);
-        }
-}
-static const DWORD era[14] = { 0xe8a048, 0xe7a851, 0xe5b05a, 0xe4b862, 0xe3c06b, 0xd4c678, 0xb6c98b,
-                               0x98cd9d, 0x79d0b0, 0x5bd4c2, 0x5dc8d2, 0x63bbe1, 0x68adf0, 0x6ea0ff };
-static DWORD era_at(float t)
-{
-    if (t <= 0) return era[0];
-    if (t >= 1) return era[13];
-    float f = t * 13;
-    int i = (int)f;
-    float k = f - i;
-    DWORD a = era[i], b = era[i + 1];
-    return rgb((int)((a >> 16 & 255) + ((int)(b >> 16 & 255) - (int)(a >> 16 & 255)) * k),
-               (int)((a >> 8 & 255) + ((int)(b >> 8 & 255) - (int)(a >> 8 & 255)) * k),
-               (int)((a & 255) + ((int)(b & 255) - (int)(a & 255)) * k));
-}
-/* the epoch timeline: a gradient line with 14 small nodes */
-static void timeline(float x0, float x1, float y)
-{
-    int X0 = L2F(x0), X1 = L2F(x1), Y = L2F(y), t = L2F(1) > 1 ? L2F(1) : 1;
-    for (int py = Y; py < Y + t && py < g_fh; py++)
-        for (int px = X0; px < X1; px++) blend(g_px + (size_t)py * g_fw + px, era_at((float)(px - X0) / (X1 - X0)), 200);
-    for (int i = 0; i < 14; i++) {
-        float cx = x0 + (x1 - x0) * i / 13.0f;
-        round_rect(cx - 4, y - 3.5f, 8, 8, 4, 0x0a1424, 255, era[i], 255, 1.5f);
-    }
-}
+/* ------------------------------------------------------------------ the parts of look.h, on the frame */
+static Look frame(void) { return (Look){ g_fdc, g_px, g_fw, g_fh, g_scale * SS }; }
+/* a link: gold on dark stone; pointed at, white */
+static void link_text(Ink ink, int hover, Place p, UINT fmt, const wchar_t *s);
+static void stone_button(HFONT f, Place p, int state, const wchar_t *s);
+static void oval_button(HFONT f, Place p, int hover, const wchar_t *s);
 
 /* ------------------------------------------------------------------ text */
 static void text(HFONT f, DWORD c, float x, float y, float w, float h, UINT fmt, const wchar_t *s)
@@ -420,69 +365,37 @@ static void text(HFONT f, DWORD c, float x, float y, float w, float h, UINT fmt,
     SetBkMode(g_fdc, TRANSPARENT);
     DrawTextW(g_fdc, s, -1, &r, fmt | DT_NOPREFIX);
 }
-static HFONT font(const wchar_t *face, float size, int weight, const wchar_t *fallback)
-{
-    HFONT f = CreateFontW(-L2F(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-                          ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
-    wchar_t got[64] = { 0 };
-    HGDIOBJ o = SelectObject(g_fdc, f);
-    GetTextFaceW(g_fdc, 64, got);
-    SelectObject(g_fdc, o);
-    if (_wcsicmp(got, face)) {
-        DeleteObject(f);
-        f = CreateFontW(-L2F(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-                        ANTIALIASED_QUALITY, DEFAULT_PITCH, fallback);
-    }
-    return f;
-}
 static void make_fonts(void)
 {
-    HFONT *all[] = { &f_title, &f_sub, &f_label, &f_pill, &f_pillb, &f_hint, &f_hint2, &f_btn, &f_small, &f_close, &f_mark };
-    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) if (*all[i]) { DeleteObject(*all[i]); *all[i] = NULL; }
-    f_title = font(EEP_W(EEP_FONT_TITLE), 40, FW_BOLD, L"Georgia");
-    f_mark = font(EEP_W(EEP_FONT_UI), 17, FW_BOLD, L"Segoe UI");
-    f_sub = font(EEP_W(EEP_FONT_UI), 13, FW_BOLD, L"Segoe UI");
-    f_label = font(EEP_W(EEP_FONT_UI), 15.5f, FW_NORMAL, L"Segoe UI");
-    f_pill = font(EEP_W(EEP_FONT_UI), 14.5f, FW_NORMAL, L"Segoe UI");
-    f_pillb = font(EEP_W(EEP_FONT_UI), 14.5f, FW_BOLD, L"Segoe UI");
-    f_hint = font(EEP_W(EEP_FONT_UI), 14.5f, FW_NORMAL, L"Segoe UI");
-    f_hint2 = font(EEP_W(EEP_FONT_UI), 13, FW_NORMAL, L"Segoe UI");
-    f_btn = font(EEP_W(EEP_FONT_UI), 19, FW_BOLD, L"Segoe UI");
-    f_small = font(EEP_W(EEP_FONT_UI), 13, FW_NORMAL, L"Segoe UI");
-    f_close = font(L"Segoe UI", 26, FW_NORMAL, L"Arial");
+    static const struct { HFONT *f; float size; int bold, title; } all[] = {
+        { &f_title, 54, 1, 1 }, { &f_sub, 21, 1, 1 }, { &f_label, 14.5f, 0, 0 }, { &f_pill, 14, 0, 0 }, { &f_pillb, 14, 1, 0 }, { &f_hint, 14, 0, 0 },
+        { &f_hint2, 12.5f, 0, 0 }, { &f_btn, 21, 1, 0 }, { &f_small, 13, 0, 0 }, { &f_mark, 15, 0, 0 } };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        if (*all[i].f) DeleteObject(*all[i].f);
+        *all[i].f = look_font((float)L2F(all[i].size), all[i].bold, all[i].title);
+    }
 }
-
-/* text coloured along the epoch timeline (gold to blue), for the EE+ name */
-static void text_gradient(HFONT f, float x, float y, float w, float h, UINT fmt, const wchar_t *s)
+static void link_text(Ink ink, int hover, Place p, UINT fmt, const wchar_t *s)
 {
-    int X = L2F(x), Y = L2F(y), W = L2F(x + w) - X, H = L2F(y + h) - Y;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H;
-    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    void *bits = NULL;
-    HDC dc = CreateCompatibleDC(g_fdc);
-    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!bm) { DeleteDC(dc); return; }
-    HGDIOBJ ob = SelectObject(dc, bm), of = SelectObject(dc, f);
-    memset(bits, 0, (size_t)W * H * 4);
-    SetTextColor(dc, RGB(255, 255, 255));
-    SetBkMode(dc, TRANSPARENT);
-    RECT r = { 0, 0, W, H };
-    SIZE ext;
-    GetTextExtentPoint32W(dc, s, (int)wcslen(s), &ext);
-    DrawTextW(dc, s, -1, &r, fmt | DT_NOPREFIX);
-    GdiFlush();
-    const DWORD *p = bits;
-    int tw = ext.cx > 0 ? ext.cx : W;
-    for (int yy = 0; yy < H && Y + yy < g_fh; yy++)
-        for (int xx = 0; xx < W && X + xx < g_fw; xx++) {
-            DWORD c = p[yy * W + xx];
-            int a = (int)((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) / 3;
-            if (a) blend(g_px + (size_t)(Y + yy) * g_fw + X + xx, era_at((float)xx / tw * 0.92f), a);
-        }
-    SelectObject(dc, of); SelectObject(dc, ob); DeleteObject(bm); DeleteDC(dc);
+    LOGFONTW lf;
+    GetObjectW(ink.f, sizeof lf, &lf);
+    lf.lfUnderline = TRUE;
+    HFONT u = CreateFontIndirectW(&lf);
+    text(u, hover ? 0xffffff : ink.c, p.x, p.y, p.w, p.h, fmt, s);
+    SelectObject(g_fdc, ink.f);
+    DeleteObject(u);
+}
+static void stone_button(HFONT f, Place p, int state, const wchar_t *s)
+{
+    Look l = frame();
+    DWORD ink = look_button(&l, p, state);
+    text(state == LOOK_ON ? f_pillb : f, ink, p.x, p.y, p.w, p.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, s);
+}
+static void oval_button(HFONT f, Place p, int hover, const wchar_t *s)
+{
+    Look l = frame();
+    look_oval(&l, p, hover);
+    text(f, 0xffffff, p.x, p.y, p.w, p.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, s);
 }
 
 /* ------------------------------------------------------------------ layout */
@@ -514,15 +427,15 @@ static void btn_rect(int b, float *x, float *y, float *w, float *h)
 {
     static const struct { float x, y, w, h; } fixed[10] = {
         { 0, 0, 0, 0 },
-        { LW - 44 - 230, LH - 76, 230, 50 },                             /* 1: play */
-        { LW - 44 - 230 - 14 - 120, LH - 76, 120, 50 },                  /* 2: exit */
-        { LW - 52, 16, 36, 36 },                                         /* 3: the cross */
-        { 44, LH - 46, 150, 22 },                                        /* 4: the settings file */
-        { 210, LH - 46, 120, 22 },                                       /* 5: restore defaults */
-        { 346, LH - 46, 214, 22 },                                       /* 6: the update, while button 8 is for a repair (3.11) */
-        { LW - 64 - 190, 24, 190, 22 },                                  /* 7: report a problem (3.6) */
-        { 44, LH - 74, 520, 22 },                                        /* 8: the status line, when a repair is needed (3.7) */
-        { 560, 24, 120, 22 },                                            /* 9: hotkeys (3.9.3) */
+        { LW - 28 - 230, LH - 80, 230, 58 },                             /* 1: play */
+        { LW - 28 - 230 - 12 - 160, LH - 80, 160, 58 },                  /* 2: exit */
+        { LW - 48, 14, 30, 30 },                                         /* 3: the cross */
+        { 28, LH - 46, 150, 22 },                                        /* 4: the settings file */
+        { 190, LH - 46, 120, 22 },                                       /* 5: restore defaults */
+        { 322, LH - 46, 210, 22 },                                       /* 6: the update, while button 8 is for a repair (3.11) */
+        { LW - 60 - 148, 14, 148, 30 },                                  /* 7: report a problem (3.6) */
+        { 28, LH - 74, 520, 22 },                                        /* 8: the status line, when a repair is needed (3.7) */
+        { LW - 60 - 148 - 8 - 84, 14, 84, 30 },                                            /* 9: hotkeys (3.9.3) */
     };
     if (b >= 20) {                                                       /* 20..: the game picker (3.9.9) */
         int n, at = copies_slot(b - 20, &n);
@@ -573,159 +486,138 @@ static void detect_preset(void)
 }
 
 /* ------------------------------------------------------------------ paint */
+static void row_label(int r, wchar_t *lab, int n)
+{
+    const Row *R = &rows[r];
+    if (R->sel < 0 && r == R_PRESET && g_preset_base >= 0) wfmt(lab, n, L"%s: %s, changed", R->label, preset_names[g_preset_base]);
+    else if (R->sel < 0 && r == R_PRESET) wfmt(lab, n, L"%s: your own", R->label);
+    else if (R->sel < 0 && r == R_FPS && g_keep_fps > 0) wfmt(lab, n, L"%s: %d (from the settings file)", R->label, g_keep_fps);
+    else if (R->sel < 0 && r == R_SCREEN) wfmt(lab, n, L"%s: %d \x00d7 %d (chosen in the game)", R->label, g_scr_w, g_scr_h);
+    else wfmt(lab, n, L"%s", R->label);
+}
+static int option_state(int r, int i)
+{
+    if (rows[r].disabled_mask >> i & 1) return LOOK_OFF;
+    if (rows[r].sel == i) return LOOK_ON;
+    return g_hover_row == r && g_hover_opt == i ? LOOK_HOVER : LOOK_NORMAL;
+}
+static int monitors_own(int r, int i)                                    /* the monitor's own size or rate */
+{
+    if (r == R_SCREEN) return scr_vals[i][0] == g_mon_w && scr_vals[i][1] == g_mon_h;
+    return r == R_FPS && fps_vals[i] && fps_vals[i] == g_refresh;
+}
+static void paint_row(int r)
+{
+    const Row *R = &rows[r];
+    wchar_t lab[96];
+    row_label(r, lab, 96);
+    text(f_label, g_hover_row == r ? LOOK_TITLE : LOOK_LIGHT, COLX(R->col), ROWY(R->line) - 2, COLW, 22, DT_LEFT | DT_SINGLELINE, lab);
+    Look l = frame();
+    for (int i = 0; i < R->n; i++) {
+        Place p;
+        pill_rect(r, i, &p.x, &p.y, &p.w, &p.h);
+        stone_button(f_pill, p, option_state(r, i), R->opt[i]);
+        if (monitors_own(r, i)) look_fill(&l, (Place){ p.x + p.w / 2 - 10, p.y + p.h - 6, 20, 2 }, LOOK_RED, 0);
+    }
+}
 static void paint(HDC wdc)
 {
     memcpy(g_px, g_bg, (size_t)g_fw * g_fh * 4);
+    Look l = frame();
+    float x, y, w, h;
     /* header */
-    text(f_title, 0xf0c16a, 44, 18, 700, 52, DT_LEFT | DT_SINGLELINE, L"EMPIRE EARTH");
-    text_gradient(f_mark, 47, 68, 420, 24, DT_LEFT | DT_SINGLELINE, EEP_W(EEP_WORDMARK));
-    text(f_small, 0x7d8ea6, LW - 344, 74, 284, 20, DT_RIGHT | DT_SINGLELINE, VERSION);
-    timeline(44, LW - 44, 104);
-    /* 3.6: report a problem */
-    {
-        float x, y, w, h;
-        btn_rect(9, &x, &y, &w, &h);                 /* 3.9.3 */
-        text(f_small, g_hover_btn == 9 ? 0xffffff : 0x5dc8d2, x, y, w, h, DT_LEFT | DT_SINGLELINE, L"Hotkeys");
-        if (g_hover_btn == 9) round_rect(x, y + 17, 54, 1, 0, 0xffffff, 200, 0, 0, 0);
-        btn_rect(7, &x, &y, &w, &h);
-        text(f_small, g_hover_btn == 7 ? 0xffffff : g_last_bad ? 0xf0c16a : 0x5dc8d2, x, y, w, h, DT_RIGHT | DT_SINGLELINE,
-             L"Report a problem");
-        if (g_hover_btn == 7) round_rect(x + w - 108, y + 17, 108, 1, 0, 0xffffff, 200, 0, 0, 0);
-    }
-    /* close */
-    {
-        float x, y, w, h;
-        btn_rect(3, &x, &y, &w, &h);
-        if (g_hover_btn == 3) round_rect(x, y, w, h, 8, 0x8a2a2a, 200, 0, 0, 0);
-        text(f_close, g_hover_btn == 3 ? 0xffffff : 0xa9b8cc, x, y - 1, w, h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, L"\x00d7");
-    }
+    text(f_title, LOOK_INK, 28, 12, 420, 70, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Empire Earth");
+    text(f_mark, LOOK_INK, 372, 46, 300, 24, DT_LEFT | DT_SINGLELINE, EEP_W(EEP_NAME) L" " VERSION);
+    btn_rect(9, &x, &y, &w, &h);                     /* 3.9.3 */
+    if (w > 0) stone_button(f_pill, (Place){ x, y, w, h }, g_hover_btn == 9 ? LOOK_HOVER : LOOK_NORMAL, L"Hotkeys");
+    btn_rect(7, &x, &y, &w, &h);                     /* 3.6 */
+    stone_button(g_last_bad ? f_pillb : f_pill, (Place){ x, y, w, h }, g_hover_btn == 7 ? LOOK_HOVER : LOOK_NORMAL, L"Report a problem");
+    btn_rect(3, &x, &y, &w, &h);
+    stone_button(f_pillb, (Place){ x, y, w, h }, g_hover_btn == 3 ? LOOK_HOVER : LOOK_NORMAL, L"\x00d7");
     /* the two columns */
-    const wchar_t *heads[2] = { L"DISPLAY  &  PERFORMANCE", L"GRAPHICS" };
+    const wchar_t *heads[2] = { L"Display and performance", L"Graphics" };
     for (int c = 0; c < 2; c++) {
-        round_rect(COLX(c) - 16, 124 + TOPB, COLW + 32, 602, 12, 0x08111f, 190, 0x2a4560, 255, 1);
-        text(f_sub, 0x5dc8d2, COLX(c), 136 + TOPB, COLW, 20, DT_LEFT | DT_SINGLELINE, heads[c]);
+        look_sunk(&l, (Place){ COLX(c) - 16, 124 + TOPB, COLW + 32, 602 }, LOOK_SUNK, 14);
+        text(f_sub, LOOK_TITLE, COLX(c), 132 + TOPB, COLW, 28, DT_LEFT | DT_SINGLELINE | DT_VCENTER, heads[c]);
     }
     copies_paint();                                                       /* 3.9.9 */
     if (g_aoc) {   /* The Art of Conquest: no EE+ menus or HUD there, so no screen or HUD size */
-        text(f_pillb, 0xf0c16a, COLX(0), ROWY(0) - 2, COLW, 22, DT_LEFT | DT_SINGLELINE, L"The Art of Conquest");
-        text(f_hint2, 0xa9b8cc, COLX(0), ROWY(0) + 22, COLW, 80, DT_LEFT | DT_WORDBREAK,
+        text(f_pillb, LOOK_TITLE, COLX(0), ROWY(0) - 2, COLW, 22, DT_LEFT | DT_SINGLELINE, L"The Art of Conquest");
+        text(f_hint2, LOOK_SOFT, COLX(0), ROWY(0) + 22, COLW, 80, DT_LEFT | DT_WORDBREAK,
              EEP_W(EEP_NAME) L" gives The Art of Conquest the new graphics: the settings here are for its own copy. "
              L"Its screen size is set in the game's own options.");
     }
-    for (int r = 0; r < NROWS; r++) {
-        Row *R = &rows[r];
-        if (row_hidden(r)) continue;
-        float lx = COLX(R->col), ly = ROWY(R->line);
-        int hov = g_hover_row == r;
-        wchar_t lab[96];
-        wfmt(lab, 96, L"%s", R->label);
-        if (r == R_PRESET && R->sel < 0) {
-            if (g_preset_base >= 0) wfmt(lab, 96, L"%s  \x2014  %s, changed", R->label, preset_names[g_preset_base]);
-            else wfmt(lab, 96, L"%s  \x2014  custom", R->label);
-        }
-        if (r == R_FPS && g_keep_fps > 0 && R->sel < 0) wfmt(lab, 96, L"%s  \x2014  %d (from the settings file)", R->label, g_keep_fps);
-        if (r == R_SCREEN && R->sel < 0) wfmt(lab, 96, L"%s  \x2014  %d \x00d7 %d (chosen in the game)", R->label, g_scr_w, g_scr_h);
-        text(f_label, hov ? 0xffffff : 0xd5deea, lx, ly - 2, COLW, 22, DT_LEFT | DT_SINGLELINE, lab);
-        for (int i = 0; i < R->n; i++) {
-            float x, y, w, h;
-            pill_rect(r, i, &x, &y, &w, &h);
-            int sel = R->sel == i, dis = (R->disabled_mask >> i) & 1, ph = hov && g_hover_opt == i && !dis;
-            DWORD fill = sel ? 0x1c4a6e : (ph ? 0x13263f : 0x0c1729);
-            DWORD line = sel ? 0x5dc8d2 : (ph ? 0x4a9aa6 : 0x2a4560);
-            round_rect(x, y, w, h, 7, fill, 235, line, 255, sel ? 2.0f : 1.0f);
-            DWORD tc = dis ? 0x4a5a6c : (sel ? 0xffffff : (ph ? 0xe6f4ff : 0xa9b8cc));
-            text(sel ? f_pillb : f_pill, tc, x, y + 1, w, h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, R->opt[i]);
-            if (r == R_SCREEN && scr_vals[i][0] == g_mon_w && scr_vals[i][1] == g_mon_h)   /* the monitor's own size */
-                round_rect(x + w / 2 - 2.5f, y + h - 6, 5, 3, 1.5f, 0xf0c16a, 255, 0, 0, 0);
-            if (r == R_FPS && fps_vals[i] && fps_vals[i] == g_refresh)      /* the monitor's own rate */
-                round_rect(x + w / 2 - 2.5f, y + h - 6, 5, 3, 1.5f, 0xf0c16a, 255, 0, 0, 0);
-        }
-    }
+    for (int r = 0; r < NROWS; r++) if (!row_hidden(r)) paint_row(r);
     /* 3.3: the living world */
-    round_rect(28, 742 + TOPB, LW - 56, 86, 12, 0x08111f, 190, 0x2a4560, 255, 1);
-    text(f_sub, 0x5dc8d2, 44, 752 + TOPB, 600, 20, DT_LEFT | DT_SINGLELINE, L"LIVING WORLD");
+    look_sunk(&l, (Place){ 28, 742 + TOPB, LW - 56, 86 }, LOOK_SUNK, 14);
+    text(f_sub, LOOK_TITLE, 44, 748 + TOPB, 600, 28, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Living world");
     for (int k = 0; k < NCHIP; k++) {
-        float x, y, w, h;
         btn_rect(10 + k, &x, &y, &w, &h);
-        int on = chips[k].on, ph = g_hover_btn == 10 + k;
-        round_rect(x, y, w, h, 7, on ? 0x1c4a6e : (ph ? 0x13263f : 0x0c1729), 235, on ? 0x5dc8d2 : (ph ? 0x4a9aa6 : 0x2a4560), 255,
-                   on ? 2.0f : 1.0f);
-        round_rect(x + w - 11, y + 5, 6, 6, 3, on ? 0x7cf0a0 : 0x3a4a5c, 255, 0, 0, 0);       /* on / off lamp in the corner */
-        text(on ? f_pillb : f_pill, on ? 0xffffff : (ph ? 0xe6f4ff : 0x8a9ab0), x, y + 1, w, h,
-             DT_CENTER | DT_VCENTER | DT_SINGLELINE, chips[k].label);
+        stone_button(f_pill, (Place){ x, y, w, h }, chips[k].on ? LOOK_ON : g_hover_btn == 10 + k ? LOOK_HOVER : LOOK_NORMAL, chips[k].label);
     }
     /* help for what the mouse is over */
     {
-        float x = 44, y = 651 + TOPB, w = COLW;
-        round_rect(x - 8, y - 7, COLW + 16, 78, 10, 0x0e1c30, 200, 0x2a4560, 160, 1);
+        x = 44; y = 651 + TOPB; w = COLW;
+        look_sunk(&l, (Place){ x - 8, y - 7, COLW + 16, 78 }, LOOK_FIELD, 0);
         int r = g_hover_row >= 0 ? g_hover_row : -1;
-        wchar_t h[512];
+        wchar_t help[512];
         if (r == R_FPS)
-            wfmt(h, 512, L"The highest frame rate the game runs at. Your monitor runs at %d Hz (the gold mark); a limit at or "
+            wfmt(help, 512, L"The highest frame rate the game runs at. Your monitor runs at %d Hz (the red mark); a limit at or "
                        L"below that keeps the game smooth, cooler and quieter. \"No limit\" lets it run as fast as it can.", g_refresh);
         else if (r == R_SCREEN)
-            wfmt(h, 512, L"The game's resolution. Your monitor is %d \x00d7 %d (the gold mark): its own size gives the sharpest "
+            wfmt(help, 512, L"The game's resolution. Your monitor is %d \x00d7 %d (the red mark): its own size gives the sharpest "
                        L"picture. Other sizes are scaled to fill the screen. Menus and HUD are made for each size.", g_mon_w, g_mon_h);
         else if (r == R_START && g_aoc)
-            wfmt(h, 512, L"On: starting \"EE-AOC.exe\" directly (GOG Galaxy, the game's own shortcut) opens this "
+            wfmt(help, 512, L"On: starting \"EE-AOC.exe\" directly (GOG Galaxy, the game's own shortcut) opens this "
                        L"launcher first. Off: the game starts with the last settings.");
         else if (r == R_ENGINEER && game_is_neoee())
-            wfmt(h, 512, L"The German campaign's Engineer, trained at the Barracks from World War I: it builds Barbed Wire and "
+            wfmt(help, 512, L"The German campaign's Engineer, trained at the Barracks from World War I: it builds Barbed Wire and "
                        L"Pillboxes. Changes the rules: online, every player needs the same setting - keep it Off to play with "
                        L"NeoEE players who don't have " EEP_W(EEP_NAME) L".");
-        else if (r >= 0) wfmt(h, 512, L"%s", rows[r].hint);
-        else if (g_hover_btn >= 20) copies_hint(g_hover_btn - 20, h, 512);
-        else if (g_hover_btn >= 10) wfmt(h, 512, L"%s  %s", chips[g_hover_btn - 10].hint,
+        else if (r >= 0) wfmt(help, 512, L"%s", rows[r].hint);
+        else if (g_hover_btn >= 20) copies_hint(g_hover_btn - 20, help, 512);
+        else if (g_hover_btn >= 10) wfmt(help, 512, L"%s  %s", chips[g_hover_btn - 10].hint,
                                                chips[g_hover_btn - 10].on ? L"(On: click to turn off.)" : L"(Off: click to turn on.)");
-        else if (g_hover_btn == 6 || (g_hover_btn == 8 && !g_repair)) wfmt(h, 512, L"A newer " EEP_W(EEP_NAME) L" is on GitHub. A click downloads its Setup and "
+        else if (g_hover_btn == 6 || (g_hover_btn == 8 && !g_repair)) wfmt(help, 512, L"A newer " EEP_W(EEP_NAME) L" is on GitHub. A click downloads its Setup and "
                                          L"starts it: it updates every copy of the game, keeps your settings and opens the launcher again.");
-        else if (g_hover_btn == 8) wfmt(h, 512, L"Something changed " EEP_W(EEP_NAME) L"'s files (NeoEE's updater does that). A click "
+        else if (g_hover_btn == 8) wfmt(help, 512, L"Something changed " EEP_W(EEP_NAME) L"'s files (NeoEE's updater does that). A click "
                                          L"repairs the game's exe, the renderer, the menus and HUD. Windows may ask for permission once.");
-        else if (g_hover_btn == 9) wfmt(h, 512, L"Change the letters of the unit commands: Stop, Attack Ground, Patrol, "
+        else if (g_hover_btn == 9) wfmt(help, 512, L"Change the letters of the unit commands: Stop, Attack Ground, Patrol, "
                                          L"Unload, Garrison and the others. Online play is not affected.");
-        else if (g_hover_btn == 7) wfmt(h, 512, L"Saves a report on your Desktop to send when the game crashed or "
+        else if (g_hover_btn == 7) wfmt(help, 512, L"Saves a report on your Desktop to send when the game crashed or "
                                          L"froze: your PC and game, the settings and the end of the logs, with names, addresses and chat "
                                          L"taken out. Nothing is sent by itself.");
-        else if (g_hover_btn == 5) wfmt(h, 512, L"Puts every setting back to the " EEP_W(EEP_NAME) L" defaults (High quality, 100%% HUD, "
+        else if (g_hover_btn == 5) wfmt(help, 512, L"Puts every setting back to the " EEP_W(EEP_NAME) L" defaults (High quality, 100%% HUD, "
                                          L"no frame rate limit), including the ones only in the settings file. Saved when you press Play.");
-        else if (g_from_game) wfmt(h, 512, L"The game is waiting: press Play to start it with these settings, or Exit to "
+        else if (g_from_game) wfmt(help, 512, L"The game is waiting: press Play to start it with these settings, or Exit to "
                                     L"close it. During a game, F12 opens the graphics settings.");
-        else wfmt(h, 512, L"Point at a setting to see what it does. Play saves the settings and starts the game; "
+        else wfmt(help, 512, L"Point at a setting to see what it does. Play saves the settings and starts the game; "
                         L"Esc closes the launcher. During a game, F12 opens the graphics settings.");
         HFONT hf = f_hint;                   /* three lines fit; a longer text gets the smaller font */
         {
             RECT m = { 0, 0, L2F(w - 8), 0 };
             SelectObject(g_fdc, f_hint);
-            DrawTextW(g_fdc, h, -1, &m, DT_LEFT | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+            DrawTextW(g_fdc, help, -1, &m, DT_LEFT | DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
             if (m.bottom > L2F(67)) hf = f_hint2;
         }
-        text(hf, 0xb8c7dc, x, y, w - 8, 68, DT_LEFT | DT_WORDBREAK, h);
+        text(hf, LOOK_LIGHT, x, y, w - 8, 68, DT_LEFT | DT_WORDBREAK, help);
     }
     /* footer */
     {
         wchar_t info[160];
         wfmt(info, 160, L"Monitor %d \x00d7 %d   \x00b7   %d Hz", g_mon_w, g_mon_h, g_refresh);
-        text(f_small, g_hover_btn == 8 ? 0xffffff : (g_repair || g_last_bad || g_update_click()) ? 0xf0c16a : 0x7d8ea6, 44, LH - 72, 520, 20,
+        text(f_small, g_hover_btn == 8 ? 0xffffff : (g_repair || g_last_bad || g_update_click()) ? LOOK_TITLE : LOOK_SOFT, 28, LH - 72, 520, 20,
              DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, g_status[0] ? g_status : info);
-        if (g_hover_btn == 8) round_rect(44, LH - 54, 330, 1, 0, 0xffffff, 200, 0, 0, 0);
-        float x, y, w, h;
         btn_rect(4, &x, &y, &w, &h);
-        text(f_small, g_hover_btn == 4 ? 0xffffff : 0x5dc8d2, x, y, w, h, DT_LEFT | DT_SINGLELINE, L"Open the settings file");
-        if (g_hover_btn == 4) round_rect(x, y + 17, 136, 1, 0, 0xffffff, 200, 0, 0, 0);
+        link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 4, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE, L"Open the settings file");
         btn_rect(5, &x, &y, &w, &h);
-        text(f_small, g_hover_btn == 5 ? 0xffffff : (g_restore ? 0xf0c16a : 0x5dc8d2), x, y, w, h, DT_LEFT | DT_SINGLELINE,
-             g_restore ? L"Defaults restored" : L"Restore defaults");
-        if (g_hover_btn == 5) round_rect(x, y + 17, g_restore ? 110 : 104, 1, 0, 0xffffff, 200, 0, 0, 0);
+        link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 5, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE, g_restore ? L"Defaults restored" : L"Restore defaults");
         btn_rect(6, &x, &y, &w, &h);
-        if (w > 0) text(f_small, g_hover_btn == 6 ? 0xffffff : 0xf0c16a, x, y, w, h, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, L"A newer " EEP_W(EEP_NAME) L" is out: update");
+        if (w > 0) link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 6, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, L"A newer " EEP_W(EEP_NAME) L" is out: update");
         btn_rect(2, &x, &y, &w, &h);
-        round_rect(x, y, w, h, 10, g_hover_btn == 2 ? 0x13263f : 0x0c1729, 235, 0x2a4560, 255, 1);
-        text(f_btn, g_hover_btn == 2 ? 0xffffff : 0xa9b8cc, x, y, w, h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, L"Exit");
+        oval_button(f_btn, (Place){ x, y, w, h }, g_hover_btn == 2, L"Exit");
         btn_rect(1, &x, &y, &w, &h);
-        int hp = g_hover_btn == 1;
-        round_rect(x - 3, y - 3, w + 6, h + 6, 13, 0xf0c16a, hp ? 70 : 35, 0, 0, 0);           /* glow */
-        round_rect(x, y, w, h, 10, hp ? 0x24507a : 0x183a5c, 255, 0xf0c16a, 255, 2);
-        text(f_btn, 0xfff4d6, x, y, w, h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, L"PLAY");
+        oval_button(f_btn, (Place){ x, y, w, h }, g_hover_btn == 1, L"Play");
     }
     if (g_page) hk_paint();                    /* 3.9.3: the hotkeys page over the settings */
     GdiFlush();
@@ -734,24 +626,7 @@ static void paint(HDC wdc)
     StretchBlt(wdc, 0, 0, g_cw, g_ch, g_fdc, 0, 0, g_fw, g_fh, SRCCOPY);
 }
 
-/* ------------------------------------------------------------------ resources: background picture and fonts */
-static void *res(int id, DWORD *size)
-{
-    HRSRC r = FindResourceW(g_inst, MAKEINTRESOURCEW(id), (LPCWSTR)RT_RCDATA);
-    if (!r) return NULL;
-    HGLOBAL g = LoadResource(g_inst, r);
-    *size = SizeofResource(g_inst, r);
-    return g ? LockResource(g) : NULL;
-}
-static void load_fonts(void)
-{
-    int ids[3] = { IDR_FTITLE, IDR_FUI, IDR_FUIB };
-    for (int i = 0; i < 3; i++) {
-        DWORD n = 0, cnt = 0;
-        void *p = res(ids[i], &n);
-        if (p) AddFontMemResourceEx(p, n, NULL, &cnt);
-    }
-}
+/* ------------------------------------------------------------------ the window's picture */
 static void build_frame(void)
 {
     if (g_fbm) { DeleteObject(g_fbm); g_fbm = NULL; }
@@ -769,52 +644,11 @@ static void build_frame(void)
     g_px = bits;
     SelectObject(g_fdc, g_fbm);
     g_bg = malloc((size_t)g_fw * g_fh * 4);
-    /* the background: the Epoch Timeline sky (a JPEG in the resources), else a plain gradient */
-    int done = 0;
-    DWORD n = 0;
-    void *jpg = res(IDR_BG, &n);
-    if (jpg) {
-        HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n);
-        if (h) {
-            memcpy(GlobalLock(h), jpg, n); GlobalUnlock(h);
-            IStream *st = NULL;
-            IPicture *pic = NULL;
-            if (SUCCEEDED(CreateStreamOnHGlobal(h, TRUE, &st)) &&
-                SUCCEEDED(OleLoadPicture(st, (LONG)n, FALSE, &IID_IPicture, (void **)&pic)) && pic) {
-                OLE_XSIZE_HIMETRIC hw; OLE_YSIZE_HIMETRIC hh;
-                IPicture_get_Width(pic, &hw); IPicture_get_Height(pic, &hh);
-                HDC sdc = GetDC(NULL);
-                int pw = MulDiv(hw, GetDeviceCaps(sdc, LOGPIXELSX), 2540), ph = MulDiv(hh, GetDeviceCaps(sdc, LOGPIXELSY), 2540);
-                ReleaseDC(NULL, sdc);
-                /* draw at its own size first, then reduce smoothly to the frame */
-                BITMAPINFO b2 = bi;
-                b2.bmiHeader.biWidth = pw; b2.bmiHeader.biHeight = -ph;
-                void *b2bits = NULL;
-                HDC tdc = CreateCompatibleDC(NULL);
-                HBITMAP tbm = CreateDIBSection(tdc, &b2, DIB_RGB_COLORS, &b2bits, NULL, 0);
-                if (tbm) {
-                    HGDIOBJ o = SelectObject(tdc, tbm);
-                    IPicture_Render(pic, tdc, 0, 0, pw, ph, 0, hh, hw, -hh, NULL);
-                    SetStretchBltMode(g_fdc, HALFTONE);
-                    SetBrushOrgEx(g_fdc, 0, 0, NULL);
-                    StretchBlt(g_fdc, 0, 0, g_fw, g_fh, tdc, 0, 0, pw, ph, SRCCOPY);
-                    GdiFlush();
-                    SelectObject(tdc, o);
-                    DeleteObject(tbm);
-                    done = 1;
-                }
-                DeleteDC(tdc);
-            }
-            if (pic) IPicture_Release(pic);
-            if (st) IStream_Release(st); else GlobalFree(h);
-        }
-    }
-    if (!done)
-        for (int y = 0; y < g_fh; y++)
-            for (int x = 0; x < g_fw; x++) {
-                int k = 30 - y * 22 / g_fh;
-                g_px[(size_t)y * g_fw + x] = rgb(6 + k / 4, 10 + k / 3, 18 + k);
-            }
+    Look l = frame();
+    look_dark(&l, (Place){ 0, 0, LW, LH });
+    look_stone(&l, (Place){ 0, 0, LW, 90 });
+    look_fill(&l, (Place){ 0, 0, LW, 2 }, LOOK_EDGE_HI, 0);
+    look_trim(&l, 0, 90, LW);
     memcpy(g_bg, g_px, (size_t)g_fw * g_fh * 4);
     make_fonts();
 }
@@ -1200,10 +1034,6 @@ static int save_state(void)
             RegSetValueExW(k, L"Rasterizer Name", 0, REG_SZ, (const BYTE *)v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
             RegCloseKey(k);
         }
-        /* the Civilization Builder's lists: dark for DirectX 11 (it draws dark text light), light otherwise */
-        wfmt(from, MAX_PATH, L"%s\\" EEP_W(EEP_DIR) L"\\civ\\%s", g_dir, classic ? L"light" : L"dark");
-        path(to, L"Data\\Textures");
-        if (exists(from)) copy_set(from, to, EEP_W(EEP_TEX_PREFIX) L"civbuilder_back_*.sst");
     }
     if (!ini_save()) {
         MessageBoxW(g_wnd, L"Could not save " EEP_W(EEP_INI) L" (is it read-only, or is the game in a protected folder? "
@@ -1491,38 +1321,24 @@ static void copies_click(int k)
     last_set(k);
     DestroyWindow(g_wnd);
 }
-typedef struct { DWORD fill, line, name; } CardLook;
-static CardLook card_look(int sel, int hover, int ours)
+static const wchar_t *card_status(int k, int ours)
 {
-    static const CardLook shown = { 0x1c3a5a, 0xf0c16a, 0xffffff };
-    static const CardLook other[2][2] = { { { 0x0c1729, 0x1e2c3e, 0x6a7a8e }, { 0x0c1729, 0x2a4560, 0xd5deea } },     /* [the mouse is on it][ours] */
-                                          { { 0x13263f, 0x4a9aa6, 0x6a7a8e }, { 0x13263f, 0x4a9aa6, 0xffffff } } };
-    return sel ? shown : other[hover][ours];
-}
-static const wchar_t *card_status(int k, int ours, DWORD *colour)
-{
-    *colour = 0x52627a;
     if (!g_cp[k][0]) return L"not found";
-    if (!ours) return L"no " EEP_W(EEP_NAME);
-    *colour = is_aoc(k) ? 0x8a9ab0 : 0x7cf0a0;
-    return is_aoc(k) ? L"graphics" : EEP_W(EEP_NAME);
+    return !ours ? L"no " EEP_W(EEP_NAME) : is_aoc(k) ? L"graphics" : EEP_W(EEP_NAME);
 }
 static void card_paint(int k, int narrow_card)
 {
     float x, y, w, h;
     btn_rect(20 + k, &x, &y, &w, &h);
-    int sel = k == g_kind, ours = g_cp[k][0] && g_cp_ours[k];
-    CardLook c = card_look(sel, g_hover_btn == 20 + k && !g_from_game, ours);
+    int ours = g_cp[k][0] && g_cp_ours[k];
     const wchar_t *name = kind_name[k], *src = kind_src[k];
     if (narrow_card && is_aoc(k)) name += 4;                             /* no "The" */
     if (narrow_card && k == K_NEO) src = L"NeoEE";
-    round_rect(x, y, w, h, 8, c.fill, sel ? 245 : 225, c.line, 255, sel ? 2.0f : 1.0f);
-    text(f_pillb, c.name, x + 12, y + 6, w - 20, 20, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, name);
-    text(f_small, ours ? 0x5dc8d2 : 0x52627a, x + 12, y + 28, w - 24, 18, DT_LEFT | DT_SINGLELINE, src);
-    DWORD sc;
-    const wchar_t *st = card_status(k, ours, &sc);
-    text(f_small, sc, x + 12, y + 28, w - 24, 18, DT_RIGHT | DT_SINGLELINE, st);
-    if (sel) round_rect(x + w - 15, y + 9, 7, 7, 3.5f, 0xf0c16a, 255, 0, 0, 0);    /* the copy shown */
+    Look l = frame();
+    DWORD ink = look_button(&l, (Place){ x, y, w, h }, k == g_kind ? LOOK_ON : !g_cp[k][0] ? LOOK_OFF : g_hover_btn == 20 + k && !g_from_game ? LOOK_HOVER : LOOK_NORMAL);
+    text(f_pillb, ink, x + 12, y + 7, w - 20, 20, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, name);
+    text(f_small, ink, x + 12, y + 28, w - 24, 18, DT_LEFT | DT_SINGLELINE, src);
+    text(f_small, ink, x + 12, y + 28, w - 24, 18, DT_RIGHT | DT_SINGLELINE, card_status(k, ours));
 }
 static void copies_paint(void)
 {
@@ -2153,7 +1969,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         return start_game() ? 0 : 1;
     }
     OleInitialize(NULL);
-    load_fonts();
     copies_scan();                            /* 3.9.9 */
     read_state();
     last_session_check();                     /* 3.6 */

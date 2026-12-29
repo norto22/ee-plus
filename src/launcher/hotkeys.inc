@@ -152,8 +152,8 @@ static void hk_open(void)
 static void hk_check(void) { if (!g_aoc) { hk_load(); g_hk_there = g_hk_ok; } }
 
 /* layout (logical pixels): three columns of commands */
-#define HK_Y0 200
-#define HK_RH 50
+#define HK_Y0 206
+#define HK_RH 48
 static void hk_cell(int k, float *x, float *y, float *w)
 {
     int rows = (g_hk_n + 2) / 3;
@@ -162,8 +162,8 @@ static void hk_cell(int k, float *x, float *y, float *w)
 }
 static void hk_btn(int b, float *x, float *y, float *w, float *h)    /* 0: back, 1: the game's keys */
 {
-    if (b == 0) { *x = LW - 44 - 230; *y = LH - 76; *w = 230; *h = 50; }
-    else { *x = LW - 44 - 230 - 14 - 200; *y = LH - 76; *w = 200; *h = 50; }
+    if (b == 0) { *x = LW - 28 - 230; *y = LH - 80; *w = 230; *h = 58; }
+    else { *x = LW - 28 - 230 - 12 - 240; *y = LH - 80; *w = 240; *h = 58; }
 }
 /* what is under the pointer: 0..n-1 a key, 100 back, 101 the game's keys, -1 nothing */
 static int hk_hit(int mx, int my)
@@ -176,9 +176,11 @@ static int hk_hit(int mx, int my)
 
 static void hk_paint(void)
 {
-    round_rect(20, 96, LW - 40, LH - 116, 14, 0x0a1426, 255, 0x22384f, 255, 1);
-    text(f_label, 0xf0c16a, 44, 112, 600, 30, DT_LEFT | DT_SINGLELINE, L"HOTKEYS  \x00b7  UNIT COMMANDS");
-    text(f_hint, 0xb8c7dc, 44, 146, LW - 88, 44, DT_LEFT | DT_WORDBREAK,
+    Look l = frame();
+    look_dark(&l, (Place){ 0, 106, LW, LH - 106 });
+    look_sunk(&l, (Place){ 28, 122, LW - 56, LH - 122 - 96 }, LOOK_SUNK, 14);
+    text(f_sub, LOOK_TITLE, 44, 128, 600, 30, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Hotkeys of the unit commands");
+    text(f_hint, LOOK_LIGHT, 44, 158, LW - 88, 44, DT_LEFT | DT_WORDBREAK,
          L"Click a key, then press the new letter (A to Z). Backspace puts the game's own key back, Esc keeps it. "
          L"Saved at once; the game uses it from its next start. Online play is not affected.");
     float x, y, w, h;
@@ -187,29 +189,26 @@ static void hk_paint(void)
         int dup = 0;
         for (int j = 0; j < g_hk_n; j++) if (j != k && g_hk_key[j] == g_hk_key[k]) dup = 1;
         int changed = g_hk_key[k] != g_hk_def[k], wait = g_hk_wait == k, hov = g_hk_hover == k;
-        text(f_small, 0xd8e2ee, x, y + 6, w - 76, 34, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_hk_name[k]);
-        round_rect(x + w - 64, y + 6, 56, 34, 8, wait ? 0x24507a : hov ? 0x183a5c : 0x0f2036, 255,
-                   wait ? 0xf0c16a : changed ? 0x5dc8d2 : 0x2a4560, 255, wait || changed ? 2 : 1);
+        text(f_small, LOOK_LIGHT, x, y + 6, w - 76, 34, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, g_hk_name[k]);
         wchar_t kl[8];
         if (wait) wcscpy(kl, L"?");
         else wfmt(kl, 8, L"%c", L'A' + g_hk_key[k] - 1);
-        text(f_btn, wait ? 0xf0c16a : dup ? 0xf0c16a : 0xffffff, x + w - 64, y + 6, 56, 34, DT_CENTER | DT_VCENTER | DT_SINGLELINE, kl);
-        if (k % ((g_hk_n + 2) / 3) != (g_hk_n + 2) / 3 - 1) round_rect(x, y + HK_RH - 2, w, 1, 0, 0x16283e, 255, 0, 0, 0);
+        DWORD ink = look_button(&l, (Place){ x + w - 64, y + 6, 56, 34 }, wait || changed ? LOOK_ON : hov ? LOOK_HOVER : LOOK_NORMAL);
+        text(f_btn, dup && !wait ? LOOK_RED : ink, x + w - 64, y + 6, 56, 34, DT_CENTER | DT_VCENTER | DT_SINGLELINE, kl);
+        if (k % ((g_hk_n + 2) / 3) != (g_hk_n + 2) / 3 - 1) look_fill(&l, (Place){ x, y + HK_RH - 2, w, 1 }, LOOK_EDGE_LO, 0);
     }
-    {   /* what the gold letters mean, or what went wrong */
+    {   /* what the red letters mean, or what went wrong */
         int rows = (g_hk_n + 2) / 3;
         float ty = HK_Y0 + rows * HK_RH + 18;
         const wchar_t *t = g_hk_msg[0] ? g_hk_msg :
-            L"A gold letter is used by more than one command. That is fine for commands of different units (the game has "
+            L"A red letter is used by more than one command. That is fine for commands of different units (the game has "
             L"Patrol and Fighter Rally Point both on Z); two commands of the same unit on one key: the first one wins.";
-        text(f_hint, g_hk_msg[0] ? 0xf0c16a : 0x7d8ea6, 44, ty, LW - 88, 60, DT_LEFT | DT_WORDBREAK, t);
+        text(f_hint, g_hk_msg[0] ? LOOK_TITLE : LOOK_SOFT, 44, ty, LW - 88, 60, DT_LEFT | DT_WORDBREAK, t);
     }
     hk_btn(1, &x, &y, &w, &h);
-    round_rect(x, y, w, h, 10, g_hk_hover == 101 ? 0x13263f : 0x0c1729, 255, 0x2a4560, 255, 1);
-    text(f_btn, g_hk_hover == 101 ? 0xffffff : 0xa9b8cc, x, y, w, h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, L"Game's keys");
+    oval_button(f_btn, (Place){ x, y, w, h }, g_hk_hover == 101, L"Game's keys");
     hk_btn(0, &x, &y, &w, &h);
-    round_rect(x, y, w, h, 10, g_hk_hover == 100 ? 0x24507a : 0x183a5c, 255, 0xf0c16a, 255, 2);
-    text(f_btn, 0xfff4d6, x, y, w, h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, L"BACK");
+    oval_button(f_btn, (Place){ x, y, w, h }, g_hk_hover == 100, L"Back");
 }
 
 static void hk_saved(void)

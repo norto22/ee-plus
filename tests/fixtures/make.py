@@ -46,7 +46,7 @@ def package_data(out):
     import package
     import rules_mod
     from sstwrite import write_sst
-    img = Image.new('RGB', (8, 8), (12, 22, 40))
+    img = Image.new('RGB', (8, 8), (47, 45, 37))
 
     def sst(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -59,14 +59,10 @@ def package_data(out):
                 write(f'{d}/Data/db/{f}', database(wide))
             for n in ('mainmenuback_1_1', 'civbuilder_back_1_1', 'civbuilder_back_1_2'):
                 sst(f'{d}/Data/Textures/{wide}{n}.sst')
-            for n in ('uicontrols', 'ingamebackground_01a'):
-                sst(f'{d}/Data/Textures/{n}.sst')
-            write(f'{d}/Data/WONLobby Resources/_LobbySkin.cfg', b'Define: LoginTitleColor F0C46C\r\n')
-            write(f'{d}/Data/WONLobby Resources/Images/Main.jpg', b'made up')
             write(f'{d}/WONLobby.cfg', b'DirServer: 127.0.0.1:15101\r\n')
             write(f'{d}/Empire Earth.exe', b'MZ made up: must never reach the package')
-    for n in ('civbuilder_back_1_1', 'civbuilder_back_1_2'):
-        sst(f'{out}/civ-light/Data/Textures/{TEX}{n}.sst')
+    for n in ('ingamebackground_01a', 'ingamebackground_05b', TEX + 'topbuttons'):
+        sst(f'{out}/art/{n}.sst')
     sst(f'{out}/hd/men_archer.sst')
     write(f"{out}/buttons/0badcafe{NAMES['EEP_HD_EXT']}", b'made up')
     techtree.write(techs(), f'{out}/original-dbtechtree.dat')

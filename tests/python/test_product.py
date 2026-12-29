@@ -44,7 +44,8 @@ def test_version_text_and_numbers_agree():
 
 def test_the_new_header_has_every_name_of_the_old_one():
     old = product.load(os.path.join(SRC, '..', 'tests', 'legacy', 'product.h'))
-    assert set(old) <= set(product.NAMES)
+    gone = {n for n in old if n.startswith('EEP_FONT_')}                       # the navy look's fonts, up to 3.11.0
+    assert set(old) - gone <= set(product.NAMES)
 
 
 def test_the_names_that_mark_a_re_vision_install_are_the_ones_it_really_used():

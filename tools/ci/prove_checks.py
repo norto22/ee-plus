@@ -21,7 +21,9 @@ CASES = (
     ('a file missing from the package list', 'tools/ci/package-manifest.txt', 'built      files/EEPlusDisplay.dll\n', '', 'package-test', r'not in package-manifest\.txt: files/EEPlusDisplay\.dll'),
     ('the ultrawide textures missing from the package list', 'tools/ci/package-manifest.txt', 'generated  files/Data/Textures/eeplw_*.sst\n', '', 'package-test',
      r'not in package-manifest\.txt: files/Data/Textures/eeplw_'),
-    ('a misspelled texture in the launcher', 'src/launcher/launcher.c', 'L"civbuilder_back_*.sst"', 'L"civbilder_back_*.sst"', 'names-check', r'launcher\.c asks for the texture "eepl_civbilder'),
+    ('a misspelled texture in the package list', 'tools/ci/package-manifest.txt', 'eepl_civbuilder_back_*.sst', 'eepl_civbilder_back_*.sst', 'names-check',
+     r'package-manifest\.txt lists the texture "eepl_civbilder'),
+    ('a colour of the old theme', 'src/look.h', 'LOOK_INK = 0x1f1e18', 'LOOK_INK = 0x0c1729', 'look-check', r'src/look\.h:\d+: 0x0c1729 is a colour of the old navy theme'),
     ('a misspelled folder in an install script', 'src/installer/eeplus_install.ps1', "$here 'files-hd'", "$here 'file-hd'", 'names-check', r'eeplus_install\.ps1 looks for "file-hd"'),
     ('a mistake in a shader', 'src/renderer/shaders/ffp.hlsl', 'float4 ps_minimap(QO i) : SV_Target {', 'float4 ps_minimap(QO i) : SV_Target { return not_there;', 'all',
      r'ffp\.hlsl.*not_there'),
@@ -34,10 +36,19 @@ CASES = (
 )
 
 
+def not_needed(folder, names):
+    """what no case uses: 4 GB with a few finished Setups and other sessions' copies of the tree in .claude"""
+    if folder == ROOT:
+        return [n for n in names if n in ('.git', '.claude', 'out')]
+    if folder == BUILD:
+        return [n for n in names if n in ('scratch', 'smoke', 'data', 'package-test', 'try', 'pkg', 'release', 'bench') or 'Setup' in n]
+    return []
+
+
 def broken(case):
     what, path, text, replacement, target, says = case
     copy = os.path.join(SCRATCH, re.sub(r'\W+', '-', what))
-    shutil.copytree(ROOT, copy, ignore=lambda d, names: [n for n in names if n == '.git' or (d == BUILD and n in ('scratch', 'smoke', 'data', 'package-test', 'try'))])
+    shutil.copytree(ROOT, copy, ignore=not_needed)
     with open(os.path.join(copy, path), encoding='utf-8', newline='') as f:
         source = f.read()
     if text not in source:
@@ -54,6 +65,8 @@ def broken(case):
 
 def main():
     shutil.rmtree(SCRATCH, ignore_errors=True)
+    if os.path.exists(os.path.join(ROOT, '.git')):         # the copies have no git: they read this list of the tree's files
+        subprocess.run([sys.executable, 'tools/ci/checks.py', 'list'], cwd=ROOT, check=True)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         bad = [b for b in pool.map(broken, CASES) if b]
     if bad:

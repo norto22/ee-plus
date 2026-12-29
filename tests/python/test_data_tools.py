@@ -1,6 +1,4 @@
 import os
-import sys
-import types
 
 import pytest
 from PIL import Image
@@ -80,34 +78,3 @@ def test_mode_scripts_come_out_as_in_3_10_0(tmp_path, mode, name):
     with open(os.path.join(MODES, mode, name), 'rb') as f:
         old = f.read().replace(b'// Re-Vision ', b'// EE+ ')
     assert (tmp_path / mode / name).read_bytes() == old
-
-
-def test_every_interface_picture_is_drawn(tmp_path, monkeypatch):
-    """the theme asks the browser for each picture once; a stand-in takes the browser's place"""
-    sys.path.insert(0, os.path.join(HERE, '..', '..', 'src', 'theme'))
-    drawn = []
-
-    class Page:
-        def screenshot(self, path, clip, **_):
-            drawn.append(path)
-            Image.new('RGBA', (int(clip['width']), int(clip['height']))).save(path)
-
-        def __getattr__(self, _):
-            return lambda *a, **k: None
-
-    class Browser:
-        def __enter__(self):
-            page = types.SimpleNamespace(new_page=Page, close=lambda: None)
-            return types.SimpleNamespace(chromium=types.SimpleNamespace(launch=lambda: page))
-
-        def __exit__(self, *_):
-            return False
-    fake = types.ModuleType('playwright.sync_api')
-    fake.sync_playwright = Browser
-    monkeypatch.setitem(sys.modules, 'playwright', types.ModuleType('playwright'))
-    monkeypatch.setitem(sys.modules, 'playwright.sync_api', fake)
-    import theme
-    monkeypatch.setattr(theme, 'W', 64, raising=False)
-    monkeypatch.setattr(theme, 'H', 36, raising=False)
-    paths = theme.render_all(str(tmp_path))
-    assert len(drawn) > 20 and all(os.path.isfile(p) for p in paths.values())

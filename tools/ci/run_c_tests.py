@@ -15,6 +15,7 @@ INCLUDES = {
     'match_modes': ['gamemodes.c'],
     'match_info': ['matchinfo.c'],
     'match_computer': ['computer.c'],
+    'match_vanilla': ['vanilla.c'],
     'match_start': ['eeplus_renderer.c'],
     'match_panel': ['panel.c', 'lang.c'],
     'match_report': ['graphs.c'],

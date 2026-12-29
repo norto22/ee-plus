@@ -27,16 +27,3 @@ if ($EEPlus -or $Classic) {
 }
 Set-ItemProperty -Path $key -Name 'Rasterizer Name' -Value $name -Type String
 Say "Renderer set to: $name" Cyan
-# v2.7.2: the Civilization Builder's bonus lists are dark for the @EEP_RENDERER_NAME@, which draws the
-# game's black list text light; every other renderer gets the light lists so that text stays readable
-$dark = $EEPlus -and -not $Classic
-$light = Join-Path $PSScriptRoot 'classic\Data\Textures'
-$src = if ($dark) { Join-Path $PSScriptRoot 'files\Data\Textures' } else { $light }
-$dst = Join-Path $game 'Data\Textures'
-if ((Test-Path -LiteralPath $light) -and (Test-Path -LiteralPath $dst)) {
-    foreach ($f in Get-ChildItem -LiteralPath $light -Filter '@EEP_TEX_PREFIX@civbuilder_back_*.sst') {
-        $from = Join-Path $src $f.Name
-        if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from (Join-Path $dst $f.Name) -Force }
-    }
-    if ($dark) { Say 'Civilization Builder lists: dark (@EEP_RENDERER_NAME@)' Cyan } else { Say 'Civilization Builder lists: light' Cyan }
-}
