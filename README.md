@@ -58,6 +58,6 @@ If the router refuses to open the ports, forward **TCP and UDP 33334–33336** t
 
 ## Disclaimer
 
-EE+ is a free fan project. It is not affiliated with or endorsed by Sierra, Activision, Stainless Steel Studios, Rhino, Valve or GOG. *Empire Earth* is a trademark of its owners. You need your own copy of the game; no game files are distributed here.
+EE+ is a free fan project. It is not affiliated with or endorsed by Sierra, Activision, Stainless Steel Studios, Rhino, Valve or GOG. *Empire Earth* is a trademark of its owners. You need your own copy of the game: no original game files are included. Setup contains modified and upscaled artwork and data based on the game's.
 
 The source code is released under the [MIT License](LICENSE).
