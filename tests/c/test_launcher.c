@@ -214,11 +214,11 @@ static void updates(void)
     Sleep(700);
     CHECK("... and the launcher asks for the latest release", t_requests > 0);
     t_requests = 0;
-    ini_set(L"Update", L"Check", L"0");
+    ini_load(); ini_set(L"Update", L"Check", L"0"); ini_save();
     update_check();
     Sleep(700);
     CHECK("... and does not with Check=0", !t_requests);
-    ini_set(L"Update", L"Check", L"1");
+    ini_load(); ini_set(L"Update", L"Check", L"1"); ini_save();
 
     /* what earlier downloads left */
     wchar_t tmp[MAX_PATH], d[MAX_PATH], f1[MAX_PATH], f2[MAX_PATH];

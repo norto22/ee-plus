@@ -71,7 +71,7 @@ export EEP_SR_MODELS=/path/to/models             # EDSR_x2.pb, EDSR_x4.pb, FSRCN
 
 ## Updates
 
-The launcher only starts a downloaded Setup that is signed with the release key. It looks at this repository's latest release without a login, so players only get updates while the repository is public. `tools/release/sign_setup.py key` makes the key in `~/.config/eeplus/`, outside this repository; keep a copy in a safe place, because no launcher that is out there takes an update signed with another key. For a release: `tools/release/sign_setup.py sign "build/EE Plus Setup.exe" <version>`, and put the Setup and its `.sig` file into the GitHub release.
+The launcher only starts a downloaded Setup that is signed with the release key. It looks at this repository's latest release without a login, so players only get updates while the repository is public. `tools/release/sign_setup.py key` makes the key in `~/.config/eeplus/`, outside this repository; keep a copy in a safe place, because no launcher that is out there takes an update signed with another key. For a release: `tools/release/sign_setup.py sign "build/EE Plus Setup.exe" <version>`, and put the Setup and its `.sig` file into the GitHub release. A release marked as a pre-release is not offered to players.
 
 ## Changing the version or a name
 
