@@ -1,15 +1,17 @@
-<p align="center"><img src="docs/images/hero.jpg" alt="A Bronze Age harbour with the new water, lighting and interface" width="100%"></p>
+<p align="center"><img src="docs/images/hero.jpg" alt="A Bronze Age harbour with the new water and lighting" width="100%"></p>
 
-<h1 align="center">EE+ 3.11.0</h1>
+<h1 align="center">EE+ 3.12.0</h1>
 
 <p align="center"><b>A fan-made remaster of Empire Earth (2001)</b><br>
-A new DirectX 11 renderer, a redrawn interface for widescreen and 4K, and tools for your matches.</p>
+A new DirectX 11 renderer, the original interface made sharp for widescreen and 4K, and tools for your matches.</p>
 
 EE+ is built on version 3.10.0 of [Empire Earth Re-Vision](docs/upstream/RELEASE_NOTES_4.0.md) by Muatasim Al Zadjali (MIT License). The [changelog](CHANGELOG.md) goes on to that project's version 4.0, but **the source of the versions after 3.10.0 is not in this repository**: what they added (the Random Map, Briefing and online pages, the wiki, both games in one folder) is not part of EE+.
 
 ## What it is
 
 EE+ keeps the original game and its rules. It changes how the game looks and feels on a modern PC.
+
+The interface is the original one: every menu, panel and button is the game's own art, twice as sharp and laid out for wide screens, and the panels of a match still change with the ages. The mouse moves the same distance on every screen, set by the game's own slider, and the camera looks down as steeply as it did in 2001.
 
 | | |
 |---|---|
@@ -54,7 +56,6 @@ If the router refuses to open the ports, forward **TCP and UDP 33334–33336** t
 - j-frei: *EmpireEarthZoomChanger* (camera constants)
 - Mark Adler: `blast.c` from zlib (reads the game's archive), zlib license
 - Dege: *dgVoodoo2* (optional fallback renderer, downloaded from its official release, not bundled)
-- Fonts: Cinzel (Natanael Gama) and Josefin Sans (Santiago Orozco), SIL Open Font License
 
 ## Disclaimer
 

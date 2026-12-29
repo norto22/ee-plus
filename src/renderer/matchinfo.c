@@ -490,69 +490,32 @@ int mi_last_attack(float p[3], double *t) { if (!s_alert.t) return 0; memcpy(p, 
 int mi_alert_key(void) { if (!s_alert.t || ee_now() - s_alert.t > 30000.0) return 0; InterlockedExchange(&s_want_jump, 1); return 1; }
 
 static RECT s_alert_rect;                                  /* the plate on the window */
-static ID3D11Texture2D *s_ltex;
-static ID3D11ShaderResourceView *s_lsrv;
-static int s_ltw, s_lth;
+static Shown s_line;
 static unsigned s_lhash;
 
-static ID3D11Texture2D *s_atex;
-static ID3D11ShaderResourceView *s_asrv;
-static int s_atw, s_ath;
+static Shown s_army;
 static unsigned s_ahash;
 void mi_army_release(void)
 {
-    SAFE_RELEASE(s_asrv); SAFE_RELEASE(s_atex); s_atw = s_ath = 0; s_ahash = 0;
-    SAFE_RELEASE(s_lsrv); SAFE_RELEASE(s_ltex); s_ltw = s_lth = 0; s_lhash = 0;
-}
-/* one line on a dark plate; its first letters and the edge in a colour of their own */
-static void plate_text(const wchar_t *line, int head_chars, DWORD rgb, float k, ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv, int *tw, int *th)
-{
-    HFONT f = ui_font((float)(int)(21 * k), 1);
-    HDC m = CreateCompatibleDC(NULL);
-    HGDIOBJ of = SelectObject(m, f);
-    SIZE sz = { 0, 0 }, hs = { 0, 0 };
-    GetTextExtentPoint32W(m, line, (int)wcslen(line), &sz);
-    GetTextExtentPoint32W(m, line, head_chars, &hs);
-    SelectObject(m, of); DeleteDC(m);
-    int w = (sz.cx + (int)(30 * k)) & ~1, h = (int)(36 * k), e = k >= 0.75f ? 2 : 1, head_end = (int)(15 * k) + hs.cx;
-    Canvas cv;
-    if (!canvas_open(&cv, w, h, 0)) { DeleteObject(f); return; }
-    of = SelectObject(cv.dc, f);
-    SetTextColor(cv.dc, RGB(255, 255, 255));
-    RECT r = { (LONG)(15 * k), 0, w, h };
-    DrawTextW(cv.dc, line, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    GdiFlush();
-    static const int plate[3] = { 10, 20, 36 }, light[3] = { 0xd8, 0xe2, 0xee };
-    const int own[3] = { rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255 };
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            DWORD *p = &cv.px[y * w + x], c = *p;
-            int a = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100;      /* how much of a letter is here */
-            int edge = x < e || y < e || x >= w - e || y >= h - e, under = edge ? 230 : 184;
-            const int *back = edge ? own : plate, *ink = x <= head_end ? own : light;
-            *p = (DWORD)(under + (255 - under) * a / 255) << 24;
-            for (int i = 0; i < 3; i++) *p |= (DWORD)(back[i] + (ink[i] - back[i]) * a / 255) << (16 - 8 * i);
-        }
-    ui_upload(cv.px, w, h, tex, srv, tw, th);
-    SelectObject(cv.dc, of); DeleteObject(f);
-    canvas_close(&cv);
+    SAFE_RELEASE(s_army.srv); SAFE_RELEASE(s_army.tex); s_army.w = s_army.h = 0; s_ahash = 0;
+    SAFE_RELEASE(s_line.srv); SAFE_RELEASE(s_line.tex); s_line.w = s_line.h = 0; s_lhash = 0;
 }
 /* 3.9: the attack alert plate, under the army overview, for 12 seconds after the last hit */
 void mi_alert_draw(int W, int H)
 {
     s_alert_rect.right = 0;
     if (!s_in_match || !alerts_on() || !s_alert.t || ee_now() - s_alert.t > 12000.0 || ee_now() - s_res_t > 2000.0) return;
-    static const wchar_t *what[4] = { L"", L"BUILDINGS UNDER ATTACK", L"CITIZENS UNDER ATTACK", L"ARMY UNDER ATTACK" };
+    static const wchar_t *what[4] = { L"", L"Buildings under attack", L"Citizens under attack", L"Army under attack" };
     wchar_t line[96];
     _snwprintf(line, 96, L"%s      click or Home: look", what[s_alert.kind]);
     float k = H / 1440.0f;
     if (k < 0.5f) k = 0.5f;
     unsigned h = (unsigned)s_alert.kind * 7919u + (unsigned)(k * 1000);
-    if (!s_ltex || h != s_lhash) { plate_text(line, (int)wcslen(what[s_alert.kind]), 0xf0574e, k, &s_ltex, &s_lsrv, &s_ltw, &s_lth); s_lhash = h; }
-    if (!s_lsrv) return;
-    int x0 = W - s_ltw - (int)(14 * k), y0 = (int)((army_on() ? 96 : 52) * k);
-    SetRect(&s_alert_rect, x0, y0, x0 + s_ltw, y0 + s_lth);
-    quad_draw(s_lsrv, &s_alert_rect, NULL, s_ltw, s_lth, 4, W, H, NULL);
+    if (!s_line.tex || h != s_lhash) { ui_plate(&(Plate){ line, (int)wcslen(what[s_alert.kind]), LOOK_RED, k, 0 }, &s_line); s_lhash = h; }
+    if (!s_line.srv) return;
+    int x0 = W - s_line.w - (int)(14 * k), y0 = (int)((army_on() ? 96 : 52) * k);
+    SetRect(&s_alert_rect, x0, y0, x0 + s_line.w, y0 + s_line.h);
+    quad_draw(s_line.srv, &s_alert_rect, NULL, s_line.w, s_line.h, 4, W, H, NULL);
 }
 /* panel.c: a click at the game's cursor (game pixels): 1 = it was on the alert plate */
 int mi_alert_click(int gx, int gy)
@@ -571,7 +534,7 @@ void mi_army_draw(int W, int H)
     if (ee_now() - s_res_t > 2000.0) return;               /* only with the game's HUD (its resource counters) on screen */
     static const wchar_t *gname[11] = { L"", L"Infantry", L"Archers", L"Cavalry", L"Siege", L"Tanks", L"Mechs", L"Aircraft", L"Ships", L"", L"Heroes" };
     wchar_t line[200];
-    _snwprintf(line, 200, L"ARMY  %d", s_scan.total);
+    _snwprintf(line, 200, L"Army %d", s_scan.total);
     int any = 0;
     for (int c = 1; c < 11; c++)
         if (s_scan.army[c]) { _snwprintf(line + wcslen(line), 200 - wcslen(line), L"%s%s %d", any ? L"   \x00b7   " : L"      ", gname[c], s_scan.army[c]); any = 1; }
@@ -580,16 +543,14 @@ void mi_army_draw(int W, int H)
     unsigned h = 2166136261u;
     for (const wchar_t *c = line; *c; c++) h = (h ^ *c) * 16777619u;
     h = (h ^ (unsigned)(k * 1000)) * 16777619u;
-    if (!s_atex || h != s_ahash) {
-        wchar_t head[24];                              /* "ARMY  n" in cyan, the groups in light grey-blue */
-        _snwprintf(head, 24, L"ARMY  %d", s_scan.total);
-        plate_text(line, (int)wcslen(head), 0x5dc8d2, k, &s_atex, &s_asrv, &s_atw, &s_ath);
+    if (!s_army.tex || h != s_ahash) {
+        ui_plate(&(Plate){ line, 0, LOOK_INK, k, 0 }, &s_army);
         s_ahash = h;
     }
-    if (!s_asrv) return;
-    int x0 = W - s_atw - (int)(14 * k), y0 = (int)(52 * k);
-    RECT d = { x0, y0, x0 + s_atw, y0 + s_ath };
-    quad_draw(s_asrv, &d, NULL, s_atw, s_ath, 4, W, H, NULL);
+    if (!s_army.srv) return;
+    int x0 = W - s_army.w - (int)(14 * k), y0 = (int)(52 * k);
+    RECT d = { x0, y0, x0 + s_army.w, y0 + s_army.h };
+    quad_draw(s_army.srv, &d, NULL, s_army.w, s_army.h, 4, W, H, NULL);
 }
 
 /* ------------------------------------------------------------------ selection rings (3.9) */
@@ -804,17 +765,18 @@ void mi_net_frame(void)                  /* every frame (backend_present) */
 
 /* ------------------------------------------------------------------ layout and drawing */
 #define LW 290                           /* logical size of the block (pixels at 1440p, HUD 100%) */
-#define LH 272
-#define IDLE_X (topbar_on() ? 0 : 178)   /* 3.6: the idle citizens button, right of the match time (3.9.6: the whole row,
-                                             the time is in the top bar) */
+#define LH (topbar_on() ? 238 : 260)     /* without the top bar's parts the next age has a line here */
+#define IDLE_Y 38
+#define IDLE_H 38
+#define STATS_Y (LH - 154)
+#define SPEED_Y (LH - 40)
+#define SPEED_W ((LW - 14) / 3.0f)
 static RECT s_btn[3];                    /* the buttons on the game's screen */
 static RECT s_area;                      /* the whole block on the game's screen */
 static RECT s_idle_btn;                  /* 3.6: the idle citizens button */
 static int s_idle_hover;
 static DWORD s_shown_frame;
-static ID3D11Texture2D *s_tex;
-static ID3D11ShaderResourceView *s_srv;
-static int s_tw, s_th;
+static Shown s_block;
 static unsigned s_hash = 1;
 static int s_hover = -1;
 static float s_hud = -1;
@@ -836,128 +798,131 @@ static float hud_size(void)
     return s_hud;
 }
 
-static void render(float k)
+static void clock_text(wchar_t *b, int n)
 {
-    int w = (int)(LW * k + 0.5f), h = (int)(LH * k + 0.5f);
-    float s = k * 2;
-    Canvas cv;                                               /* on the unit panel's own flat colour (hudskin.py UNIT_PANEL): */
-    if (!canvas_open(&cv, w * 2, h * 2, 0x0c1628)) return;   /* text edges blend into it, never into a key colour */
-    HDC dc = cv.dc;
-    HFONT f_head = ui_font(14 * s, 1), f_time = ui_font(42 * s, 1), f_lab = ui_font(14 * s, 0), f_val = ui_font(18 * s, 1),
-          f_btn = ui_font(17 * s, 1), f_btn2 = ui_font(17 * s, 0), f_idle = ui_font(26 * s, 1);
-    HGDIOBJ of = SelectObject(dc, f_head);
-    const COLORREF cy = C(0x5dc8d2), tx = C(0xe2e8f2), dim = C(0x7d8ea6), line = C(0x22384f);
-    wchar_t b[64];
-    int top = topbar_on();
-    if (!top) {   /* match time (3.9.6: in the top bar instead) */
-        ui_text(dc, s, f_head, cy, 0, 0, LW, 18, DT_LEFT | DT_SINGLELINE, L"MATCH TIME");
-        long sec = s_st.ok ? (long)(s_st.ms / 1000.0) : 0;
-        if (sec >= 3600) _snwprintf(b, 64, L"%ld:%02ld:%02ld", sec / 3600, sec / 60 % 60, sec % 60);
-        else _snwprintf(b, 64, L"%02ld:%02ld", sec / 60, sec % 60);
-        ui_text(dc, s, f_time, tx, -2, 14, LW, 50, DT_LEFT | DT_SINGLELINE, b);
-    }
-    {   /* 3.6: idle citizens, a button that selects the next one */
-        float x = IDLE_X, y = 6, bw2 = LW - IDLE_X, bh = 56;
-        int any = s_st.idle > 0;
-        COLORREF fill = s_idle_hover ? C(0x13263f) : C(0x0c1729);
-        COLORREF edge = any ? (s_idle_hover ? C(0xf0c16a) : C(0x9a7a3c)) : C(0x2a4560);
-        ui_box(dc, s, x, y, bw2, bh, 8, fill, edge, (int)((any ? 2 : 1) * s));
-        _snwprintf(b, 64, L"%d", s_st.idle);
-        if (top) {                                         /* 3.9.6: one wide row, the count on the right */
-            ui_text(dc, s, f_val, any ? C(0xe8c98a) : dim, x + 16, y, bw2 - 32, bh, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Idle citizens");
-            ui_text(dc, s, f_idle, any ? C(0xffffff) : dim, x + 16, y, bw2 - 32, bh, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, b);
-        } else {
-            ui_text(dc, s, f_lab, any ? C(0xe8c98a) : dim, x, y + 4, bw2, 18, DT_CENTER | DT_SINGLELINE, L"Idle citizens");
-            ui_text(dc, s, f_idle, any ? C(0xffffff) : dim, x, y + 20, bw2, 34, DT_CENTER | DT_SINGLELINE | DT_VCENTER, b);
-        }
-    }
-    ui_box(dc, s, 0, 70, LW, 1, 0, line, (COLORREF)-1, 0);
-    /* statistics */
-    ui_text(dc, s, f_head, cy, 0, 80, LW, 18, DT_LEFT | DT_SINGLELINE, L"STATISTICS");
-    if (s_age.next && !top) {                              /* 3.7: the next age (3.9.6: on the age name in the top bar) */
-        if (s_age.last) ui_text(dc, s, f_lab, dim, 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE, L"last age");
-        else if (s_age.busy) ui_text(dc, s, f_lab, dim, 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE, L"next age: researching");
-        else if (s_age.ready) ui_text(dc, s, f_head, C(0xf0c16a), 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE, L"NEXT AGE: READY");
-        else {
-            static const wchar_t *rn[3] = { L"food", L"gold", L"iron" };
-            wchar_t m[96] = L"age needs ";
-            int first = 1;
-            for (int i = 0; i < 3; i++)
-                if (s_age.miss[i]) { _snwprintf(m + wcslen(m), 20, L"%s%d %s", first ? L"" : L", ", s_age.miss[i], rn[i]); first = 0; }
-            if (s_age.bld_miss) _snwprintf(m + wcslen(m), 20, L"%s%d building%s", first ? L"" : L", ", s_age.bld_miss, s_age.bld_miss == 1 ? L"" : L"s");
-            ui_text(dc, s, f_lab, dim, 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS, m);
-        }
-    }
+    long sec = s_st.ok ? (long)(s_st.ms / 1000.0) : 0;
+    if (sec >= 3600) _snwprintf(b, n, L"%ld:%02ld:%02ld", sec / 3600, sec / 60 % 60, sec % 60);
+    else _snwprintf(b, n, L"%02ld:%02ld", sec / 60, sec % 60);
+}
+static void next_age_text(wchar_t *m, int n)
+{
+    static const wchar_t *rn[3] = { L"food", L"gold", L"iron" };
+    if (s_age.last) { _snwprintf(m, n, L"This is the last age"); return; }
+    if (s_age.busy) { _snwprintf(m, n, L"Next age: researching"); return; }
+    if (s_age.ready) { _snwprintf(m, n, L"Next age: ready"); return; }
+    _snwprintf(m, n, L"Next age needs ");
+    int first = 1;
+    for (int i = 0; i < 3; i++)
+        if (s_age.miss[i]) { _snwprintf(m + wcslen(m), n - wcslen(m), L"%s%d %s", first ? L"" : L", ", s_age.miss[i], rn[i]); first = 0; }
+    if (s_age.bld_miss) _snwprintf(m + wcslen(m), n - wcslen(m), L"%s%d building%s", first ? L"" : L", ", s_age.bld_miss, s_age.bld_miss == 1 ? L"" : L"s");
+}
+#define AT_LEFT (DT_LEFT | DT_SINGLELINE | DT_VCENTER)
+#define AT_RIGHT (DT_RIGHT | DT_SINGLELINE | DT_VCENTER)
+typedef struct { HFONT time, lab, small, val; } BlockFonts;
+/* 3.6: idle citizens, a button that selects the next one */
+static void paint_idle(const Look *l, const BlockFonts *f)
+{
+    const Place in = { 12, IDLE_Y, LW - 24, IDLE_H };
+    wchar_t b[16] = { 0 };
+    int state = s_st.idle <= 0 ? LOOK_OFF : s_idle_hover ? LOOK_HOVER : LOOK_NORMAL;
+    DWORD ink = look_button(l, (Place){ 0, IDLE_Y, LW, IDLE_H }, state);
+    look_text(l, (Ink){ f->lab, ink }, in, AT_LEFT, L"Idle citizens");
+    _snwprintf(b, 15, L"%d", s_st.idle);
+    look_text(l, (Ink){ f->val, ink }, in, AT_RIGHT, b);
+}
+static void paint_stats(const Look *l, const BlockFonts *f)
+{
     static const wchar_t *lab[4] = { L"Units killed", L"Units lost", L"Buildings razed", L"Buildings lost" };
     for (int i = 0; i < 4; i++) {
-        float x = (i % 2) * (LW / 2.0f + 4), y = 100 + (i / 2) * 46, cw = LW / 2.0f - 4;
-        ui_box(dc, s, x, y, cw, 40, 6, C(0x0a1323), line, (int)s);
-        ui_text(dc, s, f_lab, dim, x + 10, y + 3, cw - 14, 18, DT_LEFT | DT_SINGLELINE, lab[i]);
-        _snwprintf(b, 64, L"%d", s_st.st[i]);
-        ui_text(dc, s, f_val, tx, x + 10, y + 17, cw - 14, 22, DT_LEFT | DT_SINGLELINE, b);
+        Place p = { (i % 2) * (LW / 2.0f + 4), (float)(STATS_Y + i / 2 * 36), LW / 2.0f - 4, 30 }, in = { p.x + 8, p.y, p.w - 16, p.h };
+        wchar_t b[16] = { 0 };
+        look_sunk(l, p, LOOK_SUNK, 14);
+        look_text(l, (Ink){ f->small, LOOK_SOFT }, in, AT_LEFT, lab[i]);
+        _snwprintf(b, 15, L"%d", s_st.st[i]);
+        look_text(l, (Ink){ f->val, LOOK_LIGHT }, in, AT_RIGHT, b);
     }
-    ui_box(dc, s, 0, 196, LW, 1, 0, line, (COLORREF)-1, 0);
-    /* game speed */
-    ui_text(dc, s, f_head, cy, 0, 206, LW, 18, DT_LEFT | DT_SINGLELINE, L"GAME SPEED");
-    int role = net_role(), off = role == 2;               /* 3.9.5: single player is never locked */
-    if (role == 2) _snwprintf(b, 64, L"%.1fx  \x00b7  set by the host", s_st.speed);
-    else if (role == 1) _snwprintf(b, 64, L"%.1fx  \x00b7  you are the host", s_st.speed);
-    else _snwprintf(b, 64, s_st.lock ? L"locked by the host" : L"%.1fx", s_st.speed);
-    ui_text(dc, s, f_lab, dim, 0, 206, LW, 18, DT_RIGHT | DT_SINGLELINE, b);
+}
+static int speed_state(int i, int off)
+{
+    if (s_st.ok && fabsf(s_st.speed - speeds[i]) < 0.05f) return LOOK_ON;
+    return off ? LOOK_OFF : s_hover == i ? LOOK_HOVER : LOOK_NORMAL;
+}
+static void paint_speed(const Look *l, const BlockFonts *f)
+{
     static const wchar_t *bl[3] = { L"Normal", L"2x", L"3x" };
-    float bw = (LW - 14) / 3.0f;
+    const Place head = { 0, SPEED_Y - 34, LW, 28 };
+    wchar_t b[48] = { 0 };
+    int role = net_role();                                 /* 3.9.5: single player is never locked */
+    ui_label(l, (Ink){ f->lab, LOOK_SOFT }, head, AT_LEFT, L"Game speed");
+    if (role == 2) _snwprintf(b, 47, L"%.1fx, set by the host", s_st.speed);
+    else if (role == 1) _snwprintf(b, 47, L"%.1fx, you are the host", s_st.speed);
+    else _snwprintf(b, 47, s_st.lock ? L"locked by the host" : L"%.1fx", s_st.speed);
+    ui_label(l, (Ink){ f->small, LOOK_SOFT }, head, AT_RIGHT, b);
     for (int i = 0; i < 3; i++) {
-        float x = i * (bw + 7), y = 230;
-        int sel = s_st.ok && s_st.speed > speeds[i] - 0.05f && s_st.speed < speeds[i] + 0.05f;
-        int hov = s_hover == i && !off;
-        COLORREF fill = sel ? C(0x1c4a6e) : hov ? C(0x13263f) : C(0x0c1729);
-        COLORREF edge = off ? C(0x22384f) : sel ? cy : hov ? C(0x4a9aa6) : C(0x2a4560);
-        ui_box(dc, s, x, y, bw, 38, 8, fill, edge, (int)((sel ? 2 : 1) * s));
-        ui_text(dc, s, sel ? f_btn : f_btn2, off ? (sel ? C(0x8a9ab0) : C(0x4a5a6c)) : sel ? C(0xffffff) : hov ? C(0xe6f4ff) : C(0xa9b8cc),
-            x, y, bw, 38, DT_CENTER | DT_SINGLELINE | DT_VCENTER, bl[i]);
+        Place p = { i * (SPEED_W + 7), SPEED_Y, SPEED_W, 38 };
+        int state = speed_state(i, role == 2);
+        DWORD ink = look_button(l, p, state);
+        look_text(l, (Ink){ state == LOOK_ON ? f->val : f->lab, ink }, p, DT_CENTER | DT_SINGLELINE | DT_VCENTER, bl[i]);
     }
-    GdiFlush();
-    SelectObject(dc, of);
-    HFONT fs[] = { f_head, f_time, f_lab, f_val, f_btn, f_btn2, f_idle };
-    for (size_t i = 0; i < sizeof fs / sizeof fs[0]; i++) DeleteObject(fs[i]);
-    canvas_show(&cv, 255, 1, &s_tex, &s_srv, &s_tw, &s_th);
-    canvas_close(&cv);
+}
+/* over the unit panel's own stone (canvas_over), so it changes with the age like the rest */
+static void paint_block(const Look *l)
+{
+    float s = l->s;
+    BlockFonts f = { look_font(28 * s, 1, 0), look_font(16 * s, 0, 0), look_font(14 * s, 0, 0), look_font(16 * s, 1, 0) };
+    wchar_t b[96] = { 0 };
+    ui_label(l, (Ink){ f.lab, LOOK_SOFT }, (Place){ 0, 0, LW, 32 }, AT_LEFT, L"Match time");
+    clock_text(b, 95);
+    ui_label(l, (Ink){ f.time, LOOK_LIGHT }, (Place){ 0, 0, LW - 2, 32 }, AT_RIGHT, b);
+    paint_idle(l, &f);
+    if (s_age.next && !topbar_on()) {                      /* 3.7: the next age (3.9.6: on the age name in the top bar) */
+        next_age_text(b, 95);
+        ui_label(l, (Ink){ f.small, s_age.ready ? LOOK_TITLE : LOOK_SOFT }, (Place){ 0, 80, LW, 20 }, AT_LEFT | DT_END_ELLIPSIS, b);
+    }
+    paint_stats(l, &f);
+    paint_speed(l, &f);
+    DeleteObject(f.time); DeleteObject(f.lab); DeleteObject(f.small); DeleteObject(f.val);
 }
 
-void mi_release(void) { SAFE_RELEASE(s_srv); SAFE_RELEASE(s_tex); s_tw = s_th = 0; s_hash = 1; }
+void mi_release(void) { SAFE_RELEASE(s_block.srv); SAFE_RELEASE(s_block.tex); s_block.w = s_block.h = 0; s_hash = 1; }
 
 /* the game's mouse cursor: where the cursor thread last drew it (dd_main.c) */
 int g_cursor_x = -1000, g_cursor_y = -1000;
 
+static int under_cursor(const RECT *r) { return PtInRect(r, (POINT){ g_cursor_x, g_cursor_y }); }
+/* the block's scale in a unit panel this high, of which it can have the pixels up to right; 0: no room */
+static float block_scale(float high, float right)
+{
+    float k = G.rt_h / 1440.0f * hud_size();
+    if (LH * k > high - 16 * k) k = (high - 16 * k) / LH;
+    if (LW * k + 32 * k <= right) return k;
+    k = (right - 32 * k) / LW;                                       /* a large HUD on a 16:9 screen */
+    return k < G.rt_h / 1440.0f * 0.55f ? 0 : k;
+}
+/* the block's and its buttons' places on the screen, and which one the cursor is over */
+static void place_block(int x0, int y0, int w, int h, float k)
+{
+    SetRect(&s_area, x0, y0, x0 + w, y0 + h);
+    SetRect(&s_idle_btn, x0, y0 + (int)(IDLE_Y * k), x0 + w, y0 + (int)((IDLE_Y + IDLE_H) * k));
+    s_idle_hover = idle_build_ok() && under_cursor(&s_idle_btn);
+    s_hover = -1;
+    for (int i = 0; i < 3; i++) {
+        SetRect(&s_btn[i], x0 + (int)(i * (SPEED_W + 7) * k), y0 + (int)(SPEED_Y * k), x0 + (int)((i * (SPEED_W + 7) + SPEED_W) * k), y0 + (int)((SPEED_Y + 38) * k));
+        if (under_cursor(&s_btn[i])) s_hover = i;
+    }
+}
 /* d3d_device.c: the unit panel's background was just drawn (box b, game pixels) */
 void mi_draw_in_panel(const RECT *b)
 {
     if (s_shown_frame == G.frames + 1 || !check_build()) return;
     read_state();
     if (!s_st.ok) return;
-    float hud = hud_size();
-    float right = (G.rt_w - G.rt_h * 4.0f / 3.0f * hud) / 2.0f;    /* where the unit information starts */
-    float ph = (float)(b->bottom - b->top);
-    float k = G.rt_h / 1440.0f * hud;
-    if (LH * k > ph - 16 * k) k = (ph - 16 * k) / LH;
-    float margin = 24 * k;
-    if (LW * k + 2 * margin > right) {                               /* no room (large HUD on a 16:9 screen) */
-        float k2 = (right - 2 * margin) / LW;
-        if (k2 < G.rt_h / 1440.0f * 0.8f) { s_area.right = 0; return; }
-        k = k2;
-    }
+    const HudLayout *at = hud_layout();
+    if (!at) return;
+    float high = (float)(b->bottom - b->top), k = block_scale(high, at->info_right * G.rt_w);
+    if (k <= 0) { s_area.right = 0; return; }
     int w = (int)(LW * k + 0.5f), h = (int)(LH * k + 0.5f);
-    int x0 = (int)margin, y0 = b->top + (int)((ph - h) / 2.0f + 6 * k);
-    SetRect(&s_area, x0, y0, x0 + w, y0 + h);
-    float bw = (LW - 14) / 3.0f;
-    for (int i = 0; i < 3; i++)
-        SetRect(&s_btn[i], x0 + (int)(i * (bw + 7) * k), y0 + (int)(230 * k), x0 + (int)((i * (bw + 7) + bw) * k), y0 + (int)(268 * k));
-    SetRect(&s_idle_btn, x0 + (int)(IDLE_X * k), y0 + (int)(6 * k), x0 + w, y0 + (int)(62 * k));
-    s_idle_hover = idle_build_ok() && g_cursor_x >= s_idle_btn.left && g_cursor_x < s_idle_btn.right &&
-                   g_cursor_y >= s_idle_btn.top && g_cursor_y < s_idle_btn.bottom;
-    s_hover = -1;
-    for (int i = 0; i < 3; i++)
-        if (g_cursor_x >= s_btn[i].left && g_cursor_x < s_btn[i].right && g_cursor_y >= s_btn[i].top && g_cursor_y < s_btn[i].bottom) s_hover = i;
+    place_block((int)(16 * k), b->top + (int)((high - h) / 2.0f + 6 * k), w, h, k);
     unsigned hsh = 2166136261u;
 #define MIX(v) hsh = (hsh ^ (unsigned)(v)) * 16777619u
     MIX((long)(s_st.ms / 1000.0)); MIX((int)(s_st.speed * 100)); MIX(s_st.lock); MIX(s_hover + 2); MIX(net_role() + 5);
@@ -966,15 +931,15 @@ void mi_draw_in_panel(const RECT *b)
     MIX(s_age.next); MIX(s_age.ready); MIX(s_age.busy); MIX(s_age.miss[0]); MIX(s_age.miss[1]); MIX(s_age.miss[2]);
     MIX(s_age.bld_miss); MIX(s_age.last);
     MIX(w); MIX(h); MIX(gamma_inverse(0, 200)); MIX(gamma_inverse(2, 210));
-    if (!s_tex || hsh != s_hash) { render(k); s_hash = hsh; }
-    if (!s_srv) return;
+    if (!s_block.tex || hsh != s_hash) { canvas_over((SIZE){ w, h }, k, paint_block, 1, &s_block); s_hash = hsh; }
+    if (!s_block.srv) return;
     ID3D11RenderTargetView *rtv = active_rtv();
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &rtv, NULL);
-    quad_draw(s_srv, &s_area, NULL, s_tw, s_th, 4, G.rt_w, G.rt_h, NULL);
+    quad_draw(s_block.srv, &s_area, NULL, s_block.w, s_block.h, 4, G.rt_w, G.rt_h, NULL);
     device_invalidate_rt();
     s_shown_frame = G.frames + 1;
     static int said;
-    if (!said++) ee_log("match info: shown at %ld,%ld-%ld,%ld (HUD %.0f%%)", s_area.left, s_area.top, s_area.right, s_area.bottom, hud * 100);
+    if (!said++) ee_log("match info: shown at %ld,%ld-%ld,%ld (HUD %.0f%%)", s_area.left, s_area.top, s_area.right, s_area.bottom, hud_size() * 100);
 }
 
 /* panel.c's input hook: a left click at the game's cursor. Returns 1 when it hit the block (the
@@ -1031,9 +996,10 @@ void mi_probe(void)
    text of the DC session that drew the age name (text.c): over the bar and its text, under the cursor.
    [Renderer] TopBar=0 puts the time back in the match block and leaves the bar alone. */
 static RECT s_title;                         /* the age name's text box (game pixels) */
-static ID3D11Texture2D *s_ctex, *s_ttex;
-static ID3D11ShaderResourceView *s_csrv, *s_tsrv;
-static int s_ctw, s_cth, s_ttw, s_tth;
+static Shown s_clock;
+static ID3D11Texture2D *s_ttex;
+static ID3D11ShaderResourceView *s_tsrv;
+static int s_ttw, s_tth;
 static unsigned s_chash, s_thash;
 static DWORD s_top_frame;
 
@@ -1049,154 +1015,96 @@ static int topbar_on(void)
 }
 void mi_note_title(int x, int y, int w, int h) { SetRect(&s_title, x, y, x + w, y + h); }
 
-/* the clock and the time: white on black at 4x, its coverage as alpha; the clock cyan, the digits light */
-#define SS 4
-static void make_clock(const wchar_t *t, float bar, float room)
+/* the match time in a place of its own in the top bar, cut into the stone like the age name's */
+#define CLOCK_W 126
+#define CLOCK_H 36
+static void paint_clock(const Look *l)
 {
-    float fpx = bar * 0.60f;
-    HFONT f = NULL;
-    SIZE sz = { 0, 0 };
-    HDC m = CreateCompatibleDC(NULL);
-    for (int tries = 0; tries < 6; tries++) {             /* smaller when the bookend is narrow */
-        if (f) DeleteObject(f);
-        f = CreateFontW(-(int)(fpx * SS + 0.5f), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
-        HGDIOBJ o = SelectObject(m, f);
-        GetTextExtentPoint32W(m, t, (int)wcslen(t), &sz);
-        SelectObject(m, o);
-        if ((sz.cx / (float)SS + fpx * 1.35f) <= room * 0.94f) break;
-        fpx *= 0.9f;
-    }
-    DeleteDC(m);
-    float r = fpx * 0.46f * SS, lw = fpx * 0.12f * SS, gap = fpx * 0.40f * SS;
-    if (lw < SS) lw = SS;
-    int h = (int)(bar + 0.5f), w = (int)((2 * r + lw + gap + sz.cx) / SS + 3);
-    int W2 = w * SS, H2 = h * SS;
-    Canvas cv;
-    if (!canvas_open(&cv, W2, H2, 0)) { DeleteObject(f); return; }
-    HDC dc = cv.dc;
-    float cx = SS + lw / 2 + r, cy = H2 / 2.0f;
-    HPEN pen = CreatePen(PS_SOLID, (int)lw, RGB(255, 255, 255));
-    HGDIOBJ op = SelectObject(dc, pen), obr = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    Ellipse(dc, (int)(cx - r), (int)(cy - r), (int)(cx + r), (int)(cy + r));
-    MoveToEx(dc, (int)cx, (int)cy, NULL); LineTo(dc, (int)cx, (int)(cy - r * 0.62f));
-    MoveToEx(dc, (int)cx, (int)cy, NULL); LineTo(dc, (int)(cx + r * 0.50f), (int)cy);
-    SelectObject(dc, op); SelectObject(dc, obr); DeleteObject(pen);
-    int icon_end = (int)(cx + r + lw);
-    HGDIOBJ of = SelectObject(dc, f);
-    SetTextColor(dc, RGB(255, 255, 255));
-    RECT tr = { icon_end + (int)gap - (int)lw, 0, W2, H2 };
-    DrawTextW(dc, t, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    GdiFlush();
-    SelectObject(dc, of); DeleteObject(f);
-    DWORD *out = malloc((size_t)w * h * 4);
-    if (out) {
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
-                int a = 0;
-                for (int j = 0; j < SS; j++)
-                    for (int i = 0; i < SS; i++) a += cv.px[(y * SS + j) * W2 + x * SS + i] >> 8 & 255;
-                a /= SS * SS;
-                DWORD c = x * SS < icon_end ? 0x5dc8d2 : 0xe8eef6;
-                out[y * w + x] = (DWORD)a << 24 | (DWORD)gamma_inverse(0, c >> 16 & 255) << 16 |
-                                 (DWORD)gamma_inverse(1, c >> 8 & 255) << 8 | (DWORD)gamma_inverse(2, c & 255);
-            }
-        ui_upload(out, w, h, &s_ctex, &s_csrv, &s_ctw, &s_cth);
-        free(out);
-    }
-    canvas_close(&cv);
+    wchar_t t[24] = { 0 };
+    clock_text(t, 23);
+    look_sunk(l, (Place){ 0, 0, CLOCK_W, CLOCK_H }, LOOK_SUNK, 14);
+    HFONT f = look_font(22 * l->s, 0, 0);
+    ui_label(l, (Ink){ f, LOOK_LIGHT }, (Place){ 0, 0, CLOCK_W, CLOCK_H }, DT_CENTER | DT_SINGLELINE | DT_VCENTER, t);
+    DeleteObject(f);
 }
-#undef SS
 
-/* the next age's tooltip: an opaque panel (with its pointer) on the key colour at 2x, as the match block.
+/* the next age's tooltip: a small panel of dark stone.
    3.9.9: the price the game asks (all five resources it may ask for); while researched, how far it is. */
 static void tip_message(wchar_t *msg, int max)             /* what the player can do now (not while researching) */
 {
     static const wchar_t *rl[5] = { L"food", L"wood", L"stone", L"gold", L"iron" };
     int first = 1, bm = s_age.bld_miss;
     if (s_age.last) { _snwprintf(msg, max, L"This match ends with this age"); return; }
-    if (s_age.ready) { _snwprintf(msg, max, L"READY: research it at your Town Center or Capitol"); return; }
+    if (s_age.ready) { _snwprintf(msg, max, L"Ready: research it at your Town Center or Capitol"); return; }
     wcscpy(msg, L"Still needed: ");
     for (int i = 0; i < 5; i++)
         if (s_age.miss5[i]) { _snwprintf(msg + wcslen(msg), max - wcslen(msg), L"%s%d %s", first ? L"" : L", ", s_age.miss5[i], rl[i]); first = 0; }
     if (bm && first) _snwprintf(msg, max, L"Build %d more building%s in this age first", bm, bm == 1 ? L"" : L"s");
     else if (bm) _snwprintf(msg + wcslen(msg), max - wcslen(msg), L", %d building%s", bm, bm == 1 ? L"" : L"s");
 }
+/* the resources' names, and their colours on dark stone */
+static const wchar_t *const RES_NAME[6] = { L"Food", L"Wood", L"Stone", L"Gold", L"Iron", L"Buildings" };
+static const DWORD RES_COLOUR[6] = { 0xe08a5c, 0xc8a070, 0xc4c2b8, 0xecc94e, 0xb9bfc0, 0xddd8c4 };
+static float text_width_of(HFONT f, const wchar_t *t, float s)
+{
+    HDC m = CreateCompatibleDC(NULL);
+    HGDIOBJ o = SelectObject(m, f);
+    SIZE z = { 0, 0 };
+    GetTextExtentPoint32W(m, t, (int)wcslen(t), &z);
+    SelectObject(m, o); DeleteDC(m);
+    return z.cx / s;
+}
+static void tip_bar(const Look *l, Place p, float part, DWORD c)
+{
+    look_sunk(l, p, LOOK_FIELD, 0);
+    if (part > 1) part = 1;
+    if (part > 0) look_fill(l, (Place){ p.x + 1, p.y + 1, (p.w - 2) * part, p.h - 2 }, c, 0);
+}
 static void make_tip(float f)
 {
-    static const wchar_t *rn[6] = { L"Food", L"Wood", L"Stone", L"Gold", L"Iron", L"Buildings" };
-    static const DWORD rc[6] = { 0xe8a25a, 0xc8a070, 0xb0b4bc, 0xf0c95a, 0x8fa3b8, 0x9ab8e8 };
-    int col[6], n = 0, have[6], need[6];
+    int col[6], n = 0, have[6], need[6], busy = s_age.busy && !s_age.last;
     for (int i = 0; i < 5; i++) { have[i] = s_res[i]; need[i] = s_age.need[i]; }
     have[5] = s_age.bld_have; need[5] = s_age.bld_need;
     for (int i = 0; i < 6; i++) if (need[i] > 0 && !s_age.last) col[n++] = i;
-    wchar_t name[64], msg[160], b[48], head[32];
+    wchar_t name[64], msg[160], head[128];
     techtree_age_name(s_age.last ? s_age.next - 1 : s_age.next, name, 64);
-    int busy = s_age.busy && !s_age.last;
-    wcscpy(head, s_age.last ? L"LAST AGE" : busy ? L"RESEARCHING" : L"NEXT AGE");
-    if (busy) {
-        if (s_age.pct >= 0 && s_st.speed > 0.05f) {
-            long sec = (long)(s_age.left_ms / 1000.0 / s_st.speed + 0.5);
-            _snwprintf(msg, 128, L"About %ld:%02ld left at this game speed", sec / 60, sec % 60);
-        } else wcscpy(msg, L"Researching it now");
-    } else tip_message(msg, 160);
+    _snwprintf(head, 128, s_age.last ? L"%s, the last age" : busy ? L"Researching: %s" : L"Next age: %s", name);
+    if (busy && s_age.pct >= 0 && s_st.speed > 0.05f) {
+        long sec = (long)(s_age.left_ms / 1000.0 / s_st.speed + 0.5);
+        _snwprintf(msg, 160, L"About %ld:%02ld left at this game speed", sec / 60, sec % 60);
+    } else if (busy) wcscpy(msg, L"Researching it now");
+    else tip_message(msg, 160);
     float s = f * 2;                                         /* drawn at 2x */
-    HFONT f_head = ui_font(19 * s, 1), f_name = ui_font(24 * s, 1), f_lab = ui_font(19 * s, 0), f_val = ui_font(19 * s, 1), f_msg = ui_font(18 * s, 0);
-    HDC m = CreateCompatibleDC(NULL);
-    SIZE hs, ns, ms;
-    SelectObject(m, f_head); GetTextExtentPoint32W(m, head, (int)wcslen(head), &hs);
-    SelectObject(m, f_name); GetTextExtentPoint32W(m, name, (int)wcslen(name), &ns);
-    SelectObject(m, f_msg); GetTextExtentPoint32W(m, msg, (int)wcslen(msg), &ms);
-    DeleteDC(m);
-    float LWt = busy ? 560 : 22 * 2 + n * 190 + (n > 1 ? (n - 1) * 22 : 0);
-    float a1 = (hs.cx + ns.cx) / s + 14 + 44 + (busy ? 70 : 0), a2 = ms.cx / s + 44;
-    if (LWt < a1) LWt = a1;
-    if (LWt < a2) LWt = a2;
-    float AR = 10, PH = s_age.last ? 88 : busy ? 118 : 124;                   /* pointer height, panel height */
-    int w = (int)(LWt * f + 0.5f) & ~1, h = (int)((PH + AR) * f + 0.5f);
+    HFONT f_head = look_font(24 * s, 1, 1), f_lab = look_font(18 * s, 0, 0), f_val = look_font(18 * s, 1, 0);
+    float width = busy ? 560 : 40 + n * 190 + (n > 1 ? (n - 1) * 22 : 0), a1 = text_width_of(f_head, head, s) + (busy ? 130 : 44), a2 = text_width_of(f_lab, msg, s) + 44;
+    if (width < a1) width = a1;
+    if (width < a2) width = a2;
+    float height = s_age.last ? 84 : busy ? 112 : 126;
+    int w = (int)(width * f + 0.5f) & ~1, h = (int)(height * f + 0.5f);
     Canvas cv;
-    if (!canvas_open(&cv, w * 2, h * 2, KEY)) goto fonts;
-    HDC dc = cv.dc;
-    const COLORREF cyan = C(0x5dc8d2), gold = C(0xf0c16a), tx = C(0xe2e8f2), dim = C(0x9aaac0), green = C(0x7cf0a0);
-    float pw = w / f;
-    ui_box(dc, s, 0, AR, pw, PH, 8, C(0x0a1424), cyan, (int)(2 * s));
-    {
-        HBRUSH br = CreateSolidBrush(cyan);
-        HGDIOBJ obr = SelectObject(dc, br), op = SelectObject(dc, GetStockObject(NULL_PEN));
-        POINT pt[3] = { { (LONG)((pw / 2 - AR) * s), (LONG)(AR * s + 2 * s) }, { (LONG)((pw / 2 + AR) * s), (LONG)(AR * s + 2 * s) },
-                        { (LONG)(pw / 2 * s), 0 } };
-        Polygon(dc, pt, 3);
-        SelectObject(dc, obr); SelectObject(dc, op); DeleteObject(br);
-    }
-    float y0 = AR;
-    ui_text(dc, s, f_head, cyan, 22, y0 + 16, 300, 26, DT_LEFT | DT_SINGLELINE, head);
-    ui_text(dc, s, f_name, gold, 22 + hs.cx / s + 14, y0 + 11, pw - 44, 32, DT_LEFT | DT_SINGLELINE, name);
-    if (busy) {
-        int pct = s_age.pct < 0 ? 0 : s_age.pct;
-        if (s_age.pct >= 0) { _snwprintf(b, 48, L"%d %%", pct); ui_text(dc, s, f_name, C(0xffffff), 22, y0 + 11, pw - 44, 32, DT_RIGHT | DT_SINGLELINE, b); }
-        ui_box(dc, s, 22, y0 + 54, pw - 44, 12, 6, C(0x22384f), (COLORREF)-1, 0);
-        if (pct > 0) ui_box(dc, s, 22, y0 + 54, (pw - 44) * pct / 100.0f, 12, 6, gold, (COLORREF)-1, 0);
-        ui_text(dc, s, f_msg, tx, 22, y0 + 76, pw - 44, 24, DT_LEFT | DT_SINGLELINE, msg);
-    } else {
-        for (int k = 0; k < n; k++) {
-            int i = col[k];
-            float rx = 22 + k * 212, ry = y0 + 54;
-            int ok = have[i] >= need[i];
-            ui_text(dc, s, f_lab, C(rc[i]), rx, ry, 190, 26, DT_LEFT | DT_SINGLELINE, rn[i]);
-            _snwprintf(b, 48, L"%d / %d", have[i], need[i]);
-            ui_text(dc, s, f_val, ok ? tx : C(0xffffff), rx, ry, 190, 26, DT_RIGHT | DT_SINGLELINE, b);
-            float p = (float)have[i] / need[i];
-            if (p > 1) p = 1;
-            if (p < 0) p = 0;
-            ui_box(dc, s, rx, ry + 30, 190, 6, 3, C(0x22384f), (COLORREF)-1, 0);
-            if (p > 0) ui_box(dc, s, rx, ry + 30, 190 * p, 6, 3, ok ? green : C(rc[i]), (COLORREF)-1, 0);
+    if (canvas_open(&cv, w * 2, h * 2, LOOK_DARK)) {
+        Look l = canvas_look(&cv, s);
+        width = w / f;
+        look_raised(&l, (Place){ 0, 0, width, height }, LOOK_DARK, 26);
+        ui_label(&l, (Ink){ f_head, LOOK_TITLE }, (Place){ 20, 12, width - 40, 32 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, head);
+        if (busy) {
+            if (s_age.pct >= 0) { wchar_t b[48]; _snwprintf(b, 48, L"%d %%", s_age.pct); ui_label(&l, (Ink){ f_head, LOOK_LIGHT }, (Place){ 20, 12, width - 40, 32 }, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, b); }
+            tip_bar(&l, (Place){ 20, 52, width - 40, 14 }, s_age.pct / 100.0f, LOOK_TITLE);
         }
-        ui_text(dc, s, f_msg, s_age.ready ? gold : dim, 22, y0 + PH - 32, pw - 44, 24, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, msg);
+        for (int k = 0; k < n && !busy; k++) {
+            int i = col[k];
+            float x = 20.0f + k * 212;
+            ui_label(&l, (Ink){ f_lab, RES_COLOUR[i] }, (Place){ x, 50, 190, 24 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, RES_NAME[i]);
+            wchar_t b[48];
+            _snwprintf(b, 48, L"%d / %d", have[i], need[i]);
+            ui_label(&l, (Ink){ f_val, LOOK_LIGHT }, (Place){ x, 50, 190, 24 }, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, b);
+            tip_bar(&l, (Place){ x, 77, 190, 9 }, (float)have[i] / need[i], have[i] >= need[i] ? LOOK_GREEN : RES_COLOUR[i]);
+        }
+        ui_label(&l, (Ink){ f_lab, s_age.ready && !busy ? LOOK_TITLE : LOOK_SOFT }, (Place){ 20, height - 36, width - 40, 24 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, msg);
+        canvas_show(&cv, 255, 1, &s_ttex, &s_tsrv, &s_ttw, &s_tth);
+        canvas_close(&cv);
     }
-    GdiFlush();
-    canvas_show(&cv, 240, 1, &s_ttex, &s_tsrv, &s_ttw, &s_tth);
-    canvas_close(&cv);
-fonts:
-    DeleteObject(f_head); DeleteObject(f_name); DeleteObject(f_lab); DeleteObject(f_val); DeleteObject(f_msg);
+    DeleteObject(f_head); DeleteObject(f_lab); DeleteObject(f_val);
 }
 
 /* 3.9.9: pointing at a resource number: what comes in per minute of game time (the game's own "gathered"
@@ -1232,47 +1140,38 @@ static ID3D11ShaderResourceView *s_rsrv;
 static int s_rtw, s_rth;
 static unsigned s_rhash;
 static int s_rt_res, s_rt_rate, s_rt_bar[5];
-static void make_res_tip(float f)
+static void paint_res_tip(const Look *l, float w, float h)
 {
-    static const wchar_t *rn[5] = { L"FOOD", L"WOOD", L"STONE", L"GOLD", L"IRON" };
-    static const DWORD rc[5] = { 0xe8a25a, 0xc8a070, 0xb0b4bc, 0xf0c95a, 0x8fa3b8 };
-    int r = s_rt_res;
-    float s = f * 2, PW = 380, PH = 150, AR = 10;
-    int w = (int)(PW * f + 0.5f) & ~1, h = (int)((PH + AR) * f + 0.5f);
-    Canvas cv;
-    if (!canvas_open(&cv, w * 2, h * 2, KEY)) return;
-    HDC dc = cv.dc;
-    HFONT f_head = ui_font(20 * s, 1), f_rate = ui_font(22 * s, 1), f_lab = ui_font(17 * s, 0), f_sm = ui_font(14 * s, 0);
-    const COLORREF cyan = C(0x5dc8d2), tx = C(0xe2e8f2), dim = C(0x9aaac0), green = C(0x7cf0a0);
-    ui_box(dc, s, 0, 0, PW, PH, 8, C(0x0a1424), cyan, (int)(2 * s));
-    {
-        HBRUSH br = CreateSolidBrush(cyan);
-        HGDIOBJ obr = SelectObject(dc, br), op = SelectObject(dc, GetStockObject(NULL_PEN));
-        POINT pt[3] = { { (LONG)((60 - AR) * s), (LONG)(PH * s - 2 * s) }, { (LONG)((60 + AR) * s), (LONG)(PH * s - 2 * s) }, { (LONG)(60 * s), (LONG)((PH + AR) * s) } };
-        Polygon(dc, pt, 3);
-        SelectObject(dc, obr); SelectObject(dc, op); DeleteObject(br);
-    }
+    float s = l->s;
+    int r = s_rt_res, most = 1;
+    HFONT f_head = look_font(22 * s, 1, 1), f_rate = look_font(21 * s, 1, 0), f_lab = look_font(17 * s, 0, 0), f_small = look_font(15 * s, 0, 0);
     wchar_t b[64];
-    ui_text(dc, s, f_head, C(rc[r]), 20, 14, 200, 28, DT_LEFT | DT_SINGLELINE, rn[r]);
-    if (s_rt_rate >= 0) _snwprintf(b, 64, L"+ %d / min", s_rt_rate); else wcscpy(b, L"measuring...");
-    ui_text(dc, s, f_rate, s_rt_rate > 0 ? green : dim, 20, 12, PW - 40, 30, DT_RIGHT | DT_SINGLELINE, b);
-    ui_text(dc, s, f_lab, tx, 20, 50, PW - 40, 24, DT_LEFT | DT_SINGLELINE, L"Gathered per minute of game time");
-    int mx = 1;
-    for (int i = 0; i < 5; i++) if (s_rt_bar[i] > mx) mx = s_rt_bar[i];
+    look_raised(l, (Place){ 0, 0, w, h }, LOOK_DARK, 26);
+    ui_label(l, (Ink){ f_head, RES_COLOUR[r] }, (Place){ 20, 12, 200, 28 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, RES_NAME[r]);
+    if (s_rt_rate >= 0) _snwprintf(b, 64, L"+%d a minute", s_rt_rate); else wcscpy(b, L"Measuring");
+    ui_label(l, (Ink){ f_rate, s_rt_rate > 0 ? LOOK_LIGHT : LOOK_SOFT }, (Place){ 20, 12, w - 40, 28 }, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, b);
+    ui_label(l, (Ink){ f_lab, LOOK_SOFT }, (Place){ 20, 46, w - 40, 24 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Gathered, in game time");
+    for (int i = 0; i < 5; i++) if (s_rt_bar[i] > most) most = s_rt_bar[i];
+    look_sunk(l, (Place){ 20, 78, 158, 56 }, LOOK_FIELD, 0);
     for (int i = 0; i < 5; i++) {
         if (s_rt_bar[i] < 0) continue;
-        float bh = 44.0f * s_rt_bar[i] / mx;
+        float bh = 48.0f * s_rt_bar[i] / most;
         if (bh < 2) bh = 2;
-        COLORREF bc = C(rc[r]);
-        if (i < 4) bc = RGB(GetRValue(bc) / 2 + 10, GetGValue(bc) / 2 + 20, GetBValue(bc) / 2 + 36);
-        ui_box(dc, s, 20 + i * 30, 132 - bh, 22, bh, 2, bc, (COLORREF)-1, 0);
+        look_fill(l, (Place){ 26.0f + i * 30, 131 - bh, 24, bh }, i < 4 ? look_shade(RES_COLOUR[r], -60) : RES_COLOUR[r], 0);
     }
-    ui_text(dc, s, f_sm, dim, 180, 92, PW - 200, 20, DT_LEFT | DT_SINGLELINE, L"the last five minutes,");
-    ui_text(dc, s, f_sm, dim, 180, 110, PW - 200, 20, DT_LEFT | DT_SINGLELINE, L"one bar a minute");
-    GdiFlush();
-    canvas_show(&cv, 240, 1, &s_rtex, &s_rsrv, &s_rtw, &s_rth);
+    ui_label(l, (Ink){ f_small, LOOK_SOFT }, (Place){ 192, 84, w - 206, 20 }, DT_LEFT | DT_SINGLELINE, L"The last five minutes,");
+    ui_label(l, (Ink){ f_small, LOOK_SOFT }, (Place){ 192, 104, w - 206, 20 }, DT_LEFT | DT_SINGLELINE, L"one bar a minute");
+    DeleteObject(f_head); DeleteObject(f_rate); DeleteObject(f_lab); DeleteObject(f_small);
+}
+static void make_res_tip(float f)
+{
+    Canvas cv;
+    int w = (int)(380 * f + 0.5f) & ~1, h = (int)(148 * f + 0.5f);
+    if (!canvas_open(&cv, w * 2, h * 2, LOOK_DARK)) return;
+    Look l = canvas_look(&cv, f * 2);
+    paint_res_tip(&l, w / f, h / f);
+    canvas_show(&cv, 255, 1, &s_rtex, &s_rsrv, &s_rtw, &s_rth);
     canvas_close(&cv);
-    DeleteObject(f_head); DeleteObject(f_rate); DeleteObject(f_lab); DeleteObject(f_sm);
 }
 static void res_tip_draw(int W, int H, float k)
 {
@@ -1316,7 +1215,7 @@ static void res_tip_draw(int W, int H, float k)
 
 void mi_topbar_release(void)
 {
-    SAFE_RELEASE(s_csrv); SAFE_RELEASE(s_ctex); s_ctw = s_cth = 0; s_chash = 0;
+    SAFE_RELEASE(s_clock.srv); SAFE_RELEASE(s_clock.tex); s_clock.w = s_clock.h = 0; s_chash = 0;
     SAFE_RELEASE(s_tsrv); SAFE_RELEASE(s_ttex); s_ttw = s_tth = 0; s_thash = 0;
     SAFE_RELEASE(s_rsrv); SAFE_RELEASE(s_rtex); s_rtw = s_rth = 0; s_rhash = 0;
 }
@@ -1330,25 +1229,22 @@ void mi_topbar_draw(void)
     read_state();
     if (!s_st.ok) return;
     int W = G.rt_w, H = G.rt_h;
-    float k = hud_size(), bar = 0.0292f * k * H;
-    /* the left bookend and the title plate, as build_mod.py places them (dbuiback, scale_hud) */
-    float bx0 = (0.5f + (0.3017f - 0.5f) * k) * W, bx1 = (0.5f + (0.3594f - 0.5f) * k) * W, px1 = (0.5f + (0.6411f - 0.5f) * k) * W;
+    const HudLayout *at = hud_layout();
+    if (!at) return;
+    float k = hud_size(), ck = H / 1440.0f * k, bar = at->bar_bottom * H, bx1 = at->title_left * W, px1 = at->title_right * W;
     ID3D11RenderTargetView *rtv = active_rtv();
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &rtv, NULL);
-    long sec = (long)(s_st.ms / 1000.0);
-    wchar_t t[24];
-    if (sec >= 3600) _snwprintf(t, 24, L"%ld:%02ld:%02ld", sec / 3600, sec / 60 % 60, sec % 60);
-    else _snwprintf(t, 24, L"%02ld:%02ld", sec / 60, sec % 60);
+    wchar_t t[24] = { 0 };
+    clock_text(t, 23);
     unsigned h = 2166136261u;
     for (const wchar_t *c = t; *c; c++) h = (h ^ *c) * 16777619u;
-    h = (h ^ (unsigned)(bar * 100)) * 16777619u;
+    h = (h ^ (unsigned)(ck * 1000)) * 16777619u;
     h = (h ^ (unsigned)gamma_inverse(1, 200)) * 16777619u;
-    if (!s_ctex || h != s_chash) { make_clock(t, bar, bx1 - bx0); s_chash = h; }
-    int mid = s_title.bottom > s_title.top ? (s_title.top + s_title.bottom) / 2 : (int)(bar * 0.45f);
-    if (s_csrv) {
-        int x0 = (int)((bx0 + bx1) / 2 - s_ctw / 2.0f), y0 = mid - s_cth / 2;
-        RECT d = { x0, y0, x0 + s_ctw, y0 + s_cth };
-        quad_draw(s_csrv, &d, NULL, s_ctw, s_cth, 4, W, H, NULL);
+    if (!s_clock.tex || h != s_chash) { canvas_over((SIZE){ (LONG)(CLOCK_W * ck + 0.5f), (LONG)(CLOCK_H * ck + 0.5f) }, ck, paint_clock, 1, &s_clock); s_chash = h; }
+    if (s_clock.srv) {
+        int x0 = (int)(at->clock_left * W + 14 * ck), y0 = (int)((bar - s_clock.h) / 2 + 0.5f);
+        RECT d = { x0, y0, x0 + s_clock.w, y0 + s_clock.h };
+        quad_draw(s_clock.srv, &d, NULL, s_clock.w, s_clock.h, 4, W, H, NULL);
     }
     int test = 0;
     {   /* [Debug] TopBarTipTest=1 keeps the tooltip open (screenshots) */

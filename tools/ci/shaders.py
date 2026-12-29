@@ -47,7 +47,7 @@ def compile_all(work):
         name = os.path.join(work, f'list{i}.txt')
         with open(name, 'w', encoding='ascii') as f:
             f.writelines('\t'.join([src, entry, entry[:2] + '_4_0', out, *macros]) + '\n' for (_, _, src, entry, macros), out in parts[i])
-        r = subprocess.run(['wine', exe, name], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=600)
+        r = subprocess.run(['wine', exe, name], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors='replace', timeout=600)
         return r.returncode, r.stdout
     with concurrent.futures.ThreadPoolExecutor(len(parts)) as pool:
         done = list(pool.map(part, range(len(parts))))

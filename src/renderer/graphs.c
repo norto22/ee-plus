@@ -288,7 +288,7 @@ static ID3D11Texture2D *s_dtex;         /* the dots on the lines at the pointer,
 static ID3D11ShaderResourceView *s_dsrv;
 static int s_dtw, s_dth;
 static RECT s_brect;                    /* the GRAPHS button on the window */
-static int s_fonts;                     /* 1: the report's own fonts are loaded */
+                     /* 1: the report's own fonts are loaded */
 
 int graphs_capture(void) { return s_open; }
 
@@ -333,11 +333,11 @@ static int final_score(int p)
     return sc;
 }
 
-/* player colours: the game's colour of each slot, a little lighter on the dark report, and a dash pattern each */
-static const DWORD PCOL[NP] = { 0xa0a0a0, 0x4f8ff7, 0xf0574e, 0x3db35a, 0xd4a72c, 0x3fc6c6, 0xb46ee6, 0xb0b8c4, 0xee8a3a };
+/* player colours: the game's colour of each slot, dark enough for parchment, and a dash pattern each */
+static const DWORD PCOL[NP] = { 0x7a7a7a, 0x1d3f9c, 0xa3271c, 0x1f7a34, 0x96700c, 0x117d80, 0x78339a, 0x5d6066, 0xb35712 };
 static const int DASH[NP][4] = { { 0 }, { 0 }, { 14, 7 }, { 4, 6 }, { 16, 6, 4, 6 }, { 10, 4 }, { 2, 5 }, { 18, 5 }, { 6, 3, 2, 3 } };
-static const DWORD AGECOL[15] = { 0, 0xe8a048, 0xe2a858, 0xd9ae62, 0xccb46c, 0xbdb977, 0xaebd84, 0x9fbf93, 0x8fc1a3, 0x7fc2b3, 0x6fc3c3,
-                                  0x62c0cf, 0x64b2dc, 0x6aa2e6, 0x7290ef };
+static const DWORD AGECOL[15] = { 0, 0xb9a283, 0xa9a698, 0xc07f3f, 0xb58d3c, 0x98908a, 0x9aa386, 0xc7a263, 0xc58a72, 0xa28c78, 0x9aa06f,
+                                  0x8b9a7c, 0x93a3ab, 0x86a5b5, 0xa7b3b8 };
 static const wchar_t *AGENAME[15] = { L"", L"Prehistoric", L"Stone", L"Copper", L"Bronze", L"Dark", L"Middle", L"Renaissance",
                                       L"Imperial", L"Industrial", L"WWI", L"WWII", L"Modern", L"Digital", L"Nano" };
 static const wchar_t *AGEFULL[15] = { L"", L"Prehistoric Age", L"Stone Age", L"Copper Age", L"Bronze Age", L"Dark Age", L"Middle Ages",
@@ -371,7 +371,7 @@ static int s_np;
 
 static void layout(void)
 {
-    float gx = 80, gw = LW - 160, gy = 334, gh = LHh - 132 - 334, gap = 22;
+    float gx = 64, gw = LW - 128, gy = 284, gh = LHh - 124 - 284, gap = 24;
     float c1 = (gw - gap) * 1.25f / 2.25f, c2 = gw - gap - c1, r = (gh - gap) / 2;
     Box card[4] = { { gx, gy, c1, r }, { gx + c1 + gap, gy, c2, r }, { gx, gy + r + gap, c1, r }, { gx + c1 + gap, gy + r + gap, c2, r } };
     for (int i = 0; i < 4; i++) {
@@ -383,22 +383,22 @@ static void layout(void)
     for (int p = 1; p < NP; p++) if (s_present >> p & 1) s_np++;
     int n = s_np ? s_np : 1;
     float cw = (gw - 20 * (n - 1)) / n;
-    if (cw > 600) cw = 600;
+    if (cw > 642) cw = 642;
     int k = 0;
     for (int p = 1; p < NP; p++) {
         memset(&s_card[p], 0, sizeof s_card[p]);
         if (!(s_present >> p & 1)) continue;
-        s_card[p] = (Box){ gx + k * (cw + 20), 196, cw, 112 };
+        s_card[p] = (Box){ gx + k * (cw + 20), 150, cw, 112 };
         k++;
     }
-    static const float mw[3] = { 118, 128, 112 }, ew[7] = { 56, 74, 76, 80, 68, 62, 124 };
+    static const float mw[3] = { 130, 136, 124 }, ew[7] = { 56, 78, 82, 84, 74, 68, 128 };
     float x = card[2].x + card[2].w - 26;
-    for (int i = 2; i >= 0; i--) { x -= mw[i]; s_mchip[i] = (Box){ x, card[2].y + 16, mw[i], 38 }; x -= 8; }
+    for (int i = 2; i >= 0; i--) { x -= mw[i]; s_mchip[i] = (Box){ x, card[2].y + 14, mw[i], 44 }; x -= 8; }
     x = card[3].x + card[3].w - 26;
-    for (int i = 6; i >= 0; i--) { x -= ew[i]; s_echip[i] = (Box){ x, card[3].y + 16, ew[i], 38 }; x -= 8; }
-    s_btn_graphs = (Box){ 80, LHh - 100, 128, 56 };
-    s_btn_stats = (Box){ 218, LHh - 100, 222, 56 };
-    s_btn_continue = (Box){ LW - 80 - 252, LHh - 104, 252, 64 };
+    for (int i = 6; i >= 0; i--) { x -= ew[i]; s_echip[i] = (Box){ x, card[3].y + 14, ew[i], 44 }; x -= 8; }
+    s_btn_graphs = (Box){ gx, LHh - 94, 236, 66 };
+    s_btn_stats = (Box){ gx + 244, LHh - 94, 238, 66 };
+    s_btn_continue = (Box){ LW - gx - 396, LHh - 100, 396, 78 };
     s_tmax = s_ns ? s_samp[s_ns - 1].t : 1;
     s_tmin = s_ns && s_samp[0].t >= 15000.0f ? s_samp[0].t : 0;      /* (a saved game without history) */
     if (s_tmax - s_tmin < 60000.0f) s_tmax = s_tmin + 60000.0f;
@@ -406,29 +406,8 @@ static void layout(void)
 static int inbox(const Box *b, float x, float y) { return x >= b->x && y >= b->y && x < b->x + b->w && y < b->y + b->h; }
 
 /* ------------------------------------------------------------------ drawing (GDI at twice the size, then reduced) */
-static void load_fonts(void)
-{
-    if (s_fonts) return;
-    s_fonts = -1;
-    static const char *f[2] = { EEP_FONT_REPORT_TITLE_FILE, EEP_FONT_REPORT_LABEL_FILE };
-    int ok = 0;
-    for (int i = 0; i < 2; i++) {
-        char p[MAX_PATH];
-        snprintf(p, sizeof p, "%s\\" EEP_DIR "\\fonts\\%s", g_dir, f[i]);
-        if (AddFontResourceExA(p, FR_PRIVATE, 0) > 0) ok++;
-    }
-    if (ok == 2) s_fonts = 1;
-    ee_log("match report: fonts %s", ok == 2 ? "loaded" : "missing (" EEP_DIR "\\fonts): using Georgia and Segoe UI");
-}
-enum { F_UI, F_TITLE, F_LABEL };
-static HFONT mkfont(float px, int bold, int kind)
-{
-    const wchar_t *face = L"Segoe UI";
-    if (kind == F_TITLE) { face = s_fonts > 0 ? EEP_W(EEP_FONT_REPORT_TITLE) : L"Georgia"; bold = s_fonts > 0 ? 0 : 1; }
-    if (kind == F_LABEL) { face = s_fonts > 0 ? EEP_W(EEP_FONT_REPORT_LABEL) : L"Segoe UI"; bold = s_fonts > 0 ? 0 : 1; }
-    return CreateFontW(-(int)(px + 0.5f), 0, 0, 0, bold == 2 ? FW_SEMIBOLD : bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
-                       ANTIALIASED_QUALITY, 0, face);
-}
+enum { F_UI, F_TITLE };
+static HFONT mkfont(float px, int bold, int kind) { return look_font(px, bold, kind == F_TITLE); }
 static void fill(HDC dc, float s, float x, float y, float w, float h, COLORREF c)
 {
     RECT r = { (LONG)(x * s), (LONG)(y * s), (LONG)((x + w) * s + 0.5f), (LONG)((y + h) * s + 0.5f) };
@@ -529,7 +508,7 @@ static void time_axis(HDC dc, float s, HFONT f, const Box *b)
     for (float t = ceilf(s_tmin / st) * st; t <= s_tmax + 1; t += st) {
         wchar_t w[16];
         fmt_time(t, w, 16);
-        txt(dc, s, f, C(0x7d8ea6), tx(b, t) - 60, b->y + b->h + 12, 120, 26, DT_CENTER | DT_SINGLELINE, w, 0);
+        txt(dc, s, f, C(0x57503c), tx(b, t) - 60, b->y + b->h + 12, 120, 26, DT_CENTER | DT_SINGLELINE, w, 0);
     }
 }
 
@@ -542,15 +521,15 @@ static void draw_line_chart(HDC dc, float s, HFONT f_ax, HFONT f_lab, int chart)
 #define VY(v) (b->y + b->h - ((v) - lo) / (hi - lo) * b->h)
     for (float v = ceilf(lo / st) * st; v <= hi; v += st) {
         float y = VY(v);
-        fill(dc, s, b->x, y, b->w, v == 0 ? 1.5f : 1, v == 0 ? C(0x3a5068) : C(0x1a2b42));
+        fill(dc, s, b->x, y, b->w, v == 0 ? 1.5f : 1, v == 0 ? C(LOOK_RULE) : C(0xc9b98f));
         wchar_t w[16];
         fmt_val(v, w, 16);
-        txt(dc, s, f_ax, C(0x7d8ea6), b->x - 92, y - 12, 78, 26, DT_RIGHT | DT_SINGLELINE, w, 0);
+        txt(dc, s, f_ax, C(0x57503c), b->x - 92, y - 12, 78, 26, DT_RIGHT | DT_SINGLELINE, w, 0);
     }
     time_axis(dc, s, f_ax, b);
     int f0 = first_full();
     if (s_ns - (chart == 2 && s_mil == 0 ? 0 : f0) < 2) {
-        txt(dc, s, f_lab, C(0x7d8ea6), b->x, b->y, b->w, b->h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, L"The match was too short for this graph", 0);
+        txt(dc, s, f_lab, C(0x57503c), b->x, b->y, b->w, b->h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, L"The match was too short for this graph", 0);
         return;
     }
     struct { int p; float y; } ends[NP];
@@ -581,7 +560,7 @@ static void draw_line_chart(HDC dc, float s, HFONT f_ax, HFONT f_lab, int chart)
                     MoveToEx(dc, (int)((lx + 7) * s), (int)((ly - 7) * s), NULL); LineTo(dc, (int)((lx - 7) * s), (int)((ly + 7) * s));
                     SelectObject(dc, op); DeleteObject(cp);
                 } else {
-                    ui_box(dc, s, lx - 5, ly - 5, 10, 10, 5, C(PCOL[p]), C(0x0c1628), (int)(2 * s));
+                    ui_box(dc, s, lx - 5, ly - 5, 10, 10, 5, C(PCOL[p]), C(LOOK_PAGE), (int)(2 * s));
                     ends[ne].p = p; ends[ne].y = ly; ne++;
                 }
             }
@@ -593,54 +572,66 @@ static void draw_line_chart(HDC dc, float s, HFONT f_ax, HFONT f_lab, int chart)
     for (int i = 0; i < ne; i++) {
         wchar_t nm[48];
         player_name(ends[i].p, nm, 48);
-        txt(dc, s, f_lab, C(0xe2e8f2), b->x + b->w + 14, ends[i].y - 14, 160, 28, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm, 0);
+        txt(dc, s, f_lab, C(PCOL[ends[i].p]), b->x + b->w + 14, ends[i].y - 14, 160, 28, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm, 0);
     }
 #undef VY
 }
 
-static void draw_ages(HDC dc, float s, HFONT f_ax, HFONT f_lab, HFONT f_labb, HFONT f_seg)
+typedef struct { HFONT axis, name, age; } AgeFonts;
+/* a player's ages, each as long as it lasted, in the lane from y0 */
+static void draw_age_blocks(const Look *l, HFONT f, int p, float y0, float h)
 {
     const Box *b = &s_chart[1];
-    float span = (s_tmax - s_tmin) / 60000.0f;
-    float st = (span <= 12 ? 2 : span <= 30 ? 5 : span <= 75 ? 10 : span <= 150 ? 20 : 30) * 60000.0f;
-    for (float t = ceilf(s_tmin / st) * st; t <= s_tmax + 1; t += st) fill(dc, s, tx(b, t), b->y, 1, b->h, C(0x1a2b42));
-    time_axis(dc, s, f_ax, b);
+    float end = end_of(p);
+    int last = 0, off = s_off >> p & 1;
+    while (last < s_ns && s_samp[last].t <= end + 1) last++;
+    for (int i = 0, j; i < last; i = j) {
+        int a = s_samp[i].v[p][V_AGES], age = age_of(a);
+        for (j = i + 1; j < last && s_samp[j].v[p][V_AGES] == a; j++) { }
+        float x0 = tx(b, s_samp[i].t), wide = tx(b, j < last ? s_samp[j].t : end) - x0;
+        if (wide < 2) continue;
+        look_raised(l, (Place){ x0 + 1, y0, wide - 2, h }, off ? 0xd6c9a4 : AGECOL[age], 12);
+        if (!off && wide > wcslen(AGENAME[age]) * 10 + 20)
+            txt(l->dc, l->s, f, C(LOOK_INK), x0 + 10, y0, wide - 12, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER, AGENAME[age], 0);
+    }
+}
+static float age_step(float span)                    /* minutes between two lines, of this many in all */
+{
+    static const float most[4] = { 12, 30, 75, 150 }, step[5] = { 2, 5, 10, 20, 30 };
+    int i = 0;
+    while (i < 4 && span > most[i]) i++;
+    return step[i];
+}
+static void draw_ages(const Look *l, const AgeFonts *f)
+{
+    const Box *b = &s_chart[1];
+    HDC dc = l->dc;
+    float s = l->s, st = age_step((s_tmax - s_tmin) / 60000.0f) * 60000.0f;
+    for (float t = ceilf(s_tmin / st) * st; t <= s_tmax + 1; t += st) fill(dc, s, tx(b, t), b->y, 1, b->h, C(0xc9b98f));
+    time_axis(dc, s, f->axis, b);
     if (!s_np || !s_ns) return;
-    float lane = b->h / s_np;
-    if (lane > 80) lane = 80;
-    int k = 0;
+    float lane = fminf(b->h / s_np, 80), h = lane * 0.72f, y0 = b->y + (lane - h) / 2;
     for (int p = 1; p < NP; p++) {
         if (!(s_present >> p & 1)) continue;
-        float h = lane * 0.72f, y0 = b->y + k * lane + (lane - h) / 2;
-        k++;
-        int off = s_off >> p & 1;
-        swatch(dc, s, p, b->x - 182, y0 + h / 2, 26, 4);
         wchar_t nm[48];
         player_name(p, nm, 48);
-        txt(dc, s, p == s_me ? f_labb : f_lab, off ? C(0x4a5a6c) : C(0xe2e8f2), b->x - 148, y0, 140, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, nm, 0);
-        float end = end_of(p);
-        int i = 0;
-        while (i < s_ns && s_samp[i].t <= end + 1) {
-            int a = s_samp[i].v[p][V_AGES], j = i;
-            while (j + 1 < s_ns && s_samp[j + 1].t <= end + 1 && s_samp[j + 1].v[p][V_AGES] == a) j++;
-            float t0 = s_samp[i].t, t1 = j + 1 < s_ns && s_samp[j + 1].t <= end + 1 ? s_samp[j + 1].t : end;
-            int age = age_of(a);
-            float x0 = tx(b, t0), x1 = tx(b, t1);
-            if (x1 - x0 >= 2) {
-                ui_box(dc, s, x0 + 1, y0, x1 - x0 - 2, h, 4, off ? C(0x24364a) : C(AGECOL[age]), NOLINE, 0);
-                if (!off && x1 - x0 > wcslen(AGENAME[age]) * 10 + 20)
-                    txt(dc, s, f_seg, C(0x0a1222), x0 + 10, y0, x1 - x0 - 12, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER, AGENAME[age], 0);
-            }
-            i = j + 1;
-        }
-        if (out_time(p) >= 0) txt(dc, s, f_ax, C(0x7d8ea6), tx(b, end) + 8, y0, 120, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"defeated", 0);
+        swatch(dc, s, p, b->x - 182, y0 + h / 2, 26, 4);
+        txt(dc, s, f->name, s_off >> p & 1 ? C(0x9a8f74) : C(PCOL[p]), b->x - 148, y0, 140, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, nm, 0);
+        draw_age_blocks(l, f->age, p, y0, h);
+        if (out_time(p) >= 0) txt(dc, s, f->axis, C(0x57503c), tx(b, end_of(p)) + 8, y0, 120, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"defeated", 0);
+        y0 += lane;
     }
 }
 
-static void chip(HDC dc, float s, HFONT f, HFONT fb, const Box *b, int on, const wchar_t *t)
+static void chip(const Look *l, HFONT f, HFONT fb, const Box *b, int on, const wchar_t *t)
 {
-    ui_box(dc, s, b->x, b->y, b->w, b->h, 8, on ? C(0x1c4a6e) : C(0x0c1729), on ? C(0x5dc8d2) : C(0x22384f), (int)((on ? 2 : 1) * s));
-    txt(dc, s, on ? fb : f, on ? C(0xffffff) : C(0xa9b8cc), b->x, b->y, b->w, b->h, DT_CENTER | DT_SINGLELINE | DT_VCENTER, t, 0);
+    DWORD ink = look_button(l, (Place){ b->x, b->y, b->w, b->h }, on ? LOOK_ON : LOOK_NORMAL);
+    look_text(l, (Ink){ on ? fb : f, ink }, (Place){ b->x, b->y, b->w, b->h }, DT_CENTER | DT_SINGLELINE | DT_VCENTER, t);
+}
+static void oval(const Look *l, HFONT f, const Box *b, const wchar_t *t)
+{
+    look_oval(l, (Place){ b->x, b->y, b->w, b->h }, 0);
+    look_text(l, (Ink){ f, 0xffffff }, (Place){ b->x, b->y, b->w, b->h }, DT_CENTER | DT_SINGLELINE | DT_VCENTER, t);
 }
 
 /* the result for the local player, from the game's final data: 1 victory, -1 defeat, 0 not known */
@@ -652,129 +643,107 @@ static int result(void)
     return 0;
 }
 
+static void paint_player(const Look *l, int p, HFONT f_name, HFONT f_small, HFONT f_big)
+{
+    const Box *b = &s_card[p];
+    float s = l->s;
+    int off = s_off >> p & 1, narrow = b->w < 430;         /* many players: the score under the name */
+    DWORD ink = off ? 0x5a574b : LOOK_INK;
+    wchar_t nm[48], v[24], out[40] = L"Score";
+    look_raised(l, (Place){ b->x, b->y, b->w, b->h }, off ? 0x7f7d72 : LOOK_STONE, 30);
+    look_fill(l, (Place){ b->x + 16, b->y + 16, 20, b->h - 32 }, LOOK_LINE, 0);
+    look_fill(l, (Place){ b->x + 18, b->y + 18, 16, b->h - 36 }, off ? 0x7f7d72 : PCOL[p], 0);
+    look_tick(l, b->x + 48, b->y + 18, !off, 0);
+    swatch(l->dc, s, p, b->x + 46, b->y + 78, 30, 4);
+    player_name(p, nm, 48);
+    fmt_int(final_score(p), v, 24);
+    float o = out_time(p), x = b->x + 90, w = b->w - 106;
+    if (o >= 0) { wchar_t t[24]; fmt_time(o, t, 24); _snwprintf(out, 40, narrow ? L"Out %s" : L"Defeated at %s", t); }
+    const wchar_t *age = s_ns ? AGEFULL[age_of(s_samp[s_ns - 1].v[p][V_AGES])] : L"";
+    UINT left = DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, right = DT_RIGHT | DT_SINGLELINE | DT_VCENTER;
+    if (narrow) {
+        look_text(l, (Ink){ f_name, ink }, (Place){ x, b->y + 10, w, 32 }, left, nm);
+        look_text(l, (Ink){ f_small, ink }, (Place){ x, b->y + 42, w, 26 }, left, age);
+        look_text(l, (Ink){ f_name, ink }, (Place){ x, b->y + 70, w, 30 }, left, v);
+        look_text(l, (Ink){ f_small, ink }, (Place){ x + 60, b->y + 72, w - 60, 26 }, right, out);
+    } else {
+        look_text(l, (Ink){ f_name, ink }, (Place){ x, b->y + 18, w - 180, 36 }, left, nm);
+        look_text(l, (Ink){ f_small, ink }, (Place){ x, b->y + 60, w - 220, 28 }, left, age);
+        look_text(l, (Ink){ f_big, ink }, (Place){ x + w - 180, b->y + 16, 180, 40 }, right, v);
+        look_text(l, (Ink){ f_small, ink }, (Place){ x + w - 240, b->y + 60, 240, 28 }, right, out);
+    }
+}
+static void paint_header(const Look *l)
+{
+    float s = l->s;
+    HFONT f_title = look_font(62 * s, 1, 1), f_small = look_font(24 * s, 0, 0);
+    wchar_t line[160], tm[24], me[48];
+    look_stone(l, (Place){ 0, 0, LW, 108 });
+    look_fill(l, (Place){ 0, 0, LW, 2 }, LOOK_EDGE_HI, 0);
+    look_trim(l, 0, 108, LW);
+    look_text(l, (Ink){ f_title, LOOK_INK }, (Place){ 64, 10, 1500, 88 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Match report");
+    fmt_time(s_ns ? s_samp[s_ns - 1].t : 0, tm, 24);
+    int res = result();
+    player_name(s_me, me, 48);
+    if (res) look_text(l, (Ink){ f_title, res > 0 ? LOOK_INK : LOOK_RED }, (Place){ LW - 64 - 900, 10, 900, 88 }, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, res > 0 ? L"Victory" : L"Defeat");
+    _snwprintf(line, 160, L"%d player%s, %s%s%s", s_np, s_np == 1 ? L"" : L"s", tm, res ? L". " : L"", res ? me : L"");
+    if (res) wcsncat(line, res > 0 ? L" won the match" : L" lost the match", 159 - wcslen(line));
+    look_text(l, (Ink){ f_small, LOOK_INK }, (Place){ 470, 26, 1100, 64 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, line);
+    DeleteObject(f_title); DeleteObject(f_small);
+}
+
 static void render(void)
 {
     double t0 = ee_now();
-    load_fonts();
     int ss = LW * LHh * s_k * s_k * 4 <= 16.0e6f ? 2 : 1;      /* drawn at twice the size, or as is on very large screens */
     float s = s_k * ss;
     int W2 = (int)(LW * s + 0.5f), H2 = (int)(LHh * s + 0.5f), w = W2 / ss, h = H2 / ss;
     Canvas cv;
-    if (!canvas_open(&cv, W2, H2, 0)) { ee_log("match report: no memory for the picture (%dx%d)", W2, H2); return; }
+    if (!canvas_open(&cv, W2, H2, LOOK_PARCHMENT)) { ee_log("match report: no memory for the picture (%dx%d)", W2, H2); return; }
     HDC dc = cv.dc;
     DWORD *px = cv.px;
-    for (int y = 0; y < H2; y++) {                        /* the night sky: darker at the top */
-        float g = (float)y / H2;
-        DWORD c = (DWORD)(7 + 9 * g) << 16 | (DWORD)(13 + 14 * g) << 8 | (DWORD)(24 + 22 * g);
-        DWORD *row = px + (size_t)y * W2;
-        for (int x = 0; x < W2; x++) row[x] = c;
-    }
-    SetBkMode(dc, TRANSPARENT);
-    HFONT f_title = mkfont(62 * s, 0, F_TITLE), f_res = mkfont(46 * s, 0, F_TITLE), f_sub = mkfont(22 * s, 0, F_LABEL),
-          f_head = mkfont(22 * s, 0, F_LABEL), f_name = mkfont(26 * s, 1, F_UI), f_civ = mkfont(19 * s, 0, F_UI),
-          f_big = mkfont(30 * s, 1, F_UI), f_tag = mkfont(16 * s, 0, F_UI), f_ax = mkfont(17 * s, 0, F_UI), f_lab = mkfont(18 * s, 2, F_UI),
-          f_labb = mkfont(19 * s, 1, F_UI), f_seg = mkfont(16 * s, 1, F_UI), f_chip = mkfont(17 * s, 0, F_UI), f_chipb = mkfont(17 * s, 1, F_UI),
-          f_tab = mkfont(21 * s, 0, F_UI), f_tabb = mkfont(21 * s, 1, F_UI), f_btn = mkfont(24 * s, 1, F_UI), f_hint = mkfont(18 * s, 0, F_UI),
-          f_small = mkfont(22 * s, 0, F_UI);
-    HGDIOBJ of = SelectObject(dc, f_title);
-    /* header: the title, the match, the result */
-    txt(dc, s, f_title, C(0xf0c16a), 80, 42, 1500, 80, DT_LEFT | DT_SINGLELINE, L"MATCH REPORT", 10);
-    wchar_t sub[160], tm[24];
-    fmt_time(s_ns ? s_samp[s_ns - 1].t : 0, tm, 24);
-    _snwprintf(sub, 160, L"%d PLAYER%s  \x00b7  %s", s_np, s_np == 1 ? L"" : L"S", tm);
-    txt(dc, s, f_sub, C(0x7d8ea6), 82, 124, 1500, 32, DT_LEFT | DT_SINGLELINE, sub, 6);
-    int res = result();
-    if (res) {
-        wchar_t me[48], line[96];
-        player_name(s_me, me, 48);
-        txt(dc, s, f_res, C(0xf3c96f), LW - 80 - 900, 56, 900, 60, DT_RIGHT | DT_SINGLELINE, res > 0 ? L"VICTORY" : L"DEFEAT", 14);
-        _snwprintf(line, 96, res > 0 ? L"%s won the match" : L"%s lost the match", me);
-        txt(dc, s, f_small, C(0xa9b8cc), LW - 80 - 900, 122, 900, 32, DT_RIGHT | DT_SINGLELINE, line, 0);
-    }
-    {   /* the line under the header: the colours of the ages */
-        int n = 64;
-        for (int i = 0; i < n; i++) {
-            float f = (float)i / (n - 1), a = 1 + f * 13;
-            int i0 = (int)a, i1 = i0 < 14 ? i0 + 1 : 14;
-            float u = a - i0;
-            DWORD c0 = AGECOL[i0], c1 = AGECOL[i1];
-            int r = (int)((c0 >> 16 & 255) * (1 - u) + (c1 >> 16 & 255) * u), g = (int)((c0 >> 8 & 255) * (1 - u) + (c1 >> 8 & 255) * u),
-                bl = (int)((c0 & 255) * (1 - u) + (c1 & 255) * u);
-            fill(dc, s, 80 + i * (LW - 160) / n, 166, (LW - 160) / n + 1, 3, RGB(r, g, bl));
-        }
-    }
-    /* the players */
-    for (int p = 1; p < NP; p++) {
-        if (!(s_present >> p & 1)) continue;
-        const Box *b = &s_card[p];
-        int off = s_off >> p & 1;
-        ui_box(dc, s, b->x, b->y, b->w, b->h, 12, C(0x0c1628), p == s_me ? C(0x5dc8d2) : C(0x22384f), (int)((p == s_me ? 2 : 1) * s));
-        int narrow = b->w < 430;                          /* many players: name above, age and score below */
-        float cbx = narrow ? b->x + 16 : b->x + 22, nx = narrow ? b->x + 56 : b->x + 128;
-        ui_box(dc, s, cbx, b->y + 43, 26, 26, 6, off ? C(0x0c1729) : C(0x1c4a6e), C(0x5dc8d2), (int)(2 * s));
-        if (!off) {
-            HPEN tp = CreatePen(PS_SOLID, (int)(3 * s), C(0xffffff));
-            HGDIOBJ op = SelectObject(dc, tp);
-            POINT tk[3] = { { (LONG)((cbx + 6) * s), (LONG)((b->y + 56) * s) }, { (LONG)((cbx + 11) * s), (LONG)((b->y + 61) * s) },
-                            { (LONG)((cbx + 20) * s), (LONG)((b->y + 50) * s) } };
-            Polyline(dc, tk, 3);
-            SelectObject(dc, op); DeleteObject(tp);
-        }
-        wchar_t nm[48], v[24], l[40];
-        player_name(p, nm, 48);
-        fmt_int(final_score(p), v, 24);
-        float o = out_time(p);
-        if (o >= 0) { wchar_t t2[24]; fmt_time(o, t2, 24); _snwprintf(l, 40, narrow ? L"OUT %s" : L"DEFEATED %s", t2); } else wcscpy(l, L"SCORE");
-        const wchar_t *age = s_ns ? AGEFULL[age_of(s_samp[s_ns - 1].v[p][V_AGES])] : L"";
-        if (narrow) {
-            swatch(dc, s, p, nx, b->y + 26, 36, p == s_me ? 5 : 4);
-            txt(dc, s, f_civ, C(0x7d8ea6), nx + 44, b->y + 13, b->w - (nx - b->x) - 58, 26, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, age, 0);
-            txt(dc, s, f_lab, off ? C(0x7d8ea6) : C(0xe2e8f2), nx, b->y + 40, b->w - (nx - b->x) - 12, 30, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm, 0);
-            txt(dc, s, f_labb, off ? C(0x7d8ea6) : C(0xe2e8f2), nx, b->y + 74, 140, 28, DT_LEFT | DT_SINGLELINE, v, 0);
-            txt(dc, s, f_tag, C(0x7d8ea6), nx + 100, b->y + 77, b->w - (nx - b->x) - 112, 24, DT_RIGHT | DT_SINGLELINE, l, 1);
-        } else {
-            swatch(dc, s, p, b->x + 66, b->y + 56, 44, p == s_me ? 5 : 4);
-            txt(dc, s, f_name, off ? C(0x7d8ea6) : C(0xe2e8f2), nx, b->y + 20, b->w - 330, 36, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm, 0);
-            txt(dc, s, f_civ, C(0x7d8ea6), nx, b->y + 60, b->w - 330, 28, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, age, 0);
-            txt(dc, s, f_big, off ? C(0x7d8ea6) : C(0xe2e8f2), b->x + b->w - 200, b->y + 18, 178, 42, DT_RIGHT | DT_SINGLELINE, v, 0);
-            txt(dc, s, f_tag, C(0x7d8ea6), b->x + b->w - 260, b->y + 64, 238, 24, DT_RIGHT | DT_SINGLELINE, l, 2);
-        }
-    }
+    const Look look = canvas_look(&cv, s), *l = &look;
+    look_fill(l, (Place){ 0, 0, LW, LHh }, LOOK_PARCHMENT, 22);
+    HFONT f_head = mkfont(34 * s, 0, F_TITLE), f_name = mkfont(28 * s, 1, F_UI), f_civ = mkfont(21 * s, 0, F_UI), f_big = mkfont(36 * s, 1, F_UI),
+          f_ax = mkfont(19 * s, 0, F_UI), f_lab = mkfont(20 * s, 1, F_UI), f_seg = mkfont(19 * s, 1, F_UI), f_chip = mkfont(19 * s, 0, F_UI),
+          f_chipb = mkfont(19 * s, 1, F_UI), f_tab = mkfont(23 * s, 0, F_UI), f_tabb = mkfont(23 * s, 1, F_UI), f_btn = mkfont(30 * s, 1, F_UI),
+          f_hint = mkfont(19 * s, 0, F_UI);
+    HGDIOBJ of = SelectObject(dc, f_head);
+    paint_header(l);
+    for (int p = 1; p < NP; p++) if (s_present >> p & 1) paint_player(l, p, f_name, f_civ, f_big);
     /* the four cards */
-    static const wchar_t *heads[4] = { L"SCORE", L"AGES", L"MILITARY", L"ECONOMY" };
+    static const wchar_t *heads[4] = { L"Score", L"Ages", L"Military", L"Economy" };
     for (int i = 0; i < 4; i++) {
         const Box *c = &s_cardbox[i];
-        ui_box(dc, s, c->x, c->y, c->w, c->h, 14, C(0x0c1628), C(0x22384f), (int)s);
-        txt(dc, s, f_head, C(0x5dc8d2), c->x + 26, c->y + 24, 400, 30, DT_LEFT | DT_SINGLELINE, heads[i], 6);
+        look_fill(l, (Place){ c->x, c->y, c->w, c->h }, LOOK_PAGE, 12);
+        look_edges(l, (Place){ c->x, c->y, c->w, c->h }, 2, LOOK_RULE, LOOK_RULE);
+        look_text(l, (Ink){ f_head, LOOK_BLUE }, (Place){ c->x + 26, c->y + 14, 400, 44 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, heads[i]);
     }
-    {
-        int f0 = first_full();
-        wchar_t hint[120];
-        if (f0 > 0 && f0 < s_ns) {
-            wchar_t t2[24];
-            fmt_time(s_samp[f0].t, t2, 24);
-            _snwprintf(hint, 120, L"from %s, when the saved game was loaded", t2);
-        } else wcscpy(hint, L"move the mouse over a graph to read the values");
-        txt(dc, s, f_hint, C(0x7d8ea6), s_cardbox[0].x + s_cardbox[0].w - 26 - 900, s_cardbox[0].y + 24, 900, 28, DT_RIGHT | DT_SINGLELINE, hint, 0);
+    int f0 = first_full();
+    wchar_t hint[120] = L"Move the mouse over a graph to read the values";
+    if (f0 > 0 && f0 < s_ns) {
+        wchar_t t2[24];
+        fmt_time(s_samp[f0].t, t2, 24);
+        _snwprintf(hint, 120, L"From %s, when the saved game was loaded", t2);
     }
-    txt(dc, s, f_hint, C(0x7d8ea6), s_cardbox[1].x + s_cardbox[1].w - 26 - 700, s_cardbox[1].y + 24, 700, 28, DT_RIGHT | DT_SINGLELINE,
-        L"when each player reached each age", 0);
+    txt(dc, s, f_hint, C(0x57503c), s_cardbox[0].x + s_cardbox[0].w - 26 - 900, s_cardbox[0].y + 24, 900, 28, DT_RIGHT | DT_SINGLELINE, hint, 0);
+    txt(dc, s, f_hint, C(0x57503c), s_cardbox[1].x + s_cardbox[1].w - 26 - 700, s_cardbox[1].y + 24, 700, 28, DT_RIGHT | DT_SINGLELINE,
+        L"When each player reached each age", 0);
     static const wchar_t *mil[3] = { L"Army size", L"Units killed", L"Units lost" },
                          *eco[7] = { L"All", L"Food", L"Wood", L"Stone", L"Gold", L"Iron", L"Population" };
-    for (int i = 0; i < 3; i++) chip(dc, s, f_chip, f_chipb, &s_mchip[i], s_mil == i, mil[i]);
-    for (int i = 0; i < 7; i++) chip(dc, s, f_chip, f_chipb, &s_echip[i], s_eco == i, eco[i]);
+    for (int i = 0; i < 3; i++) chip(l, f_chip, f_chipb, &s_mchip[i], s_mil == i, mil[i]);
+    for (int i = 0; i < 7; i++) chip(l, f_chip, f_chipb, &s_echip[i], s_eco == i, eco[i]);
     draw_line_chart(dc, s, f_ax, f_lab, 0);
-    draw_ages(dc, s, f_ax, f_lab, f_labb, f_seg);
+    draw_ages(l, &(AgeFonts){ f_ax, f_lab, f_seg });
     draw_line_chart(dc, s, f_ax, f_lab, 2);
     draw_line_chart(dc, s, f_ax, f_lab, 3);
     /* the bottom: this page, the game's own pages, continue */
-    chip(dc, s, f_tab, f_tabb, &s_btn_graphs, 1, L"Graphs");
-    chip(dc, s, f_tab, f_tabb, &s_btn_stats, 0, L"Game statistics");
-    ui_box(dc, s, s_btn_continue.x, s_btn_continue.y, s_btn_continue.w, s_btn_continue.h, 12, C(0x183a5c), C(0xf0c16a), (int)(2 * s));
-    txt(dc, s, f_btn, C(0xfff4d6), s_btn_continue.x, s_btn_continue.y, s_btn_continue.w, s_btn_continue.h, DT_CENTER | DT_SINGLELINE | DT_VCENTER, L"CONTINUE", 0);
+    chip(l, f_tab, f_tabb, &s_btn_graphs, 1, L"Graphs");
+    chip(l, f_tab, f_tabb, &s_btn_stats, 0, L"Game statistics");
+    oval(l, f_btn, &s_btn_continue, L"Continue");
     GdiFlush();
     SelectObject(dc, of);
-    HFONT fs[] = { f_title, f_res, f_sub, f_head, f_name, f_civ, f_big, f_tag, f_ax, f_lab, f_labb, f_seg, f_chip, f_chipb, f_tab, f_tabb, f_btn, f_hint, f_small };
+    HFONT fs[] = { f_head, f_name, f_civ, f_big, f_ax, f_lab, f_seg, f_chip, f_chipb, f_tab, f_tabb, f_btn, f_hint };
     for (size_t i = 0; i < sizeof fs / sizeof fs[0]; i++) DeleteObject(fs[i]);
     DWORD *out = ss == 1 ? px : malloc((size_t)w * h * 4);
     if (out) {
@@ -798,10 +767,12 @@ static void render(void)
 }
 
 /* a small picture drawn with GDI at twice the size on a key colour: the tooltip, the GRAPHS button, the dots */
+static const Canvas *s_paint;           /* the picture that small_tex has open */
 static void small_tex(int w, int h, void (*paint)(HDC, float, int, int), ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv, int *tw, int *th)
 {
     Canvas cv;
     if (!canvas_open(&cv, w * 2, h * 2, KEY)) return;
+    s_paint = &cv;
     paint(cv.dc, 2, w, h);
     canvas_show(&cv, 255, 0, tex, srv, tw, th);
     canvas_close(&cv);
@@ -813,15 +784,16 @@ static void paint_tip(HDC dc, float s, int w, int h)
 {
     float k = s_k;
     HFONT f = mkfont(18 * k * s, 0, F_UI), fb = mkfont(18 * k * s, 1, F_UI), ft = mkfont(16 * k * s, 0, F_UI);
-    ui_box(dc, s, 0, 0, w, h, 10 * k, C(0x080e1a), C(0x4a9aa6), (int)s);
-    static const wchar_t *what[4] = { L"SCORE", L"AGES", L"MILITARY", L"ECONOMY" };
-    static const wchar_t *mil[3] = { L"ARMY SIZE", L"UNITS KILLED", L"UNITS LOST" },
-                         *eco[7] = { L"ALL RESOURCES", L"FOOD", L"WOOD", L"STONE", L"GOLD", L"IRON", L"POPULATION" };
+    Look l = { dc, s_paint->px, s_paint->w, s_paint->h, s };
+    look_raised(&l, (Place){ 0, 0, w, h }, LOOK_DARK, 26);
+    static const wchar_t *what[4] = { L"Score", L"Ages", L"Military", L"Economy" };
+    static const wchar_t *mil[3] = { L"Army size", L"Units killed", L"Units lost" },
+                         *eco[7] = { L"All resources", L"Food", L"Wood", L"Stone", L"Gold", L"Iron", L"Population" };
     wchar_t t[64];
     fmt_time(s_samp[s_tip_i].t, t, 64);
     wcscat(t, L"   ");
     wcscat(t, s_tip_chart == 2 ? mil[s_mil] : s_tip_chart == 3 ? eco[s_eco] : what[s_tip_chart]);
-    txt(dc, s, ft, C(0x7d8ea6), 16 * k, 10 * k, w - 32 * k, 24 * k, DT_LEFT | DT_SINGLELINE, t, 2 * k);
+    txt(dc, s, ft, C(LOOK_SOFT), 16 * k, 10 * k, w - 32 * k, 24 * k, DT_LEFT | DT_SINGLELINE, t, 0);
     struct { int p; float v; } r[NP];
     int n = 0;
     for (int p = 1; p < NP; p++) {
@@ -836,23 +808,24 @@ static void paint_tip(HDC dc, float s, int w, int h)
         swatch(dc, s, r[i].p, 16 * k, y + 13 * k, 30 * k, 3 * k);
         wchar_t nm[48], v[24];
         player_name(r[i].p, nm, 48);
-        txt(dc, s, f, C(0xe2e8f2), 58 * k, y, w - 58 * k - 120 * k, 26 * k, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm, 0);
+        txt(dc, s, f, C(LOOK_LIGHT), 58 * k, y, w - 58 * k - 120 * k, 26 * k, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm, 0);
         fmt_int((int)r[i].v, v, 24);
-        txt(dc, s, fb, C(0xffffff), w - 120 * k, y, 104 * k, 26 * k, DT_RIGHT | DT_SINGLELINE, v, 0);
+        txt(dc, s, fb, C(LOOK_LIGHT), w - 120 * k, y, 104 * k, 26 * k, DT_RIGHT | DT_SINGLELINE, v, 0);
     }
     DeleteObject(f); DeleteObject(fb); DeleteObject(ft);
 }
 static void paint_button(HDC dc, float s, int w, int h)
 {
     HFONT f = mkfont(20 * s_k * s, 1, F_UI);
-    ui_box(dc, s, 0, 0, w, h, 10 * s_k, C(0x183a5c), C(0xf0c16a), (int)(2 * s));
-    txt(dc, s, f, C(0xfff4d6), 0, 0, w, h, DT_CENTER | DT_SINGLELINE | DT_VCENTER, L"MATCH REPORT", 1);
+    Look l = { dc, s_paint->px, s_paint->w, s_paint->h, s };
+    look_oval(&l, (Place){ 0, 0, w, h }, 0);
+    look_text(&l, (Ink){ f, 0xffffff }, (Place){ 0, 0, w, h }, DT_CENTER | DT_SINGLELINE | DT_VCENTER, L"Match report");
     DeleteObject(f);
 }
 static int s_dot;                       /* the dots' size in window pixels */
 static void paint_dots(HDC dc, float s, int w, int h)
 {
-    for (int p = 0; p < NP; p++) ui_box(dc, s, p * s_dot + 1, 1, s_dot - 2, s_dot - 2, s_dot / 2.0f, C(PCOL[p]), C(0x0c1628), (int)(s * s_dot / 6));
+    for (int p = 0; p < NP; p++) ui_box(dc, s, p * s_dot + 1, 1, s_dot - 2, s_dot - 2, s_dot / 2.0f, C(PCOL[p]), C(LOOK_PAGE), (int)(s * s_dot / 6));
 }
 
 /* ------------------------------------------------------------------ the game's statistics open and close */
@@ -949,7 +922,7 @@ void graphs_draw(int W, int H, float cx, float cy)
 #define MIX(v) hsh = (hsh ^ (unsigned)(v)) * 16777619u
     MIX(s_ns); MIX(s_off); MIX(s_mil); MIX(s_eco); MIX(W); MIX(H); MIX(s_present); MIX(s_start_age); MIX(s_fin_have);
     if (!s_tex || hsh != s_hash) { render(); s_hash = hsh; }
-    float bg[4] = { 0.027f, 0.051f, 0.094f, 1.0f };
+    const float bg[4] = { 0.196f, 0.188f, 0.157f, 1.0f };                /* dark stone beside the report on a wide screen */
     RECT full = { 0, 0, W, H };
     quad_draw(NULL, &full, NULL, 1, 1, 4, W, H, bg);
     if (s_srv) {
@@ -974,7 +947,7 @@ void graphs_draw(int W, int H, float cx, float cy)
     if (s_tip_chart < 0) return;
     const Box *b = &s_chart[s_tip_chart];
     float lx = floorf(s_ox + tx(b, s_samp[s_tip_i].t) * k);
-    float lc[4] = { 0.66f, 0.72f, 0.80f, 0.55f };
+    const float lc[4] = { 0.20f, 0.18f, 0.12f, 0.60f };
     for (float y = b->y; y < b->y + b->h; y += 10) {                    /* dashed */
         RECT ln = { (LONG)lx, (LONG)(s_oy + y * k), (LONG)lx + (k >= 0.75f ? 2 : 1), (LONG)(s_oy + (y + 5) * k) };
         quad_draw(NULL, &ln, NULL, 1, 1, 4, W, H, lc);

@@ -25,6 +25,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "d3d11_backend.h"
+#include "look.h"
 #include <math.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -80,21 +81,11 @@ void toast_show(const wchar_t *line1, const wchar_t *line2, double ms)
 /* The notice is a small window of its own above the game's window (a layered, click-through
    window that never takes the focus). The game's multiplayer room is drawn with plain Windows
    drawing over the game's picture, so a notice drawn into the picture would not be seen there. */
-/* 3.9.9: sized to its text, rounded corners, a little smaller */
-static float corner_cover(int x, int y, int w, int h, float r)        /* 0..1: inside the rounded rectangle */
-{
-    float cx = x + 0.5f, cy = y + 0.5f, dx = 0, dy = 0;
-    if (cx < r) dx = r - cx; else if (cx > w - r) dx = cx - (w - r);
-    if (cy < r) dy = r - cy; else if (cy > h - r) dy = cy - (h - r);
-    if (dx <= 0 || dy <= 0) return 1.0f;
-    float d = sqrtf(dx * dx + dy * dy) - r;                           /* < 0 inside */
-    return d <= -0.5f ? 1.0f : d >= 0.5f ? 0.0f : 0.5f - d;
-}
+/* 3.9.9: sized to its text */
 static DWORD *toast_pixels(float k, const wchar_t *l1, const wchar_t *l2, int *pw, int *ph, HDC dc, HBITMAP *pbm)
 {
     int two = l2[0] != 0;
-    HFONT f1 = CreateFontW(-(int)(20 * k), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
-    HFONT f2 = CreateFontW(-(int)(17 * k), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    HFONT f1 = look_font(20 * k, 1, 0), f2 = look_font(17 * k, 0, 0);
     SIZE s1 = { 0, 0 }, s2 = { 0, 0 };
     HGDIOBJ of = SelectObject(dc, f1);
     GetTextExtentPoint32W(dc, l1, (int)wcslen(l1), &s1);
@@ -105,7 +96,7 @@ static DWORD *toast_pixels(float k, const wchar_t *l1, const wchar_t *l2, int *p
     if (tw < (int)(360 * k)) tw = (int)(360 * k);
     if (tw > (int)(1100 * k)) tw = (int)(1100 * k);
     tw &= ~1;
-    int th = (int)((two ? 64 : 40) * k);
+    int th = (int)((two ? 68 : 44) * k);
     BITMAPINFO bi;
     memset(&bi, 0, sizeof bi);
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -115,42 +106,17 @@ static DWORD *toast_pixels(float k, const wchar_t *l1, const wchar_t *l2, int *p
     HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
     if (!bm) { DeleteObject(f1); DeleteObject(f2); return NULL; }
     HGDIOBJ obm = SelectObject(dc, bm);
-    memset(bits, 0, (size_t)tw * th * 4);
-    SetBkMode(dc, TRANSPARENT);
-    /* the two lines in different colours: each drawn into its own channel (red = line 1, green = line 2) */
-    of = SelectObject(dc, f1);
-    SetTextColor(dc, RGB(255, 0, 0));
-    RECT r1 = { (LONG)(14 * k), (LONG)(6 * k), tw - (LONG)(14 * k), (LONG)(two ? 34 * k : th - 6 * k) };
-    DrawTextW(dc, l1, -1, &r1, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-    if (two) {
-        SelectObject(dc, f2);
-        SetTextColor(dc, RGB(0, 255, 0));
-        RECT r2 = { (LONG)(14 * k), (LONG)(33 * k), tw - (LONG)(14 * k), (LONG)(58 * k) };
-        DrawTextW(dc, l2, -1, &r2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-    }
+    Look l = { dc, bits, tw, th, k };
+    float w = tw / k, h = th / k;
+    UINT how = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+    look_raised(&l, (Place){ 0, 0, w, h }, LOOK_DARK, 26);
+    look_text(&l, (Ink){ f1, LOOK_LIGHT }, (Place){ 14, 6, w - 28, two ? 30 : h - 12 }, how, l1);
+    if (two) look_text(&l, (Ink){ f2, LOOK_SOFT }, (Place){ 14, 35, w - 28, 26 }, how, l2);
     GdiFlush();
-    SelectObject(dc, of); DeleteObject(f1); DeleteObject(f2);
+    DeleteObject(f1); DeleteObject(f2);
     SelectObject(dc, obm);                   /* the caller can only delete a bitmap that is in no DC */
     DWORD *px = bits;
-    float rad = 12 * k, e = k >= 0.75f ? 2.0f : 1.0f;
-    for (int y = 0; y < th; y++)
-        for (int x = 0; x < tw; x++) {
-            DWORD c = px[y * tw + x];
-            int a1 = c >> 16 & 255, a2 = c >> 8 & 255;
-            float out = corner_cover(x, y, tw, th, rad);
-            if (out <= 0) { px[y * tw + x] = 0; continue; }
-            /* the edge: inside the outer shape but not the one e pixels in */
-            float in = (x >= e && y >= e && x < tw - e && y < th - e) ? corner_cover((int)(x - e), (int)(y - e), (int)(tw - 2 * e), (int)(th - 2 * e), rad - e) : 0.0f;
-            float edge = 1.0f - in;
-            int R = (int)(10 + (0x5d - 10) * edge), Gc = (int)(20 + (0xc8 - 20) * edge), B = (int)(36 + (0xd2 - 36) * edge);
-            int A = (int)(238 + (245 - 238) * edge);
-            R += (0xff - R) * a1 / 255; Gc += (0xff - Gc) * a1 / 255; B += (0xff - B) * a1 / 255;      /* line 1 white */
-            R += (0xb8 - R) * a2 / 255; Gc += (0xd4 - Gc) * a2 / 255; B += (0xe6 - B) * a2 / 255;      /* line 2 light grey-cyan */
-            A += (255 - A) * (a1 > a2 ? a1 : a2) / 255;
-            A = (int)(A * out);
-            /* premultiplied, as layered windows want it */
-            px[y * tw + x] = (DWORD)A << 24 | (DWORD)(R * A / 255) << 16 | (DWORD)(Gc * A / 255) << 8 | (DWORD)(B * A / 255);
-        }
+    for (int i = 0; i < tw * th; i++) px[i] |= 0xff000000u;
     *pw = tw; *ph = th; *pbm = bm;
     return px;
 }

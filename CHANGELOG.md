@@ -1,5 +1,25 @@
 # Changelog
 
+## EE+ 3.12.0
+
+The original look and feel are back, with EE+'s extras kept.
+
+**Looks like Empire Earth again**
+- Every menu, panel, button and dialog is the game's own art again, twice as sharp. The navy and cyan theme is gone.
+- The panels of a match change with the ages again, as in the original.
+- EE+'s own screens match: the launcher, the F12 panel, match information, the match report, the tech tree and the mode list are stone and parchment in the game's own colours.
+
+**Mouse and camera**
+- The mouse cursor moves the same distance on every screen and at every frame rate, set by the game's own slider alone. At its lowest setting it is now really slow; it used to be far too fast on large screens.
+- The camera looks down as steeply as in the original at every height the original had. Zoomed out further than that it keeps the original's angle.
+
+**Fixed**
+- Drop-down boxes no longer run into each other: their text was enlarged twice. It now has the size of the labels beside it.
+- The minimap is square on wide screens, and a click lands where you click.
+- Match information shows again when a unit is selected, beside the unit's details, at every screen and HUD size.
+- The Civilization Builder's crown no longer stands over the ground, the icons beside the minimap sit in their frames, and the 3D view no longer shows through between the panels.
+- The mode list on the game setup screen has the size and place of the lists around it on ultrawide screens too.
+
 ## EE+ 3.11.0
 
 The first version with changes of its own: the findings of [docs/AUDIT.md](docs/AUDIT.md), worked through.

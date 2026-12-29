@@ -1018,7 +1018,7 @@ Function InstallOne
   !insertmacro Tool "$PLUGINSDIR\pkg\Use ${EEP_FILE_NAME} Renderer.bat"
   !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_NAME} Renderer - classic mode (dgVoodoo).bat"
   !insertmacro Tool "$PLUGINSDIR\pkg\Safe Renderer (fixes crash on map start).bat"
-  !insertmacro Tool "$PLUGINSDIR\pkg\classic"
+  RMDir /r "$INSTDIR\${EEP_TOOLS_DIR}\classic"      ; lists for the navy look, up to 3.11.0
   Call AddApp
   WriteRegStr HKLM "$UnKey" "Comments" "New menus and HUD, widescreen and modern Direct3D 11 graphics for Empire Earth"
   WriteRegDWORD HKLM "$UnKey" "NoHD" "0$R3"

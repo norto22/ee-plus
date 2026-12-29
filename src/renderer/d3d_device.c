@@ -820,7 +820,6 @@ static int ring_map(ID3D11Buffer *buf, UINT *pos, UINT cap, UINT bytes, UINT ali
 /* after Present: both rings restart, so a frame's vertices stay valid until its shadow pass */
 void device_frame_end(void)
 {
-    hud_frame_end();
     G.ring_vb_pos = RING_VB_BYTES;
     G.ring_ib_pos = RING_IB_BYTES;
     shadow_frame_end();
@@ -1005,8 +1004,6 @@ void device_draw(Dev *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, int stri
 /* a new resolution, sample count or device */
 void device_set_mode(void)
 {
-    static int w, h;
-    if (w != G.rt_w || h != G.rt_h) { w = G.rt_w; h = G.rt_h; hud_new_size(); }
     SAFE_RELEASE(g_ps_soft);
     g_ps_soft = shader_ps("ps_soft", g_msaa);                    /* also when it is off now: the settings panel can turn it on */
     device_invalidate_rt();

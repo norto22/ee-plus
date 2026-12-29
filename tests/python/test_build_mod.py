@@ -29,7 +29,7 @@ def layouts(tmp_path, monkeypatch):
         rows = [f'{i}\t{size}\t{typ}\tfield {i}' + ('\tlinked' if typ == 'LINK' else '') for i, (size, typ) in enumerate(fields)]
         (d / (f + 's')).write_text('# made up\n' + '\n'.join(rows) + '\n')
     monkeypatch.setenv('EEP_DATS', str(d))
-    for name in ('SCREEN_W', 'SCREEN_H', 'SQUEEZE', 'FONT_SCALE', 'CIV_SQUEEZE', 'BG_PREFIX', 'EPOCH_HUD'):
+    for name in ('SCREEN_W', 'SCREEN_H', 'SQUEEZE', 'FONT_SCALE', 'BG_PREFIX'):
         monkeypatch.setattr(build_mod, name, getattr(build_mod, name))
     build_mod.set_screen(2560, 1440)
 
@@ -117,7 +117,7 @@ def test_menus_are_squeezed_and_the_world_is_not(tmp_path):
     back = table(tmp_path, 'dbuiback.dat', [])
     forms = table(tmp_path, 'dbuiforms.dat', [record('dbuiforms.dat', 'Some Form', _6=0.0, _7=1.0), record('dbuiforms.dat', 'Scenario Load Screen', _6=0.0, _7=1.0)])
     build_mod.squeeze_ui(back, ctrls, forms)
-    assert [(round(r[14], 4), round(r[15], 4)) for r in ctrls.records()] == [(0.125, 0.875), (0.275, 0.425), (0.0, 1.0), (0.2, 0.4), (0.0, 1.0)]
+    assert [(round(r[14], 4), round(r[15], 4)) for r in ctrls.records()] == [(0.125, 0.875), (0.2, 0.4), (0.0, 1.0), (0.2, 0.4), (0.0, 1.0)]      # the match: layout_hud
     assert [(r[6], r[7]) for r in forms.records()] == [(0.125, 0.875), (0.0, 1.0)]
 
 
@@ -151,41 +151,59 @@ def test_a_larger_hud_gets_its_own_fonts(tmp_path):
     assert [len(r[0]) for r in DB(str(tmp_path / 'dbuifonts.dat')).records()] == [100] * 5
 
 
-def hud(tmp_path):
+SIZES = [(w, h, k) for w, h in ((1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)) for k in (1.0, 1.15, 1.3)]
+
+
+def match(tmp_path):
+    """some pieces of the interface of a match, where a 4:3 screen has them: x and y are shares of it"""
     def b(name, x0, x1, y0, y1):
         return record('dbuiback.dat', name, _2=y0, _3=y1, _4=x0, _5=x1, _6=1.0, _7=1.0)
     back = table(tmp_path, 'dbuiback.dat', [
-        b('SRM Minimap BG Left', 0.83, 0.84, 0.75, 0.9), b('SRM Minimap Bottom BookEnd Left Edge', 0.83, 0.84, 0.9, 1.0), b('SRM Saved Groups End', 0.7, 0.8, 0.9, 0.95),
-        b('SRM Resource Bar', 0.3, 0.7, 0.9, 0.95), b('SRM Top Bar Tileable', 0.0, 1.0, 0.0, 0.05), b('Menu', 0.3, 0.7, 0.9, 0.95)])
+        b('SRM Minimap Top Book End Left Edge', 0.80, 0.84, 0.74, 0.80), b('SRM Unit Info Translucent BG', 0.0, 0.4, 0.75, 0.94), b('SRM Unit Icons Left', 0.0, 0.05, 0.95, 1.0),
+        b('SRM Top Bar Tileable', 0.0, 1.0, 0.0, 0.03), b('Menu', 0.3, 0.7, 0.9, 0.95)])
+    form = build_mod.INGAME_FORM
     ctrls = table(tmp_path, 'dbuicontrols.dat', [
-        control('bottom', build_mod.INGAME_FORM, 0.4, 0.6, 0.9, 1.0), control('top', build_mod.INGAME_FORM, 0.4, 0.6, 0.0, 0.1), control('menu', 5, 0.4, 0.6, 0.9, 1.0)])
+        control('SRMMiniMap*', form, 0.84, 1.0, 0.76, 0.9733), control('SRMSB: Civ Unit Name*', form, 0.05, 0.2, 0.76, 0.8), control('SRMTitle*', form, 0.4, 0.6, 0.0, 0.019),
+        control('SRMSB: World*', form, 0.0, 1.0, 0.03, 0.95, kind=1007), control('SRM Large Civ Builder Alert*', form, 0.912, 0.953, 0.65, 0.72), control('menu', 5, 0.4, 0.6, 0.9, 1.0)])
     return back, ctrls
 
 
-def test_the_hud_grows_from_its_screen_edges(tmp_path):
-    back, ctrls = hud(tmp_path)
-    build_mod.scale_hud(back, ctrls, 1.1)
-    c = [[round(v, 4) for v in r[14:18]] for r in ctrls.records()]
-    assert c == [[0.39, 0.61, 1.0, 0.89], [0.39, 0.61, 0.11, 0.0], [0.4, 0.6, 1.0, 0.9]]
-    by = {DB.s(r[0]): [round(v, 4) for v in r[2:6]] for r in back.records()}
-    assert by['SRM Resource Bar'] == [0.89, 0.945, 0.28, 0.72]
-    assert by['SRM Top Bar Tileable'] == [0.0, 0.055, 0.0, 1.0]
-    assert by['SRM Minimap BG Left'] == [0.74, 0.89, 0.83, 0.84]           # the engine's map has a fixed size: only moved
-    assert by['SRM Saved Groups End'] == [0.89, 0.945, 0.72, 0.831]        # still from the bar to the map
-    assert by['Menu'] == [0.9, 0.95, 0.3, 0.7]
+@pytest.mark.parametrize('w, h, k', SIZES)
+def test_the_interface_of_a_match_keeps_its_shapes_on_a_wide_screen(tmp_path, w, h, k):
+    build_mod.set_screen(w, h)
+    back, ctrls = match(tmp_path)
+    build_mod.layout_hud(back, ctrls, k)
+    at = {DB.s(r[0]): ((r[14] * w, r[15] * w, r[17] * h, r[16] * h) if len(r) > 60 else (r[4] * w, r[5] * w, r[2] * h, r[3] * h)) for t in (ctrls, back) for r in t.records()}
+    x0, x1, y0, y1 = at['SRMMiniMap*']
+    assert x1 == pytest.approx(w) and (x1 - x0) / (y1 - y0) == pytest.approx(0.16 * 4 / 3 / 0.2133, abs=0.001)          # the map is a square
+    post = at['SRM Minimap Top Book End Left Edge']
+    assert w - post[1] == pytest.approx(0.16 * h * 4 / 3) and post[1] == pytest.approx(x0)                              # its frame came along
+    left = at['SRM Unit Icons Left']
+    assert left[0] == 0 and left[1] == pytest.approx(0.05 * h * 4 / 3 * k) and left[3] == pytest.approx(h)
+    assert at['SRM Top Bar Tileable'][:2] == (0, w)
+    title = at['SRMTitle*']
+    assert (title[0] + title[1]) / 2 == pytest.approx(w / 2)
+    assert at['SRMSB: World*'][:2] == (0, w)
+    assert at['SRM Large Civ Builder Alert*'][0] > w                         # no crown over the ground
+    assert at['menu'] == pytest.approx((0.4 * w, 0.6 * w, 0.9 * h, h)) and at['Menu'] == pytest.approx((0.3 * w, 0.7 * w, 0.9 * h, 0.95 * h))
 
 
-def test_the_normal_hud_size_changes_nothing(tmp_path):
-    back, ctrls = hud(tmp_path)
-    before = back.to_bytes(), ctrls.to_bytes()
-    build_mod.scale_hud(back, ctrls, 1.0)
-    assert (back.to_bytes(), ctrls.to_bytes()) == before
+@pytest.mark.parametrize('w, h, k', SIZES)
+def test_unit_details_stand_beside_the_match_information(tmp_path, w, h, k):
+    build_mod.set_screen(w, h)
+    back, ctrls = match(tmp_path)
+    build_mod.layout_hud(back, ctrls, k)
+    info = build_mod.MatchLayout(k).info * w
+    name = next(r for r in ctrls.records() if DB.s(r[0]).startswith('SRMSB: Civ'))
+    panel = next(r for r in back.records() if DB.s(r[0]).startswith('SRM Unit Info'))
+    assert name[14] * w >= info and panel[4] == 0 and panel[5] > name[15]
+    assert info > 0 or (w, k) != (3440, 1.0)                               # the screen of the report has room for both
 
 
 # ---- build_mod: menu backgrounds, the lobby's files
 def test_a_missing_menu_background_stops_the_build(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv('EEP_UNPACKED', str(tmp_path / 'unpacked'))
-    monkeypatch.setitem(sys.modules, 'theme', types.SimpleNamespace(SCREENS={'textures\\main': None, 'button': None}))
+    monkeypatch.setattr(build_mod, 'SCREENS', {'textures\\main'})
     monkeypatch.setitem(sys.modules, 'widescreen', types.SimpleNamespace(widescreen=lambda img: img))
     back = table(tmp_path, 'dbuiback.dat', [record('dbuiback.dat', 'main', _1=DB.mk('Textures\\Main'), _14=600, _15=800, _17=0, _18=3, _19=0, _20=3, _21=4, _22=3)])
     with pytest.raises(SystemExit, match='textures.main'):
@@ -210,15 +228,6 @@ def test_an_unknown_lobby_file_stops_the_build(tmp_path, change):
     with pytest.raises(SystemExit, match='where one is expected'):
         build_mod.write_lobby_cfg(str(tmp_path / 'in.cfg'), str(tmp_path / 'out.cfg'))
     assert not (tmp_path / 'out.cfg').exists()
-
-
-def test_an_unknown_lobby_skin_stops_the_build():
-    keys = ('Scrollbar', 'Back', 'Hilight', '3DFace', '3DShadow', '3DHilight', '3DDarkShadow', 'GrayText', 'ToolTipBack')
-    skin = ''.join(f'\t{k}:\t123456\r\n' for k in keys) + 'Define: LoginTitleColor FFFF55\r\n'
-    new = build_mod.lobby_skin(skin)
-    assert '123456' not in new and 'F0C46C' in new and new.count('\r\n') == 10
-    with pytest.raises(SystemExit):
-        build_mod.lobby_skin(skin.replace('\tGrayText', '\tGreyText'))
 
 
 # ---- the pictures

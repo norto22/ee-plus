@@ -1,17 +1,65 @@
 /*
- * EE+ Renderer - the game's 2D drawing: its message boxes, tooltips and controls in the look of the HUD, the unit panel
- * kept free of the 3D view, and the rings under the selected units.
+ * EE+ Renderer - the game's 2D drawing: where the panels of a match are, the unit panel and the minimap kept free of
+ * the 3D view, and the rings under the selected units.
  */
 #include "device.h"
+#include <stdlib.h>
 
-/* v2.7.1: the engine's own message boxes and tooltips (quit / resign / restart questions, button
-   hints) are drawn as flat parchment rectangles with grey bevelled buttons and black text. They
-   get the in-game HUD's look instead: navy glass, cyan button outlines and light text. The
-   parchment rectangles of the frame are remembered, so the text drawn on them later in the
-   same frame can be lightened (text.c). */
-#define MAX_PARCH 16
-static RECT g_parch[MAX_PARCH];
-static int g_nparch;
+/* ------------------------------------------------------------------ the panels of a match */
+/* Setup's interface tables (build_mod.py layout_hud) say where the panels are, as shares of the screen: read from the
+   files the game itself reads, so this is right for every screen and interface size. A record begins with its name. */
+typedef struct { BYTE *b; long n; } Table;
+static Table table_open(const char *name)
+{
+    Table t = { NULL, 0 };
+    char p[MAX_PATH];
+    snprintf(p, sizeof p, "%s\\Data\\db\\%s", g_dir, name);
+    FILE *f = fopen(p, "rb");
+    if (!f) return t;
+    if (!fseek(f, 0, SEEK_END) && (t.n = ftell(f)) > 0 && t.n < (16 << 20) && (t.b = malloc((size_t)t.n))) {
+        rewind(f);
+        if (fread(t.b, 1, (size_t)t.n, f) != (size_t)t.n) { free(t.b); t.b = NULL; }
+    }
+    fclose(f);
+    return t;
+}
+/* n numbers of the record with this name, from this place in it */
+static int table_floats(const Table *t, const char *name, int at, float *out, int n)
+{
+    size_t l = strlen(name) + 1, end = (size_t)at + (size_t)n * 4;
+    for (long i = 0; t->b && i + (long)end <= t->n; i++) {
+        if (t->b[i] != (BYTE)name[0] || memcmp(t->b + i, name, l)) continue;
+        memcpy(out, t->b + i + at, (size_t)n * 4);
+        for (int k = 0; k < n; k++) if (!(out[k] >= 0 && out[k] <= 1.0001f)) return 0;
+        return 1;
+    }
+    return 0;
+}
+enum { BACK_BOX = 200, CONTROL_BOX = 632 };      /* back: top, bottom, left, right; control: left, right, bottom, top */
+static HudLayout s_layout;
+static int s_layout_read;
+const HudLayout *hud_layout(void)
+{
+    if (s_layout_read) return s_layout_read > 0 ? &s_layout : NULL;
+    s_layout_read = -1;
+    Table back = table_open("dbuiback.dat"), ctrl = table_open("dbuicontrols.dat");
+    float u[4], m[4], c[4], i[4], t[4], b[4];
+    const struct { const Table *in; const char *name; int at; float *to; } boxes[] = {
+        { &back, "SRM Unit Info Translucent BG", BACK_BOX, u }, { &back, "SRM Minimap Top Book End Left Edge", BACK_BOX, m }, { &ctrl, "SRMMiniMap*", CONTROL_BOX, c },
+        { &ctrl, "SRMSB: Civ Unit Name*", CONTROL_BOX, i }, { &ctrl, "SRMTitle*", CONTROL_BOX, t }, { &ctrl, "SRMCiv Selector/Builder*", CONTROL_BOX, b } };
+    size_t found = 0;
+    while (found < 6 && table_floats(boxes[found].in, boxes[found].name, boxes[found].at, boxes[found].to, 4)) found++;
+    if (found == 6 && c[1] > c[0]) {
+        s_layout = (HudLayout){ .unit_top = u[0], .unit_bottom = u[1], .unit_right = u[3], .info_right = i[0],
+                                .map_top = m[0], .map_left = m[2] + (m[3] - m[2]) * 0.523f,      /* the post's solid part, as in the original */
+                                .map_x0 = c[0], .map_x1 = c[1],
+                                .title_left = t[0], .title_right = t[1], .bar_bottom = t[2], .clock_left = b[1] };
+        s_layout_read = 1;
+    }
+    free(back.b); free(ctrl.b);
+    ee_log("panels of a match: %s", s_layout_read > 0 ? "found" : "not found in the interface tables");
+    return s_layout_read > 0 ? &s_layout : NULL;
+}
 
 static int screen_box(const Dev *d, const CVert *v, int nv, RECT *out)
 {
@@ -21,249 +69,59 @@ static int screen_box(const Dev *d, const CVert *v, int nv, RECT *out)
     return nv > 0;
 }
 
-static int in_parch(const RECT *r)
+static int px(float share, int size) { return (int)(share * (float)size + 0.5f); }
+static RECT unit_panel(const HudLayout *l)
 {
-    for (int i = 0; i < g_nparch; i++) {
-        const RECT *p = &g_parch[i];
-        if (r->left >= p->left - 2 && r->right <= p->right + 2 && r->top >= p->top - 2 && r->bottom <= p->bottom + 2) return 1;
-    }
-    return 0;
+    RECT r = { 0, px(l->unit_top, G.rt_h), px(l->unit_right, G.rt_w), px(l->unit_bottom, G.rt_h) };
+    return r;
 }
 
-int ui_on_parchment(const RECT *r) { return cfg.dialog_skin && in_parch(r); }
-
-/* v2.7.2: the engine's own controls outside the dialogs (lists, text fields, sliders, combo
-   boxes, settings panels): black fills become navy, the grey bevels a cyan line with a dark
-   inner line, and the pure-blue selection bar of a list a muted HUD blue */
-#define MAX_FILLS 48
-static RECT g_fill[MAX_FILLS];
-static int g_nfill;
-static struct { RECT r; DWORD col; int horiz, outer, valid; } g_lastline;
-
-static int is_parchment(DWORD rgb)
-{
-    if (rgb == 0xe8d9ba || rgb == 0xe9e2d3) return 1;
-    int R = (int)(rgb >> 16 & 0xff), G_ = (int)(rgb >> 8 & 0xff), B = (int)(rgb & 0xff);
-    return R >= 0xd8 && R <= 0xf5 && G_ >= 0xc8 && G_ <= 0xec && B >= 0xa8 && B <= 0xdc && R >= G_ && G_ >= B;
-}
-
-static void set_col(CVert *v, int nv, DWORD c) { for (int i = 0; i < nv; i++) v[i].diff = c; }
-
-static void control_skin(Dev *d, CVert *v, int nv, DWORD c, const RECT *r)
-{
-    DWORD rgb = c & 0xffffff, a = c >> 24;
-    int w = r->right - r->left, h = r->bottom - r->top;
-    if (rgb == 0 && a >= 0x40) {                                     /* panel / list / field fill */
-        if (w >= (int)d->vp.dwWidth * 9 / 10 && h >= (int)d->vp.dwHeight * 9 / 10) return;   /* fades */
-        if (a == 0x80 && g_nfill < MAX_FILLS) g_fill[g_nfill++] = *r;
-        if (a >= 0xb0 && a < 0xe6) a = 0xe6;                          /* pop-up panels: navy shows through */
-        set_col(v, nv, a << 24 | (a == 0x80 ? 0x0b1830u : 0x0a1424u));   /* more than black did */
-        return;
-    }
-    if (c == 0xffffffffu && nv == 4 && w >= 120 && h >= 12 && h <= 64 && w >= 6 * h) {   /* white row highlight */
-        set_col(v, nv, 0xff1f477eu);                                 /* (Civilization Builder lists) */
-        return;
-    }
-    if (a == 0xff && (rgb == 0x596564 || rgb == 0xb0c2c1)) {         /* bevel: outer line cyan, inner dark */
-        int horiz = h <= 1, vert = w <= 1, outer = 1;
-        if ((horiz || vert) && g_lastline.valid && g_lastline.col == rgb && g_lastline.horiz == horiz && g_lastline.outer) {
-            int off = horiz ? abs(r->top - g_lastline.r.top) : abs(r->left - g_lastline.r.left);
-            if (off == 1) outer = 0;
-        }
-        g_lastline.r = *r; g_lastline.col = rgb; g_lastline.horiz = horiz; g_lastline.outer = outer; g_lastline.valid = 1;
-        set_col(v, nv, outer ? 0xff4aa8b4u : 0xff0d1a30u);
-        return;
-    }
-    if (c == 0xff0000ffu) {                                           /* list selection bar (still blue, so a */
-        int sel = nv == 4 && w >= 120 && h <= 64 && w >= 4 * h;       /* player-colour bar caught by it reads */
-        for (int i = 0; i < g_nfill && !sel; i++) {                  /* the same) */
-            const RECT *f = &g_fill[i];
-            sel = r->left >= f->left - 2 && r->right <= f->right + 2 && r->top >= f->top - 2 && r->bottom <= f->bottom + 2 &&
-                  w * 10 >= (f->right - f->left) * 6;
-        }
-        if (sel) set_col(v, nv, 0xff1f477eu);
-        return;
-    }
-    if (rgb == 0xffffff && a <= 0x40 && (w <= 40 || h <= 40))          /* scroll track */
-        set_col(v, nv, a << 24 | 0x5dc8d2u);
-}
-
-static RECT g_outline;                 /* v2.7.2: a cyan line around a restyled tooltip / message box */
-static int g_want_outline;
-
-static void dialog_skin(Dev *d, CVert *v, int nv)
-{
-    DWORD c = v[0].diff;
-    for (int i = 1; i < nv; i++) if (v[i].diff != c) return;
-    DWORD rgb = c & 0xffffff, a = c >> 24;
-    RECT r;
-    if (is_parchment(rgb) && a >= 0xc0) {                            /* message box / tooltip parchment */
-        if (!screen_box(d, v, nv, &r)) return;
-        if (g_nparch < MAX_PARCH) g_parch[g_nparch++] = r;
-        if (r.right - r.left >= 8 && r.bottom - r.top >= 8) { g_outline = r; g_want_outline = 1; }
-        for (int i = 0; i < nv; i++) {                               /* navy glass, lighter at the top */
-            RECT pr; screen_box(d, &v[i], 1, &pr);
-            v[i].diff = pr.top <= r.top + 1 ? 0xff162640u : 0xff0a1424u;
-        }
-        return;
-    }
-    if (!screen_box(d, v, nv, &r)) return;
-    if (!g_nparch || !in_parch(&r)) { control_skin(d, v, nv, c, &r); return; }
-    if (rgb == 0xffffff && a < 0xff) {                               /* button face (brighter when pointed at) */
-        float k = a <= 0x40 ? 0.0f : (a >= 0xc0 ? 1.0f : (a - 0x40) / 128.0f);
-        DWORD R = (DWORD)(0x16 + (0x2c - 0x16) * k), G_ = (DWORD)(0x2a + (0x4e - 0x2a) * k), B = (DWORD)(0x46 + (0x74 - 0x46) * k);
-        for (int i = 0; i < nv; i++) v[i].diff = 0xf0000000u | R << 16 | G_ << 8 | B;
-    } else if (rgb == 0xb0c2c1) {                                    /* button bevel: light edge */
-        for (int i = 0; i < nv; i++) v[i].diff = 0xff5dc8d2u;
-    } else if (rgb == 0x596564) {                                    /* button bevel: dark edge */
-        for (int i = 0; i < nv; i++) v[i].diff = 0xff3f97a2u;
-    }
-}
-
-/* v2.7.3: the game keeps its 3D view off the HUD by clearing the depth to 0 under two fixed
-   rectangles (the unit panel and the minimap, sized for the original HUD) and does not redraw
-   the unit panel's background and stats in every frame: at high frame rates the 3D view drew
-   over the part of the wider EE+ unit panel outside that rectangle (a box of map or black over
-   the stats). Every HUD panel that covers most of such a rectangle and reaches the bottom of the
-   view is remembered, and from the next frame on its area is protected as well. */
-#define MAX_ZPROT 4
-static struct { RECT r, ext, cand; int have, ncand; } g_zprot[MAX_ZPROT];
-static RECT g_zframe[MAX_ZPROT];
-static int g_nzframe;
-
-static int zprot_slot(const RECT *r)
-{
-    for (int i = 0; i < MAX_ZPROT; i++) if (g_zprot[i].have && EqualRect(&g_zprot[i].r, r)) return i;
-    for (int i = 0; i < MAX_ZPROT; i++)
-        if (!g_zprot[i].have) { memset(&g_zprot[i], 0, sizeof g_zprot[i]); g_zprot[i].r = *r; g_zprot[i].have = 1; return i; }
-    return -1;
-}
-
-/* called for each z=0 depth clear of the game; returns the extra area to protect (or empty) */
+/* The game keeps its 3D view off the unit panel and the minimap by clearing the depth to 0 under two fixed rectangles,
+   and does not draw the unit panel again in every frame: what is outside of them was drawn over. Called for each such
+   clear; the panel's real area is protected with it. */
 int hud_protect_clear(const RECT *r, RECT *ext)
 {
-    if (!cfg.hud_protect) return 0;
-    if (g_nzframe < MAX_ZPROT) g_zframe[g_nzframe++] = *r;
-    int k = zprot_slot(r);
-    if (k < 0 || IsRectEmpty(&g_zprot[k].ext)) return 0;
-    *ext = g_zprot[k].ext;
-    return 1;
+    const HudLayout *l = cfg.hud_protect ? hud_layout() : NULL;
+    if (!l || r->bottom <= G.rt_h / 2 || r->right - r->left < 32) return 0;
+    if (r->left <= 0 && r->right < G.rt_w / 2) *ext = unit_panel(l);
+    else if (r->right >= G.rt_w && r->left > G.rt_w / 2) SetRect(ext, px(l->map_left, G.rt_w), px(l->map_top, G.rt_h), G.rt_w, r->bottom);
+    else return 0;
+    if (ext->bottom > r->bottom) ext->bottom = r->bottom;     /* the view ends there */
+    return ext->right > ext->left && ext->bottom > ext->top;
 }
 
-/* v2.7.3a: only the HUD's own panel background counts: drawn after the 3D view (full-screen
-   viewport, no depth test), opaque, anchored to the same screen edge as the game's rectangle,
-   covering at least three quarters of it, at most 1.6 times as wide, and seen in three frames in
-   a row. (2.7.3 accepted any large picture over the rectangle and could freeze a piece of the map
-   next to the minimap.) */
-static void zprot_loose_check(Dev *d, const CVert *v, int nv)     /* debug: what 2.7.3 would have taken */
-{
-    static int nlog;
-    RECT b;
-    if (nlog >= 40 || !screen_box(d, v, nv, &b)) return;
-    for (int i = 0; i < g_nzframe; i++) {
-        const RECT *p = &g_zframe[i];
-        int pw = p->right - p->left, ph = p->bottom - p->top;
-        if (pw < 32 || ph < 32 || b.bottom < p->bottom - 8 || b.top < p->top - ph / 2 || b.top > p->bottom - 32) continue;
-        if (b.right - b.left > pw * 22 / 10 + 8) continue;
-        RECT o;
-        if (!IntersectRect(&o, &b, p) || (LONGLONG)(o.right - o.left) * (o.bottom - o.top) * 4 < (LONGLONG)pw * ph) continue;
-        int k = zprot_slot(p);
-        RECT c = b;
-        if (c.bottom > p->bottom) c.bottom = p->bottom;
-        if (c.left < 0) c.left = 0;
-        if (c.right > G.rt_w) c.right = G.rt_w;
-        if (k >= 0 && !IsRectEmpty(&g_zprot[k].ext)) { RECT u; UnionRect(&u, &g_zprot[k].ext, &c); if (EqualRect(&u, &g_zprot[k].ext)) continue; }
-        nlog++;
-        ee_log("HUD protection (2.7.3 rule) would take %ld,%ld-%ld,%ld for %ld,%ld-%ld,%ld: col %08lx tex %dx%d vp %lu,%lu %lux%lu ze %lu",
-               b.left, b.top, b.right, b.bottom, p->left, p->top, p->right, p->bottom, v[0].diff, d->tex[0] ? d->tex[0]->w : 0,
-               d->tex[0] ? d->tex[0]->h : 0, d->vp.dwX, d->vp.dwY, d->vp.dwWidth, d->vp.dwHeight, d->rs[D3DRENDERSTATE_ZENABLE]);
-    }
-}
-
-static int g_mi_want;                   /* 3.2: the unit panel's background is this draw: match info after it */
+/* the unit panel's ground is laid tile by tile: is this its last one? Then the match information goes on it. */
+static int g_mi_want;
 static RECT g_mi_rect;
-static void zprot_note(Dev *d, const CVert *v, int nv)
+static void unit_panel_note(Dev *d, const CVert *v, int nv)
 {
-    if (cfg.debug) zprot_loose_check(d, v, nv);
-    if (d->vp.dwX || d->vp.dwY || (int)d->vp.dwWidth != G.rt_w || (int)d->vp.dwHeight != G.rt_h) return;
-    if (d->rs[D3DRENDERSTATE_ZENABLE]) return;
-    for (int i = 0; i < nv; i++) if (v[i].diff != 0xffffffffu) return;
+    int whole_screen = !d->vp.dwX && !d->vp.dwY && (int)d->vp.dwWidth == G.rt_w && (int)d->vp.dwHeight == G.rt_h;
+    if (!whole_screen || d->rs[D3DRENDERSTATE_ZENABLE]) return;
+    const HudLayout *l = hud_layout();
     RECT b;
-    if (!screen_box(d, v, nv, &b)) return;
-    for (int i = 0; i < g_nzframe; i++) {
-        const RECT *p = &g_zframe[i];
-        int pw = p->right - p->left, ph = p->bottom - p->top;
-        if (pw < 32 || ph < 32) continue;
-        if (p->left <= 0) { if (b.left > 1) continue; }
-        else if (p->right >= G.rt_w) { if (b.right < G.rt_w - 2) continue; }
-        else continue;
-        if (b.bottom < p->bottom || b.top < p->top - ph / 2 || b.top > p->top + ph / 4) continue;
-        if (b.right - b.left > pw * 16 / 10 + 8) continue;
-        RECT o;
-        if (!IntersectRect(&o, &b, p)) continue;
-        if ((LONGLONG)(o.right - o.left) * (o.bottom - o.top) * 4 < (LONGLONG)pw * ph * 3) continue;
-        if (p->left <= 0 && b.top > G.rt_h / 2) { g_mi_want = 1; g_mi_rect = b; }
-        int k = zprot_slot(p);
-        if (k < 0) continue;
-        RECT e = b;
-        if (e.bottom > p->bottom) e.bottom = p->bottom;     /* the view ends there */
-        if (e.left < 0) e.left = 0;
-        if (e.right > G.rt_w) e.right = G.rt_w;
-        if (!EqualRect(&e, &g_zprot[k].cand)) { g_zprot[k].cand = e; g_zprot[k].ncand = 1; continue; }
-        if (++g_zprot[k].ncand < 3) continue;
-        RECT u;
-        if (IsRectEmpty(&g_zprot[k].ext)) u = e; else UnionRect(&u, &g_zprot[k].ext, &e);
-        if (!EqualRect(&u, &g_zprot[k].ext)) {
-            g_zprot[k].ext = u;
-            ee_log("HUD protection: %ld,%ld-%ld,%ld grows to %ld,%ld-%ld,%ld (panel %ld,%ld-%ld,%ld, texture %dx%d)", p->left, p->top,
-                   p->right, p->bottom, u.left, u.top, u.right, u.bottom, b.left, b.top, b.right, b.bottom,
-                   d->tex[0] ? d->tex[0]->w : 0, d->tex[0] ? d->tex[0]->h : 0);
-        }
-    }
-}
-
-/* four 1-pixel bars on the inside edge of r, drawn as pre-transformed vertices */
-static void draw_outline(Dev *d, const RECT *r)
-{
-    struct { float x, y, z, w; DWORD c; } q[24];
-    float L = (float)r->left, T = (float)r->top, R = (float)r->right, B = (float)r->bottom;
-    float bars[4][4] = { { L, T, R, T + 1 }, { L, B - 1, R, B }, { L, T + 1, L + 1, B - 1 }, { R - 1, T + 1, R, B - 1 } };
-    for (int i = 0; i < 4; i++) {
-        float x0 = bars[i][0], y0 = bars[i][1], x1 = bars[i][2], y1 = bars[i][3];
-        float pts[6][2] = { { x0, y0 }, { x1, y0 }, { x0, y1 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
-        for (int k = 0; k < 6; k++) { q[i * 6 + k].x = pts[k][0]; q[i * 6 + k].y = pts[k][1]; q[i * 6 + k].z = 0; q[i * 6 + k].w = 1; q[i * 6 + k].c = 0xff4aa8b4u; }
-    }
-    device_draw(d, D3DPT_TRIANGLELIST, D3DFVF_XYZRHW | D3DFVF_DIFFUSE, (const BYTE *)q, (int)sizeof q[0], 24, NULL, 0);
+    if (!l || !screen_box(d, v, nv, &b)) return;
+    RECT p = unit_panel(l);
+    int inside = b.left >= -2 && b.top >= p.top - 2, last_tile = abs(b.right - p.right) <= 2 && abs(b.bottom - p.bottom) <= 2;
+    if (!inside || !last_tile) return;
+    g_mi_want = 1;
+    g_mi_rect = p;
 }
 
 int hud_vertices(Dev *d, CVert *v, int nv)
 {
-    if (cfg.dialog_skin && !d->tex[0]) dialog_skin(d, v, nv);
-    if (g_nzframe && d->tex[0]) zprot_note(d, v, nv);
     RECT b;
+    if (!d->tex[0]) {
+        int full = screen_box(d, v, nv, &b) && b.right - b.left >= (int)d->vp.dwWidth * 9 / 10 && b.bottom - b.top >= (int)d->vp.dwHeight * 9 / 10;
+        if (!full) popup_solid(v, nv, &b);                                /* not the fades between the screens */
+    } else unit_panel_note(d, v, nv);
     return !(cfg.hud_skip_test && d->tex[0] && G.frames % 6 >= 2 && screen_box(d, v, nv, &b) && b.left <= 0 && b.right >= 500 &&
              b.top > 900 && b.bottom >= G.rt_h - 100 && b.top < G.rt_h - 120);
 }
 
 void hud_after_draw(Dev *d)
 {
-    if (g_want_outline) { g_want_outline = 0; draw_outline(d, &g_outline); }
+    (void)d;
     if (g_mi_want) { g_mi_want = 0; mi_draw_in_panel(&g_mi_rect); }
-}
-
-/* the areas above were found at the old size (there are only so many slots) */
-void hud_new_size(void)
-{
-    memset(g_zprot, 0, sizeof g_zprot);
-    g_nzframe = 0;
-}
-
-void hud_frame_end(void)
-{
-    g_nzframe = 0;
-    g_nparch = 0;
-    g_nfill = 0;
-    g_lastline.valid = 0;
 }
 
 /* ------------------------------------------------------------------ selection rings */

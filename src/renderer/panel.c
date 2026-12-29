@@ -17,13 +17,9 @@
 #include <stdlib.h>
 
 /* ------------------------------------------------------------------ settings rows */
-enum { P_FPS, P_COUNTER, P_VSYNC, P_PRESET, P_AA, P_SHADOWS, P_AO, P_WORLD, P_WATER, P_WEATHER, P_ROWS };
+enum { P_PRESET, P_AA, P_SHADOWS, P_AO, P_WORLD, P_WATER, P_WEATHER, P_FPS, P_VSYNC, P_COUNTER, P_ROWS };   /* the first seven on the left */
 typedef struct { const wchar_t *label; int n; const wchar_t *opt[6]; const wchar_t *hint; } PRow;
 static const PRow rows[P_ROWS] = {
-    { L"Frame rate limit", 6, { L"60", L"120", L"144", L"165", L"240", L"No limit" },
-      L"The highest frame rate the game runs at. A limit at or below your monitor's rate keeps the game smooth, cooler and quieter." },
-    { L"Frame rate counter", 2, { L"Off", L"On" }, L"Shows the frame rate in the top-left corner while you play." },
-    { L"Vertical sync", 2, { L"Off", L"On" }, L"Waits for each refresh of the monitor: no tearing, and never faster than the monitor." },
     { L"Quality preset", 4, { L"Low", L"Medium", L"High", L"Ultra" },
       L"Low for older PCs, Medium without the costly extras, High is the normal " EEP_W(EEP_NAME) L" look, Ultra adds 8x anti-aliasing and sharper shadows." },
     { L"Anti-aliasing", 4, { L"Off", L"2x", L"4x", L"8x" }, L"Smooths the stair-stepped edges of units, buildings, walls and trees." },
@@ -34,6 +30,10 @@ static const PRow rows[P_ROWS] = {
     { L"Water", 2, { L"Classic", L"Enhanced" }, L"Enhanced: moving waves, reflections, sun glints and foam along the shore." },
     { L"Weather", 4, { L"Off", L"Auto", L"Snow", L"Rain" },
       L"Auto: snow on winter maps and a rain shower now and then on grass maps. Snow or Rain: always, on every map." },
+    { L"Frame rate limit", 6, { L"60", L"120", L"144", L"165", L"240", L"None" },
+      L"The highest frame rate the game runs at. A limit at or below your monitor's rate keeps the game smooth, cooler and quieter." },
+    { L"Vertical sync", 2, { L"Off", L"On" }, L"Waits for each refresh of the monitor: no tearing, and never faster than the monitor." },
+    { L"Frame rate counter", 2, { L"Off", L"On" }, L"Shows the frame rate in the top-left corner while you play." },
 };
 static const int fps_vals[6] = { 60, 120, 144, 165, 240, 0 };
 static const int presets[4][6] = { { 0, 0, 0, 0, 0, 0 }, { 1, 1, 0, 1, 1, 1 }, { 2, 1, 1, 1, 1, 1 }, { 3, 2, 1, 1, 1, 1 } };
@@ -77,7 +77,8 @@ static volatile LONG s_open;            /* the panel is shown (DirectInput gives
 static volatile double s_block_until;   /* input stays away from the game a moment after closing */
 static int s_changed, s_rebuild;
 static int s_focus = 0;                 /* the row the arrow keys work on */
-static int s_hover_row = -1, s_hover_opt = -1, s_hover_done;
+static int s_keys;                      /* the arrow keys were used: show which row that is */
+static int s_hover_row = -1, s_hover_opt = -1, s_hover_btn;          /* s_hover_btn: 1 Restore defaults, 2 Close */
 static float s_cx, s_cy;                /* the panel's cursor, in window pixels */
 static POINT s_last_sys;
 HWND g_panel_hwnd;                      /* the game's window (client coordinates for the cursor) */
@@ -522,7 +523,7 @@ static void choose(int r, int o)
         for (int k = 0; k < NCHIP; k++) s_chip[k] = o > 0;
         s_preset_base = o;
     }
-    else if (r >= P_AA) detect_preset();
+    else detect_preset();
     apply_to_cfg();
 }
 
@@ -540,52 +541,60 @@ void panel_apply_pending(void)
            cfg.msaa, cfg.shadows, cfg.shadow_map, cfg.ao, cfg.post, cfg.water);
 }
 
-/* ------------------------------------------------------------------ layout (logical pixels at 1440p) */
-#define PW 960
-#define PH 824
+/* ------------------------------------------------------------------ layout (logical pixels at 1080p) */
+#define PW 1100
+#define PH 860
+#define COLW 490
 #define ROW0 104
-#define ROWH 50
-#define PILLX 345
+#define ROWH 76
+#define LIVING_Y 344
+#define HELP_Y 700
 static float s_k = 1;                   /* window pixels per logical pixel */
 static int s_px, s_py;                  /* the panel's top-left corner in window pixels */
+static int in_place(Place p, float x, float y) { return x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h; }
 
-static void pill_rect(int r, int i, float *x, float *y, float *w, float *h)
+static Place row_place(int r)           /* the label and its buttons */
 {
-    float gap = 8, total = PW - 40 - PILLX;
-    *w = (total - gap * (rows[r].n - 1)) / rows[r].n;
-    *x = PILLX + i * (*w + gap); *y = ROW0 + r * ROWH + 7; *h = 36;
+    int right = r > P_WEATHER;
+    return (Place){ right ? 570 : 40, (float)(ROW0 + (right ? r - P_FPS : r) * ROWH), COLW, ROWH };
 }
-#define CHIPY (ROW0 + P_ROWS * ROWH + 40)      /* the switches, under their heading */
-static void chip_rect(int k, float *x, float *y, float *w, float *h)
+static Place pill_place(int r, int i)
 {
-    float gap = 8;
-    *w = (PW - 80 - gap * (NCHIP - 1)) / NCHIP;
-    *x = 40 + k * (*w + gap); *y = CHIPY; *h = 38;
+    Place p = row_place(r);
+    float gap = 6, w = (COLW - gap * (rows[r].n - 1)) / rows[r].n;
+    return (Place){ p.x + i * (w + gap), p.y + 24, w, 44 };
 }
-#define DONE_X (PW - 40 - 170)
-#define DONE_Y (PH - 76)
-#define DONE_W 170
-#define DONE_H 46
+static Place chip_place(int k) { return (Place){ k % 2 ? 825 : 570, (float)(LIVING_Y + 40 + k / 2 * 42), 235, 28 }; }
+static Place btn_place(int b) { return (Place){ b == 1 ? 192 : 582, PH - 84, 326, 54 }; }
 
-static void hit(float wx, float wy, int *row, int *opt, int *done)
+static void hit(float wx, float wy, int *row, int *opt, int *btn)
 {
     float x = (wx - s_px) / s_k, y = (wy - s_py) / s_k;
-    *row = *opt = -1; *done = 0;
-    if (x >= DONE_X && x < DONE_X + DONE_W && y >= DONE_Y && y < DONE_Y + DONE_H) { *done = 1; return; }
-    for (int k = 0; k < NCHIP; k++) {
-        float cx, cy, cw, ch;
-        chip_rect(k, &cx, &cy, &cw, &ch);
-        if (x >= cx && x < cx + cw && y >= cy - 4 && y < cy + ch + 4) { *row = P_CHIPS; *opt = k; return; }
-    }
+    *row = *opt = -1; *btn = 0;
+    for (int b = 1; b <= 2; b++) if (in_place(btn_place(b), x, y)) { *btn = b; return; }
+    for (int k = 0; k < NCHIP; k++) if (in_place(chip_place(k), x, y)) { *row = P_CHIPS; *opt = k; return; }
     for (int r = 0; r < P_ROWS; r++) {
-        if (y < ROW0 + r * ROWH || y >= ROW0 + (r + 1) * ROWH || x < 24 || x >= PW - 24) continue;
+        if (!in_place(row_place(r), x, y)) continue;
         *row = r;
-        for (int i = 0; i < rows[r].n; i++) {
-            float px, py, pw, ph;
-            pill_rect(r, i, &px, &py, &pw, &ph);
-            if (x >= px - 4 && x < px + pw + 4 && y >= py - 6 && y < py + ph + 6) *opt = i;
-        }
+        for (int i = 0; i < rows[r].n; i++) if (in_place(pill_place(r, i), x, y)) *opt = i;
     }
+}
+/* as the launcher's Restore defaults, for the settings that are here */
+static void restore_defaults(void)
+{
+    s_epoch = 1.0f; s_bloom = 0.35f; s_haze = 1.0f;
+    for (int k = 0; k < NCHIP; k++) s_chip_k[k] = 1;
+    s_sel[P_FPS] = 5; s_sel[P_VSYNC] = 0; s_sel[P_COUNTER] = 0;
+    choose(P_PRESET, 2);
+}
+static void toggle(void);
+static void click(void)                 /* the panel's own cursor is where the button went down */
+{
+    int r, o, b;
+    hit(s_cx, s_cy, &r, &o, &b);
+    if (b == 1) restore_defaults();
+    else if (b == 2) toggle();
+    else if (r >= 0) { s_focus = r; if (o >= 0) choose(r, o); }
 }
 
 /* ------------------------------------------------------------------ drawing (GDI at 2x, then reduced) */
@@ -594,81 +603,82 @@ static ID3D11ShaderResourceView *s_srv, *s_cur_srv;
 static int s_tw, s_th, s_cw, s_ch;
 static unsigned s_drawn_hash = 1;
 
+static void row_label(int r, wchar_t *lab, int n)
+{
+    if (r == P_PRESET && s_sel[r] < 0)
+        _snwprintf(lab, n, s_preset_base >= 0 ? L"%s: %s, changed" : L"%s: your own", rows[r].label, s_preset_base >= 0 ? preset_names[s_preset_base] : L"");
+    else if (r == P_FPS && s_sel[r] < 0) _snwprintf(lab, n, L"%s: %d", rows[r].label, cfg.fps_limit);
+    else _snwprintf(lab, n, L"%s", rows[r].label);
+}
+static void help_text(wchar_t *help, int n)
+{
+    int pointed = s_hover_row >= 0, row = pointed ? s_hover_row : s_focus, chip = pointed && s_hover_opt >= 0 ? s_hover_opt : s_chip_foc;
+    if (s_hover_btn == 1) _snwprintf(help, n, L"High quality, no frame rate limit, no vertical sync and no counter.");
+    else if (s_hover_btn == 2) _snwprintf(help, n, L"Saves these settings and goes back to the game. F12 and Esc do the same.");
+    else if (!pointed && !s_keys) _snwprintf(help, n, L"Point at a setting to see what it does, or use the arrow keys. F12 or Esc closes this panel.");
+    else if (row == P_CHIPS) _snwprintf(help, n, L"%s", chips[chip].hint);
+    else _snwprintf(help, n, L"%s", rows[row].hint);
+}
+#define ONE_LINE (DT_SINGLELINE | DT_VCENTER)
+static HFONT f_title, f_head, f_lab, f_labb, f_help, f_btn;
+static void panel_fonts(float s)
+{
+    const struct { HFONT *f; float size; int bold, title; } all[] = {
+        { &f_title, 32, 1, 1 }, { &f_head, 22, 1, 1 }, { &f_lab, 17, 0, 0 }, { &f_labb, 17, 1, 0 }, { &f_help, 16, 0, 0 }, { &f_btn, 20, 1, 0 } };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        if (*all[i].f) DeleteObject(*all[i].f);
+        *all[i].f = s > 0 ? look_font(all[i].size * s, all[i].bold, all[i].title) : NULL;
+    }
+}
+static int pointed_at(int r) { return s_hover_row == r || (s_keys && s_focus == r); }
+static void paint_setting(const Look *l, int r)
+{
+    Place p = row_place(r);
+    wchar_t lab[96];
+    row_label(r, lab, 96);
+    look_text(l, (Ink){ f_lab, pointed_at(r) ? LOOK_TITLE : LOOK_LIGHT }, (Place){ p.x, p.y, p.w, 22 }, DT_LEFT | ONE_LINE, lab);
+    for (int i = 0; i < rows[r].n; i++) {
+        int on = s_sel[r] == i, hover = s_hover_row == r && s_hover_opt == i;
+        DWORD ink = look_button(l, pill_place(r, i), on ? LOOK_ON : hover ? LOOK_HOVER : LOOK_NORMAL);
+        look_text(l, (Ink){ on ? f_labb : f_lab, ink }, pill_place(r, i), DT_CENTER | ONE_LINE, rows[r].opt[i]);
+    }
+    if (s_keys && s_focus == r) look_edges(l, (Place){ p.x - 6, p.y + 18, p.w + 12, 56 }, 2, LOOK_TITLE, LOOK_TITLE);
+}
+static void paint_chip(const Look *l, int k)
+{
+    Place c = chip_place(k);
+    int here = pointed_at(P_CHIPS) && (s_hover_row == P_CHIPS ? s_hover_opt : s_chip_foc) == k;
+    look_tick(l, c.x, c.y + 2, s_chip[k], here);
+    look_text(l, (Ink){ f_lab, here ? LOOK_TITLE : LOOK_LIGHT }, (Place){ c.x + 36, c.y, c.w - 36, c.h }, DT_LEFT | ONE_LINE, chips[k].label);
+}
+/* the panel's picture on a canvas of twice its size (tests/c/test_screens.c looks at it) */
+static void paint_panel(const Look *l)
+{
+    static const wchar_t *const name[3] = { L"", L"Restore defaults", L"Close" };
+    const Place header = { 24, 24, PW - 48, 58 };
+    wchar_t help[256] = { 0 };
+    panel_fonts(l->s);
+    look_panel(l, (Place){ 0, 0, PW, PH });
+    look_raised(l, header, LOOK_STONE, 34);
+    look_text(l, (Ink){ f_title, LOOK_INK }, header, DT_CENTER | ONE_LINE, L"Graphics settings");
+    for (int r = 0; r < P_ROWS; r++) paint_setting(l, r);
+    look_text(l, (Ink){ f_head, LOOK_TITLE }, (Place){ 570, LIVING_Y, COLW, 30 }, DT_LEFT | ONE_LINE, L"Living world");
+    for (int k = 0; k < NCHIP; k++) paint_chip(l, k);
+    help_text(help, 255);
+    look_sunk(l, (Place){ 40, HELP_Y, PW - 80, 56 }, LOOK_SUNK, 14);
+    look_text(l, (Ink){ f_help, LOOK_LIGHT }, (Place){ 54, HELP_Y + 6, PW - 108, 46 }, DT_LEFT | DT_WORDBREAK, help);
+    for (int b = 1; b <= 2; b++) {
+        look_oval(l, btn_place(b), s_hover_btn == b);
+        look_text(l, (Ink){ f_btn, 0xffffff }, btn_place(b), DT_CENTER | ONE_LINE, name[b]);
+    }
+    panel_fonts(0);
+}
 static void render_panel(void)
 {
-    int w = (int)(PW * s_k + 0.5f), h = (int)(PH * s_k + 0.5f);
-    float s = s_k * 2;                                   /* drawn at twice the size */
     Canvas cv;
-    if (!canvas_open(&cv, w * 2, h * 2, KEY)) return;
-    HDC dc = cv.dc;
-    HFONT f_title = ui_font(30 * s, 1), f_sub = ui_font(15 * s, 0), f_lab = ui_font(18 * s, 0), f_pill = ui_font(16.5f * s, 0),
-          f_pillb = ui_font(16.5f * s, 1), f_hint = ui_font(15.5f * s, 0), f_btn = ui_font(19 * s, 1);
-    HGDIOBJ of = SelectObject(dc, f_lab);
-    /* the plate */
-    ui_box(dc, s, 0, 0, PW, PH, 18, C(0x0a1424), C(0x2f5a78), (int)(2 * s));
-    for (int i = 0; i < 4; i++) {                        /* the timeline line under the title: gold to cyan */
-        COLORREF c[4] = { C(0xf0c16a), C(0xc9c48a), C(0x8fc8b8), C(0x5dc8d2) };
-        ui_box(dc, s, 40 + i * (PW - 80) / 4.0f, 84, (PW - 80) / 4.0f + 1, 2, 0, c[i], (COLORREF)-1, 0);
-    }
-    ui_text(dc, s, f_title, C(0xf0c16a), 40, 22, 400, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, EEP_W(EEP_NAME_CAPS));
-    ui_text(dc, s, f_sub, C(0x5dc8d2), 236, 22, 300, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"SETTINGS");
-    ui_text(dc, s, f_sub, C(0x7d8ea6), PW - 440, 22, 400, 44, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, L"F12 or Esc closes  \x00b7  arrow keys work too");
-    for (int r = 0; r < P_ROWS; r++) {
-        float y = ROW0 + r * ROWH;
-        int hov = s_hover_row == r, foc = s_focus == r;
-        if (foc) ui_box(dc, s, 24, y + 4, 4, ROWH - 8, 2, C(0x5dc8d2), (COLORREF)-1, 0);
-        wchar_t lab[96];
-        if (r == P_PRESET && s_sel[r] < 0)
-            _snwprintf(lab, 96, s_preset_base >= 0 ? L"%s \x2014 %s, changed" : L"%s \x2014 custom", rows[r].label,
-                       s_preset_base >= 0 ? preset_names[s_preset_base] : L"");
-        else if (r == P_FPS && s_sel[r] < 0) _snwprintf(lab, 96, L"%s \x2014 %d", rows[r].label, cfg.fps_limit);
-        else _snwprintf(lab, 96, L"%s", rows[r].label);
-        ui_text(dc, s, f_lab, (hov || foc) ? C(0xffffff) : C(0xd5deea), 40, y, PILLX - 48, ROWH, DT_LEFT | DT_SINGLELINE | DT_VCENTER, lab);
-        for (int i = 0; i < rows[r].n; i++) {
-            float x, yy, ww, hh;
-            pill_rect(r, i, &x, &yy, &ww, &hh);
-            int sel = s_sel[r] == i, ph = hov && s_hover_opt == i;
-            ui_box(dc, s, x, yy, ww, hh, 8, sel ? C(0x1c4a6e) : ph ? C(0x13263f) : C(0x0c1729),
-                  sel ? C(0x5dc8d2) : ph ? C(0x4a9aa6) : C(0x2a4560), (int)((sel ? 2 : 1) * s));
-            ui_text(dc, s, sel ? f_pillb : f_pill, sel ? C(0xffffff) : ph ? C(0xe6f4ff) : C(0xa9b8cc), x, yy, ww, hh,
-                DT_CENTER | DT_SINGLELINE | DT_VCENTER, rows[r].opt[i]);
-        }
-    }
-    /* 3.3: the living world */
-    {
-        float y = ROW0 + P_ROWS * ROWH;
-        int foc = s_focus == P_CHIPS;
-        if (foc) ui_box(dc, s, 24, y + 8, 4, 76, 2, C(0x5dc8d2), (COLORREF)-1, 0);
-        ui_box(dc, s, 40, y + 14, PW - 80, 1, 0, C(0x22384f), (COLORREF)-1, 0);
-        ui_text(dc, s, f_sub, C(0x5dc8d2), 40, y + 16, 400, 22, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"LIVING WORLD");
-        for (int k = 0; k < NCHIP; k++) {
-            float x, yy, ww, hh;
-            chip_rect(k, &x, &yy, &ww, &hh);
-            int on = s_chip[k], ph = (s_hover_row == P_CHIPS && s_hover_opt == k) || (foc && s_chip_foc == k && s_hover_row < 0);
-            ui_box(dc, s, x, yy, ww, hh, 8, on ? C(0x1c4a6e) : ph ? C(0x13263f) : C(0x0c1729),
-                  on ? C(0x5dc8d2) : ph ? C(0x4a9aa6) : C(0x2a4560), (int)((on ? 2 : 1) * s));
-            ui_box(dc, s, x + ww - 12, yy + 6, 6, 6, 3, on ? C(0x7cf0a0) : C(0x3a4a5c), (COLORREF)-1, 0);   /* on / off lamp */
-            ui_text(dc, s, f_pill, on ? C(0xffffff) : ph ? C(0xe6f4ff) : C(0x8a9ab0), x, yy, ww, hh,
-                DT_CENTER | DT_SINGLELINE | DT_VCENTER, chips[k].label);
-        }
-    }
-    /* help and the Done button */
-    int hr = s_hover_row >= 0 ? s_hover_row : s_focus;
-    wchar_t chint[256];
-    if (hr == P_CHIPS) {
-        int k = s_hover_row == P_CHIPS && s_hover_opt >= 0 ? s_hover_opt : s_chip_foc;
-        _snwprintf(chint, 256, L"%s  %s", chips[k].hint, s_chip[k] ? L"(On: click to turn off.)" : L"(Off: click to turn on.)");
-    }
-    const wchar_t *hint = s_hover_done ? L"Saves these settings in " EEP_W(EEP_INI) L" and goes back to the game."
-                                       : hr == P_CHIPS ? chint : rows[hr].hint;
-    ui_box(dc, s, 24, PH - 92, DONE_X - 40, 78, 10, C(0x0e1c30), C(0x22384f), (int)s);
-    ui_text(dc, s, f_hint, C(0xb8c7dc), 38, PH - 84, DONE_X - 68, 64, DT_LEFT | DT_WORDBREAK, hint);
-    ui_box(dc, s, DONE_X, DONE_Y, DONE_W, DONE_H, 11, s_hover_done ? C(0x24597f) : C(0x1c4a6e), C(0xf0c16a), (int)(2 * s));
-    ui_text(dc, s, f_btn, C(0xffffff), DONE_X, DONE_Y, DONE_W, DONE_H, DT_CENTER | DT_SINGLELINE | DT_VCENTER, L"Done");
-    GdiFlush();
-    SelectObject(dc, of);
-    HFONT fs[] = { f_title, f_sub, f_lab, f_pill, f_pillb, f_hint, f_btn };
-    for (size_t i = 0; i < sizeof fs / sizeof fs[0]; i++) DeleteObject(fs[i]);
+    if (!canvas_open(&cv, (int)(PW * s_k + 0.5f) * 2, (int)(PH * s_k + 0.5f) * 2, LOOK_DARK)) return;
+    Look l = canvas_look(&cv, s_k * 2);
+    paint_panel(&l);
     canvas_show(&cv, 255, 0, &s_tex, &s_srv, &s_tw, &s_th);
     canvas_close(&cv);
 }
@@ -683,8 +693,8 @@ static void render_cursor(void)
     static const float pts[7][2] = { { 1, 1 }, { 1, 27 }, { 7.5f, 21 }, { 12, 31 }, { 16.5f, 29 }, { 12.2f, 19.5f }, { 21, 19.5f } };
     POINT p[7];
     for (int i = 0; i < 7; i++) { p[i].x = (LONG)(pts[i][0] * s); p[i].y = (LONG)(pts[i][1] * s); }
-    HPEN pen = CreatePen(PS_SOLID, (int)(2 * s), RGB(10, 20, 36));
-    HBRUSH br = CreateSolidBrush(RGB(240, 248, 255));
+    HPEN pen = CreatePen(PS_SOLID, (int)(2 * s), look_ref(LOOK_LINE));
+    HBRUSH br = CreateSolidBrush(look_ref(LOOK_LIGHT));
     HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
     Polygon(dc, p, 7);
     SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(pen); DeleteObject(br);
@@ -707,7 +717,7 @@ static void open_panel(void)
 {
     sync_from_cfg();
     s_changed = 0;
-    s_hover_row = s_hover_opt = -1; s_hover_done = 0;
+    s_hover_row = s_hover_opt = -1; s_hover_btn = 0; s_keys = 0;
     s_cx = G.sc_w * 0.5f; s_cy = G.sc_h * 0.5f;
     if (g_panel_hwnd) {
         POINT c;
@@ -738,6 +748,7 @@ static void toggle(void)
 
 static void key(int sc)
 {
+    if (sc != DIK_F12) s_keys = 1;
     switch (sc) {
     case DIK_F12: toggle(); break;
     case DIK_ESCAPE: if (s_open) toggle(); break;
@@ -787,10 +798,7 @@ void panel_poll(void)
         if (v == 0x1000) {
             if (s_open && ee_now() - s_last_click > 120.0) {
                 s_last_click = ee_now();
-                int r, o, d;
-                hit(s_cx, s_cy, &r, &o, &d);
-                if (d) toggle();
-                else if (r >= 0) { s_focus = r; if (o >= 0) choose(r, o); }
+                click();
             } else if (!s_open && techtree_capture() && ee_now() - s_last_click > 120.0) {
                 s_last_click = ee_now();
                 techtree_click(s_cx, s_cy);
@@ -852,47 +860,46 @@ void panel_poll(void)
 
 int panel_is_open(void) { return s_open; }
 
+static float panel_scale(int W, int H)
+{
+    float k = fmaxf(H / 1080.0f, 0.73f);
+    return fminf(k, fminf((W - 20) / (float)PW, (H - 20) / (float)PH));
+}
+static void draw_cursor(int W, int H)
+{
+    if (!s_cur_tex) render_cursor();
+    if (!s_cur_srv) return;
+    int x = (int)s_cx, y = (int)s_cy;
+    RECT dst = { x - 1, y - 1, x - 1 + s_cw, y - 1 + s_ch };
+    quad_draw(s_cur_srv, &dst, NULL, s_cw, s_ch, 4, W, H, NULL);
+}
 void panel_draw(int W, int H)
 {
     graphs_draw(W, H, s_cx, s_cy);         /* 3.5: the match report (only over the game's statistics) */
     techtree_draw(W, H);                   /* 3.9 */
     if (!s_open) {
-        if (graphs_capture() || techtree_capture()) {
-            if (!s_cur_tex) render_cursor();
-            if (s_cur_srv) {
-                int x = (int)s_cx, y = (int)s_cy;
-                RECT dst = { x - 1, y - 1, x - 1 + s_cw, y - 1 + s_ch };
-                quad_draw(s_cur_srv, &dst, NULL, s_cw, s_ch, 4, W, H, NULL);
-            }
-        }
+        if (graphs_capture() || techtree_capture()) draw_cursor(W, H);
         return;
     }
-    float k = H / 1440.0f;
-    if (k < 0.55f) k = 0.55f;
-    if (PH * k > H - 20) k = (H - 20) / (float)PH;
+    float k = panel_scale(W, H);
     if (k != s_k) { s_k = k; panel_release(); }
     s_px = (W - (int)(PW * k + 0.5f)) / 2; s_py = (H - (int)(PH * k + 0.5f)) / 2;
     int r, o, d;
     hit(s_cx, s_cy, &r, &o, &d);
-    s_hover_row = r; s_hover_opt = o; s_hover_done = d;
+    s_hover_row = r; s_hover_opt = o; s_hover_btn = d;
     unsigned hsh = 2166136261u;
 #define MIX(v) hsh = (hsh ^ (unsigned)(v)) * 16777619u
     for (int i = 0; i < P_ROWS; i++) MIX(s_sel[i] + 7);
     for (int i = 0; i < NCHIP; i++) MIX(s_chip[i] + 11);
     MIX(s_chip_foc);
-    MIX(r + 3); MIX(o + 3); MIX(d); MIX(s_focus); MIX(s_preset_base + 5); MIX(cfg.fps_limit); MIX(W); MIX(H);
+    MIX(r + 3); MIX(o + 3); MIX(d); MIX(s_focus); MIX(s_keys); MIX(s_preset_base + 5); MIX(cfg.fps_limit); MIX(W); MIX(H);
     if (!s_tex || hsh != s_drawn_hash) { render_panel(); s_drawn_hash = hsh; }
-    if (!s_cur_tex) render_cursor();
-    float dim[4] = { 0.0f, 0.02f, 0.06f, 0.45f };       /* the game, darkened behind the panel */
+    const float dim[4] = { 0.0f, 0.0f, 0.0f, 0.40f };       /* the game, darkened behind the panel */
     RECT all = { 0, 0, W, H };
     quad_draw(NULL, &all, NULL, 1, 1, 4, W, H, dim);
     if (s_srv) {
         RECT dst = { s_px, s_py, s_px + s_tw, s_py + s_th };
         quad_draw(s_srv, &dst, NULL, s_tw, s_th, 4, W, H, NULL);
     }
-    if (s_cur_srv) {
-        int x = (int)s_cx, y = (int)s_cy;
-        RECT dst = { x - 1, y - 1, x - 1 + s_cw, y - 1 + s_ch };
-        quad_draw(s_cur_srv, &dst, NULL, s_cw, s_ch, 4, W, H, NULL);
-    }
+    draw_cursor(W, H);
 }

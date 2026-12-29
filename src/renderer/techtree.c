@@ -119,7 +119,7 @@ void techtree_click(float wx, float wy)
 static float S;                                   /* layout pixels -> texture pixels */
 static HFONT font(float px, int bold)
 {
-    return CreateFontW(-(int)(px * S), 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    return CreateFontW(-(int)(px * S), 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, LOOK_FACE);
 }
 static void fillr(HDC dc, float x, float y, float w, float h, COLORREF c)
 {
@@ -127,10 +127,6 @@ static void fillr(HDC dc, float x, float y, float w, float h, COLORREF c)
     HBRUSH b = CreateSolidBrush(c);
     FillRect(dc, &r, b);
     DeleteObject(b);
-}
-static void frame(HDC dc, float x, float y, float w, float h, COLORREF c, float t)
-{
-    fillr(dc, x, y, w, t, c); fillr(dc, x, y + h - t, w, t, c); fillr(dc, x, y, t, h, c); fillr(dc, x + w - t, y, t, h, c);
 }
 static int text(HDC dc, HFONT f, COLORREF c, float x, float y, float w, float h, UINT fl, const wchar_t *s)
 {
@@ -147,10 +143,10 @@ static float text_w(HDC dc, HFONT f, const wchar_t *s)
     return z.cx / S;
 }
 
-static const COLORREF RESCOL[5] = { C(0xe8a25a), C(0xb58a5a), C(0xa9b3bf), C(0xf0c95a), C(0x8fa3b8) };
+static const COLORREF RESCOL[5] = { C(0xa3441c), C(0x7a5a2c), C(0x6a675c), C(0x8a6a08), C(0x4e6472) };
 static const wchar_t *RESL[5] = { L"F", L"W", L"S", L"G", L"I" };
-static const wchar_t *KIND[5] = { L"RESEARCH", L"UNIT", L"", L"BUILDING", L"WONDER" };
-static const COLORREF KINDC[5] = { C(0x5dc8d2), C(0x86f5b0), 0, C(0xd8c49a), C(0xf0c16a) };
+static const wchar_t *KIND[5] = { L"Research", L"Unit", L"", L"Building", L"Wonder" };
+static const COLORREF KINDC[5] = { C(0x3d5c8c), C(0x3f6b34), 0, C(0x7a5a2c), C(0x8f1f16) };   /* on parchment */
 
 typedef struct { int place, n, idx[64]; float h; } Card;
 
@@ -162,25 +158,25 @@ static void render(int W, int H)
     if (!canvas_open(&cv, w, h, 0)) return;
     HDC dc = cv.dc;
     DWORD *px = cv.px;
-    for (int y = 0; y < h; y++) {
-        float g = (float)y / h;
-        DWORD c = (DWORD)(7 + 8 * g) << 16 | (DWORD)(13 + 12 * g) << 8 | (DWORD)(24 + 18 * g);
-        for (int x = 0; x < w; x++) px[(size_t)y * w + x] = c;
-    }
+    Look look = canvas_look(&cv, S), *l = &look;
+    look_dark(l, (Place){ 0, 0, w / S + 1, h / S + 1 });
     SetBkMode(dc, TRANSPARENT);
     float ox = s_ox / S, oy = s_oy / S;           /* the layout's corner in layout pixels (the picture is the whole window) */
-    HFONT f_title = font(56, 1), f_age = font(34, 1), f_nav = font(24, 1), f_hint = font(19, 0), f_card = font(24, 1),
+    HFONT f_title = look_font(60 * S, 1, 1), f_age = look_font(34 * S, 1, 1), f_nav = font(22, 1), f_hint = font(19, 0), f_card = look_font(28 * S, 1, 1),
           f_item = font(20, 1), f_eff = font(17, 0), f_tag = font(13, 1), f_cost = font(18, 1), f_empty = font(22, 0);
     HGDIOBJ of = SelectObject(dc, f_title);
-    text(dc, f_title, C(0xf0c16a), ox + 80, oy + 40, 900, 70, DT_LEFT | DT_SINGLELINE, L"TECH TREE");
+    look_stone(l, (Place){ 0, 0, w / S + 1, oy + 184 });
+    look_fill(l, (Place){ 0, 0, w / S + 1, 2 }, LOOK_EDGE_HI, 0);
+    look_trim(l, 0, oy + 184, w / S + 1);
+    text(dc, f_title, C(LOOK_INK), ox + 80, oy + 22, 900, 76, DT_LEFT | DT_SINGLELINE, L"Tech tree");
     wchar_t an[64], line[160];
     name_of(AGE_LANG[s_age], "", an, 64);
     if (!an[0]) wcscpy(an, AGE[s_age]);
     int mine = g_epoch - 1 == s_age;
-    _snwprintf(line, 160, L"%s%s", an, mine ? L"  \x00b7  your age" : L"");
-    text(dc, f_age, C(0xe2e8f2), ox + 82, oy + 112, 1400, 46, DT_LEFT | DT_SINGLELINE, line);
-    text(dc, f_hint, C(0x7d8ea6), ox + 84, oy + 160, 1600, 30, DT_LEFT | DT_SINGLELINE,
-         L"What this age brings, and where.     Left / Right arrow keys: other ages      Esc: close");
+    _snwprintf(line, 160, L"%s%s", an, mine ? L", your age" : L"");
+    text(dc, f_age, C(LOOK_BLUE), ox + 82, oy + 98, 1400, 46, DT_LEFT | DT_SINGLELINE, line);
+    text(dc, f_hint, C(LOOK_INK), ox + 84, oy + 146, 1600, 30, DT_LEFT | DT_SINGLELINE,
+         L"What this age brings, and where. The left and right arrow keys go to the other ages, Esc closes.");
     /* the arrows and close, top right */
     SetRect(&s_prev, (int)(LW - 80 - 3 * 230 - 40), 52, (int)(LW - 80 - 2 * 230 - 40), 104);
     SetRect(&s_next, (int)(LW - 80 - 2 * 230 - 20), 52, (int)(LW - 80 - 230 - 20), 104);
@@ -189,19 +185,18 @@ static void render(int W, int H)
     wchar_t bl[3][48];
     _snwprintf(bl[0], 48, s_age > 0 ? L"<   %s" : L"", s_age > 0 ? AGE[s_age - 1] : L"");
     _snwprintf(bl[1], 48, s_age < 13 ? L"%s   >" : L"", s_age < 13 ? AGE[s_age + 1] : L"");
-    wcscpy(bl[2], L"CLOSE");
+    wcscpy(bl[2], L"Close");
     for (int i = 0; i < 3; i++) {
         int on = i == 2 || (i == 0 ? s_age > 0 : s_age < 13);
         float x = ox + bt[i]->left, y = oy + bt[i]->top, bw = (float)(bt[i]->right - bt[i]->left), bh = (float)(bt[i]->bottom - bt[i]->top);
-        fillr(dc, x, y, bw, bh, i == 2 ? C(0x1c4a6e) : C(0x0c1729));
-        frame(dc, x, y, bw, bh, on ? C(0x5dc8d2) : C(0x22384f), 2);
-        text(dc, f_nav, on ? C(0xffffff) : C(0x46566c), x, y, bw, bh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, bl[i]);
+        DWORD ink = look_button(l, (Place){ x, y, bw, bh }, on ? LOOK_NORMAL : LOOK_OFF);
+        text(dc, f_nav, C(ink), x, y, bw, bh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, bl[i]);
     }
     {   /* the ages, as a row of marks under the header */
-        float x0 = ox + 80, ww = LW - 160, y = oy + 208;
+        float x0 = ox + 80, ww = LW - 160, y = oy + 214;
         for (int a = 0; a < 14; a++) {
             float x = x0 + a * ww / 14;
-            fillr(dc, x + 2, y, ww / 14 - 4, a == s_age ? 6 : 3, a == s_age ? C(0xf0c16a) : a == g_epoch - 1 ? C(0x5dc8d2) : C(0x22384f));
+            fillr(dc, x + 2, y, ww / 14 - 4, a == s_age ? 6 : 3, a == s_age ? C(LOOK_TITLE) : a == g_epoch - 1 ? C(LOOK_SILVER) : C(LOOK_SUNK));
         }
     }
     /* the cards: one per building, in four columns (each card goes to the shortest column) */
@@ -221,7 +216,7 @@ static void render(int W, int H)
     const int NCOL = 4;
     float colw = (LW - 160 - (NCOL - 1) * 28) / NCOL, coly[4];
     for (int i = 0; i < NCOL; i++) coly[i] = 240;
-    if (!nc) text(dc, f_empty, C(0x7d8ea6), ox + 80, oy + 260, 1600, 40, DT_LEFT | DT_SINGLELINE, L"Nothing new in this age.");
+    if (!nc) text(dc, f_empty, C(LOOK_LIGHT), ox + 80, oy + 260, 1600, 40, DT_LEFT | DT_SINGLELINE, L"Nothing new in this age.");
     for (int ci = 0; ci < nc; ci++) {
         Card *c = &cards[ci];
         int col = 0;
@@ -234,14 +229,13 @@ static void render(int W, int H)
             c->h = room;
         }
         coly[col] += c->h + 24;
-        fillr(dc, x, y, colw, c->h, C(0x0c1628));
-        frame(dc, x, y, colw, c->h, C(0x22384f), 1);
-        fillr(dc, x, y, 4, c->h, C(0x5dc8d2));
+        look_fill(l, (Place){ x, y, colw, c->h }, LOOK_PAGE, 12);
+        look_edges(l, (Place){ x, y, colw, c->h }, 2, LOOK_LINE, LOOK_LINE);
         wchar_t pn[96];
         name_of(tt_place[c->place].lang, tt_place[c->place].en, pn, 96);
         if (tt_place[c->place].obj == 32) wcscpy(pn, L"Built by citizens");
-        text(dc, f_card, C(0xffffff), x + 22, y + 14, colw - 40, 34, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, pn);
-        fillr(dc, x + 22, y + 54, colw - 44, 1, C(0x22384f));
+        text(dc, f_card, C(LOOK_BLUE), x + 22, y + 14, colw - 40, 34, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, pn);
+        fillr(dc, x + 22, y + 54, colw - 44, 1, C(LOOK_RULE));
         for (int j = 0; j < c->n; j++) {
             const TTItem *it = &tt_item[c->idx[j]];
             float iy = y + 64 + j * 50;
@@ -257,17 +251,17 @@ static void render(int W, int H)
                 _snwprintf(v, 16, L"%d", it->cost[r]);
                 float tw = text_w(dc, f_cost, v), lw = text_w(dc, f_tag, RESL[r]);
                 cx -= tw;
-                text(dc, f_cost, C(0xe2e8f2), cx, iy + 2, tw + 2, 24, DT_LEFT | DT_SINGLELINE, v);
+                text(dc, f_cost, C(LOOK_INK), cx, iy + 2, tw + 2, 24, DT_LEFT | DT_SINGLELINE, v);
                 cx -= lw + 4;
                 text(dc, f_tag, RESCOL[r], cx, iy + 6, lw + 2, 20, DT_LEFT | DT_SINGLELINE, RESL[r]);
                 cx -= 14;
             }
             float tagw = text_w(dc, f_tag, KIND[it->kind]) + 14;
-            fillr(dc, x + 22, iy + 5, tagw, 18, C(0x14243a));
+            fillr(dc, x + 22, iy + 5, tagw, 18, C(LOOK_PARCHMENT));
             text(dc, f_tag, KINDC[it->kind], x + 22, iy + 5, tagw, 18, DT_CENTER | DT_VCENTER | DT_SINGLELINE, KIND[it->kind]);
             float nx = x + 22 + tagw + 10;
-            text(dc, f_item, C(0xe2e8f2), nx, iy, cx - nx - 8, 28, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm);
-            if (eff) text(dc, f_eff, C(0x8fa3b8), nx, iy + 25, x + colw - 18 - nx, 24, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, eff);
+            text(dc, f_item, C(LOOK_INK), nx, iy, cx - nx - 8, 28, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm);
+            if (eff) text(dc, f_eff, C(0x57503c), nx, iy + 25, x + colw - 18 - nx, 24, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, eff);
         }
     }
     SelectObject(dc, of);

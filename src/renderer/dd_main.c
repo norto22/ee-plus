@@ -2,7 +2,7 @@
  * EE+ Renderer stage 2 - DirectDraw 7 on Direct3D 11: the DirectDraw object, surfaces, pixel
  * formats, the window and presenting. See d3d11_backend.h for the overview.
  */
-#include "d3d11_backend.h"
+#include "canvas.h"
 #include <mmsystem.h>
 #include <dxgi1_5.h>
 #include <stddef.h>
@@ -537,12 +537,11 @@ static void trace_trigger(void);
 /* scale a game-resolution image onto the window and show it */
 /* 2.8.1: the frame rate in the top-left corner of the screen (drawn on the window's picture only,
    never into the game's own buffers) */
-static ID3D11Texture2D *g_fps_tex;
-static ID3D11ShaderResourceView *g_fps_srv;
-static int g_fps_w, g_fps_h, g_fps_shown = -1;
+static Shown g_fps;
+static int g_fps_shown = -1;
 static double g_fps_value;
 
-static void fps_release(void) { SAFE_RELEASE(g_fps_srv); SAFE_RELEASE(g_fps_tex); g_fps_w = g_fps_h = 0; }
+static void fps_release(void) { SAFE_RELEASE(g_fps.srv); SAFE_RELEASE(g_fps.tex); g_fps.w = g_fps.h = 0; }
 
 static void fps_count(void)
 {
@@ -557,58 +556,18 @@ static void fps_overlay(int W, int H)
 {
     float k = H / 1440.0f;
     if (k < 0.5f) k = 0.5f;
-    int scale = k >= 0.75f ? 2 : 1;           /* the plate's edge width */
-    int tw = (int)(150 * k) & ~1, th = (int)(36 * k);
+    static float shown_k;
     int val = (int)(g_fps_value + 0.5);
-    if (!g_fps_tex || g_fps_w != tw || g_fps_h != th) {
-        SAFE_RELEASE(g_fps_srv); SAFE_RELEASE(g_fps_tex);
-        D3D11_TEXTURE2D_DESC td = { (UINT)tw, (UINT)th, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
-                                    D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-        if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &g_fps_tex))) return;
-        ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)g_fps_tex, NULL, &g_fps_srv);
-        g_fps_w = tw; g_fps_h = th; g_fps_shown = -1;
+    if (!g_fps.tex || val != g_fps_shown || k != shown_k) {
+        wchar_t line[32];
+        _snwprintf(line, 32, L"%d FPS", val);
+        ui_plate(&(Plate){ line, 0, LOOK_INK, k, (int)(124 * k) }, &g_fps);      /* as wide for 60 as for 144 */
+        g_fps_shown = val; shown_k = k;
     }
-    if (val != g_fps_shown) {                 /* draw the number with GDI, then upload it */
-        g_fps_shown = val;
-        BITMAPINFO bi;
-        memset(&bi, 0, sizeof bi);
-        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-        bi.bmiHeader.biWidth = tw; bi.bmiHeader.biHeight = -th;
-        bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-        void *bits = NULL;
-        HDC dc = CreateCompatibleDC(NULL);
-        HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-        if (!bm) { DeleteDC(dc); return; }
-        HGDIOBJ ob = SelectObject(dc, bm);
-        memset(bits, 0, (size_t)tw * th * 4);
-        HFONT f = CreateFontA(-(int)(23 * k), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
-        HGDIOBJ of = SelectObject(dc, f);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(255, 255, 255));
-        char txt[32];
-        snprintf(txt, sizeof txt, "%d FPS", val);
-        RECT r = { 0, 0, tw, th };
-        DrawTextA(dc, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        GdiFlush();
-        SelectObject(dc, of); DeleteObject(f);
-        DWORD *px = bits;
-        for (int y = 0; y < th; y++)
-            for (int x = 0; x < tw; x++) {
-                DWORD c = px[y * tw + x];
-                int a = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100;      /* text coverage */
-                int edge = x < scale || y < scale || x >= tw - scale || y >= th - scale;
-                /* navy plate (alpha 0.72) with a cyan edge, the text in light cyan */
-                int br = edge ? 0x5d : 10, bg = edge ? 0xc8 : 20, bb = edge ? 0xd2 : 36, ba = edge ? 230 : 184;
-                int R = br + (0xe6 - br) * a / 255, Gc = bg + (0xfa - bg) * a / 255, B = bb + (0xff - bb) * a / 255;
-                int A = ba + (255 - ba) * a / 255;
-                px[y * tw + x] = (DWORD)A << 24 | (DWORD)R << 16 | (DWORD)Gc << 8 | (DWORD)B;
-            }
-        ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)g_fps_tex, 0, NULL, bits, (UINT)tw * 4, 0);
-        SelectObject(dc, ob); DeleteObject(bm); DeleteDC(dc);
-    }
+    if (!g_fps.srv) return;
     int x0 = (int)(14 * k), y0 = (int)(52 * k);
-    RECT d = { x0, y0, x0 + tw, y0 + th };
-    quad_draw(g_fps_srv, &d, NULL, tw, th, QUAD_BLEND, W, H, NULL);
+    RECT d = { x0, y0, x0 + g_fps.w, y0 + g_fps.h };
+    quad_draw(g_fps.srv, &d, NULL, g_fps.w, g_fps.h, QUAD_BLEND, W, H, NULL);
 }
 
 /* where the game's w x h picture goes in the W x H window, and how it is drawn there (QUAD_ flags) */
@@ -1518,6 +1477,7 @@ static HRESULT WINAPI s_Flip(IDirectDrawSurface7 *This, IDirectDrawSurface7 *tar
     UNLOCK();
     mi_apply_pending();   /* 3.2: a game-speed button */
     modes_frame();             /* 3.9.8: Regicide */
+    vanilla_frame();
     return DD_OK;
 }
 

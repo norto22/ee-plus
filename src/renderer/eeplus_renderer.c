@@ -34,7 +34,7 @@ static void startup_once(void);
 char g_dir[MAX_PATH];
 eeplus_cfg_t cfg = {
     .backend = 1, .vsync = -1, .scaling = 0, .sharp = 1, .anisotropy = 16, .trilinear = 1, .lod_bias = -0.25f,
-    .sun = 1.0f, .ambient = 1.0f, .specular = 0, .spec_power = 24.0f, .debug = 0, .force32 = 1, .msaa = 4, .a2c = 1, .dialog_skin = 1, .text_light = 1, .hud_protect = 1, .post = 1, .epoch_look = 1.0f, .bloom = 0.35f, .haze = 1.0f, .mist = 1.0f, .weather = -1, .weather_amount = 1.0f, .pixel_light = 1, .highlights = 0.6f, .fps_limit = 0, .fps_counter = 0, .water = 1, .water_amount = 1.0f, .water_reflect = 1.0f, .water_foam = 1.0f,
+    .sun = 1.0f, .ambient = 1.0f, .specular = 0, .spec_power = 24.0f, .debug = 0, .force32 = 1, .msaa = 4, .a2c = 1, .text_light = 1, .hud_protect = 1, .post = 1, .epoch_look = 1.0f, .bloom = 0.35f, .haze = 1.0f, .mist = 1.0f, .weather = -1, .weather_amount = 1.0f, .pixel_light = 1, .highlights = 0.6f, .fps_limit = 0, .fps_counter = 0, .water = 1, .water_amount = 1.0f, .water_reflect = 1.0f, .water_foam = 1.0f,
     .text_mode = 1, .text_contrast = 1.0f, .font_replace = "",
     .shadows = 1, .shadow_strength = 0.5f, .shadow_map = 2048, .shadow_soft = 1, .blob_alpha = 0.35f,
     .sun_fixed = 0, .sun_az = 0, .sun_el = 0, .sun_min_el = 38.0f, .ao = 1, .ao_strength = 0.6f,
@@ -114,7 +114,6 @@ static void load_config(void)
     cfg.fps_counter = GetPrivateProfileIntA("Renderer", "FrameRateCounter", cfg.fps_counter, ini);
     cfg.msaa = GetPrivateProfileIntA("Renderer", "AntiAliasing", cfg.msaa, ini);
     cfg.a2c = GetPrivateProfileIntA("Renderer", "AlphaToCoverage", cfg.a2c, ini);
-    cfg.dialog_skin = GetPrivateProfileIntA("Renderer", "DialogStyle", cfg.dialog_skin, ini);
     cfg.hud_protect = GetPrivateProfileIntA("Renderer", "HudProtect", cfg.hud_protect, ini);
     cfg.hud_skip_test = GetPrivateProfileIntA("Debug", "HudSkipTest", 0, ini);
     cfg.post = GetPrivateProfileIntA("World", "Enabled", cfg.post, ini);
@@ -550,6 +549,7 @@ static void startup_once(void)
     if (done) return;
     done = 1;
     run_launcher();                                 /* it may change the HUD files, hotkeys and settings read below */
+    vanilla_early();
     net_early();   /* 3.5: before the game makes its data-check number */
     net_watch_mode();   /* 3.7: single player, host or join */
     modes_init();   /* 3.9.8: game modes */

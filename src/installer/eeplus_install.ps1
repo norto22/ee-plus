@@ -159,6 +159,22 @@ foreach ($f in $todo) {
     $copied++
     if ($copied % 400 -eq 0) { Say "  copied $copied files..." }
 }
+# 3.12.0: the pictures, fonts and lobby skin of the navy look that this version no longer has: the game's own come back
+$now = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
+foreach ($f in $todo) { [void]$now.Add($f.rel) }
+foreach ($rel in @($manifest)) {
+    if ($now.Contains($rel) -or $rel -notmatch '^(@EEP_DIR@\\(fonts|civ)\\.+|Data\\(WONLobby Resources\\(_LobbySkin\.cfg|Images\\[^\\]+)|Textures\\(uicontrols|ingamebackground_\w+|@EEP_TEX_STEM@\w*)\.sst))$') { continue }
+    $bk = Join-Path $backup "files\$rel"
+    $dst = Join-Path $GameDir $rel
+    if (Test-Path -LiteralPath $bk) { Copy-One $bk $dst; continue }
+    Remove-One $dst; [void]$manifest.Remove($rel)
+    for ($d = Split-Path $rel -Parent; $d; $d = Split-Path $d -Parent) {                          # and the folders that are empty now
+        $full = Join-Path $GameDir $d
+        if (-not (Test-Path -LiteralPath $full) -or @(Get-ChildItem -LiteralPath $full -Force).Count) { break }
+        Remove-Item -LiteralPath $full -Force
+    }
+}
+Write-Lines $manifestPath ($manifest | Sort-Object)
 # @EEP_RENDERER_NAME@: private copy of the original TnL renderer that the new plugin wraps
 $base = Join-Path $GameDir '@EEP_DIR@\@EEP_FILE_PREFIX@tnl_base.dll'
 $tnl = Join-Path $GameDir 'DX7HRTnLDisplay.dll'

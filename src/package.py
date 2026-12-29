@@ -5,7 +5,7 @@ usage: package.py --build <build folder> --data <data folder> --out <package fol
 The build folder holds the renderer and the launcher (make). The data folder holds what the Python tools make
 from your own copy of the game (BUILDING.md has the commands):
   screen/<1920x1080 ...>/<100|115|130>/   build_mod.py, once for each screen and HUD size
-  civ-light/                              build_mod.py with EEP_CIV_LIGHT=1 (2560x1440, 100)
+  art/                                    art.py: the interface of a match in every age, the buttons
   hd/                                     hdtex.py: the Ultra HD textures
   buttons/                                gen_hdicons.py: the sharp button pictures
   rules/dbtechtree.dat                    rules_mod.py
@@ -27,7 +27,7 @@ DB = ('dbuiback.dat', 'dbuicontrols.dat', 'dbuifonts.dat', 'dbuiforms.dat')
 MODES = ('FastStart', 'Nomad', 'Regicide')
 MODE_FILES = ('Common Initial Units.rmv', 'Tourney Common Initial Units.rmv')
 MAIN = 'screen/2560x1440/100'
-CIV = NAMES['EEP_TEX_PREFIX'] + 'civbuilder_back_*.sst'
+CIV = NAMES['EEP_TEX_PREFIX'] + 'civbuilder_back_'
 
 
 class Package:
@@ -61,7 +61,7 @@ def assemble(build, data, out):
     for n in sorted(os.listdir(f'{HERE}/installer')):
         stamp_file(f'{HERE}/installer/{n}', f'{out}/{n}')
 
-    # the programs, their settings file (Windows line ends) and fonts
+    # the programs, their settings file (Windows line ends)
     p.copy(f"{build}/{NAMES['EEP_LAUNCHER_EXE']}", f"files/{NAMES['EEP_LAUNCHER_EXE']}")
     for d in ('files', f'{mod}/repair'):                    # the launcher puts the second one back when the first is gone
         p.copy(f"{build}/{NAMES['EEP_DLL']}", f"{d}/{NAMES['EEP_DLL']}")
@@ -73,7 +73,6 @@ def assemble(build, data, out):
     for path in (ini, f"{out}/{mod}/{NAMES['EEP_DEFAULT_INI']}"):
         with open(path, 'wb') as f:
             f.write(text)
-    p.copy_all(f'{HERE}/renderer/fonts', '*.ttf', f'{mod}/fonts')
 
     # menus and HUD: one set of tables for each size; the pictures are shared (ultrawide has its own backgrounds)
     for sc in SCREENS:
@@ -84,15 +83,8 @@ def assemble(build, data, out):
         p.copy(f'{data}/{MAIN}/Data/db/{f}', f'files/Data/db/{f}')
     p.copy_all(f'{data}/{MAIN}/Data/Textures', '*.sst', 'files/Data/Textures')
     p.copy_all(f'{data}/screen/3440x1440/100/Data/Textures', NAMES['EEP_TEX_WIDE_PREFIX'] + '*.sst', 'files/Data/Textures')
-    lobby = 'Data/WONLobby Resources'
-    p.copy(f'{data}/{MAIN}/{lobby}/_LobbySkin.cfg', f'files/{lobby}/_LobbySkin.cfg')
-    p.copy_all(f'{data}/{MAIN}/{lobby}/Images', '*', f'files/{lobby}/Images')
+    p.copy_all(f'{data}/art', '*.sst', 'files/Data/Textures')
     p.copy(f'{data}/{MAIN}/WONLobby.cfg', 'files/WONLobby.cfg')
-
-    # the Civilization Builder's lists: dark for the EE+ Renderer, light for the game's own renderers
-    p.copy_all(f'{data}/{MAIN}/Data/Textures', CIV, f'{mod}/civ/dark')
-    for d in (f'{mod}/civ/light', 'classic/Data/Textures'):
-        p.copy_all(f'{data}/civ-light/Data/Textures', CIV, d)
 
     p.copy_all(f'{data}/hd', '*.sst', 'files-hd/Data/Textures', unless='files/Data/Textures')
     p.copy_all(f'{data}/buttons', '*' + NAMES['EEP_HD_EXT'], f'{mod}/hd')
@@ -121,7 +113,7 @@ def manifest():
 def family(name):
     """which kind of texture a file or a pattern is: ours, ours for ultrawide, the Civilization Builder's, or none of these"""
     name = os.path.basename(name)
-    return next((p for p in (CIV[:-5], NAMES['EEP_TEX_WIDE_PREFIX'], NAMES['EEP_TEX_PREFIX']) if name.startswith(p)), '')
+    return next((p for p in (CIV, NAMES['EEP_TEX_WIDE_PREFIX'], NAMES['EEP_TEX_PREFIX']) if name.startswith(p)), '')
 
 
 def problems(out, patterns=None):

@@ -293,10 +293,9 @@ static DWORD s_lbl_frame;
 static double s_lbl_t;                                   /* when the label was last drawn */
 static RECT s_lbl, s_lbl_prev;                            /* "Game Unit Limit" and "Ending Age" labels (game pixels) */
 static RECT s_field, s_list, s_rule;                      /* this frame's places (game pixels) */
-static ID3D11Texture2D *s_ftex, *s_rtex, *s_ltex2;
-static ID3D11ShaderResourceView *s_fsrv, *s_rsrv, *s_lsrv2;
-static int s_ftw, s_fth, s_rtw, s_rth, s_ltw2, s_lth2;
-static unsigned s_fh, s_rh, s_lh2;
+static Shown s_field_pic, s_rule_pic;
+static float s_k;                                         /* the screen's scale (pixels at 1440 rows) */
+static unsigned s_field_hash, s_rule_hash;
 
 static void ini_path(char *ini, size_t n) { snprintf(ini, n, "%s\\" EEP_INI, g_dir); }
 static int choice(void)
@@ -331,175 +330,172 @@ int modes_note_text(const char *s, int x, int y, int w, int h)
     return 1;
 }
 
-/* a picture drawn with GDI at 2x on the key colour, made 1x with alpha (opaque parts: panels; text on them) */
-typedef void (*paint_fn)(HDC dc, float s, int w, int h);
-static void make(int w, int h, paint_fn paint, int alpha, ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv, int *tw, int *th)
-{
-    Canvas cv;
-    if (!canvas_open(&cv, w * 2, h * 2, KEY)) return;
-    paint(cv.dc, 2.0f, w * 2, h * 2);
-    canvas_show(&cv, alpha, 1, tex, srv, tw, th);
-    canvas_close(&cv);
-}
-static void box(HDC dc, int x0, int y0, int x1, int y1, COLORREF fill, COLORREF edge, int lw)
-{
-    HBRUSH br = CreateSolidBrush(fill);
-    HPEN pen = lw ? CreatePen(PS_INSIDEFRAME, lw, edge) : (HPEN)GetStockObject(NULL_PEN);
-    HGDIOBJ o1 = SelectObject(dc, br), o2 = SelectObject(dc, pen);
-    Rectangle(dc, x0, y0, x1 + 1, y1 + 1);
-    SelectObject(dc, o1); SelectObject(dc, o2);
-    DeleteObject(br);
-    if (lw) DeleteObject(pen);
-}
-static void text(HDC dc, HFONT f, COLORREF c, int x0, int y0, int x1, int y1, UINT fmt, const wchar_t *t)
-{
-    RECT r = { x0, y0, x1, y1 };
-    HGDIOBJ o = SelectObject(dc, f);
-    SetTextColor(dc, c);
-    DrawTextW(dc, t, -1, &r, fmt | DT_NOPREFIX | DT_SINGLELINE);
-    SelectObject(dc, o);
-}
-#define RGBC(x) RGB((x) >> 16 & 255, (x) >> 8 & 255, (x) & 255)
-static const COLORREF C_BG = RGBC(0x0a1424), C_EDGE = RGBC(0x4aa8b4), C_TXT = RGBC(0xecf0f6), C_GOLD = RGBC(0xf0c16a),
-                      C_CYAN = RGBC(0x5dc8d2), C_DIM = RGBC(0x96a5b9), C_HI = RGBC(0x1c4a6e);
 static int s_hover = -1;
-static float s_k;                                         /* the screen's scale (pixels at 1440 rows) */
 
-/* the label, the field and (open) the list, in one picture: label row, then the field, then the list */
-static int s_lab_h, s_fld_h, s_row_h, s_fld_w;
-static void paint_field(HDC dc, float s, int W2, int H2)
+/* the label, the field and (open) the list, in one picture: label row, then the field, then the list; sizes, text and
+   colours are those of the game's own lists beside it */
+static int s_lab_h, s_txt_h, s_fld_h, s_row_h, s_fld_w;
+#define LIST_BACK   0x000000
+#define LIST_CHOSEN 0x0000ff
+#define CELL        1.207f                                /* the height of a line of Tahoma for each pixel of its size */
+static void paint_field(const Look *l)
 {
-    (void)H2;
-    float k = s_k * s;
-    HFONT fl = ui_font(24 * k, 0), ft = ui_font(15 * k, 1), fv = ui_font(19 * k, 0);
-    /* label: "Mode" and a small gold EE+ (on a panel the colour of the screen's own background) */
-    text(dc, fl, C_TXT, 0, 0, W2, (int)(s_lab_h * s), DT_LEFT | DT_VCENTER, L"Mode");
-    SIZE m; HGDIOBJ o = SelectObject(dc, fl); GetTextExtentPoint32W(dc, L"Mode", 4, &m); SelectObject(dc, o);
-    text(dc, ft, C_GOLD, m.cx + (int)(8 * k), 0, W2, (int)(s_lab_h * s * 0.8f), DT_LEFT | DT_VCENTER, EEP_W(EEP_NAME_CAPS));
-    int fy = (int)(s_lab_h * s), fh = (int)(s_fld_h * s), fw = (int)(s_fld_w * s), aw = (int)(22 * k);
+    float s = l->s, k = s_k, w = s_fld_w / k, fy = s_lab_h / k, fh = s_fld_h / k, row = s_row_h / k;
+    HFONT f = look_font(s_txt_h / CELL / k * s, 0, 0);
+    UINT how = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
     int off = !usable();
-    box(dc, 0, fy, fw, fy + fh, C_BG, C_EDGE, (int)(1 * k + 0.5f) > 0 ? (int)(1 * k + 0.5f) : 1);
-    const wchar_t *cur = off ? (s_ctx == 1 ? MODE_NAME[0] : L"Standard (single player only for now)") : MODE_NAME[choice()];
-    text(dc, fv, off ? C_DIM : C_TXT, (int)(5 * k), fy, fw - (int)(4 * k), fy + fh, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS, cur);
-    box(dc, fw + (int)(4 * k), fy, fw + (int)(4 * k) + aw, fy + fh, RGBC(0x14243a), C_EDGE, 1);
-    {
-        HBRUSH br = CreateSolidBrush(off ? C_DIM : RGBC(0x96dce6));
-        HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, GetStockObject(NULL_PEN));
-        int ax = fw + (int)(4 * k) + aw / 2, ay = fy + fh / 2;
-        POINT p[3] = { { ax - (int)(6 * k), ay - (int)(4 * k) }, { ax + (int)(6 * k), ay - (int)(4 * k) }, { ax, ay + (int)(5 * k) } };
-        Polygon(dc, p, 3);
-        SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(br);
-    }
+    look_text(l, (Ink){ f, LOOK_LIGHT }, (Place){ 0, 0, w, s_txt_h / k }, how, L"Mode (" EEP_W(EEP_NAME_CAPS) L")");
+    look_sunk(l, (Place){ 0, fy, w, fh }, LIST_BACK, 0);
+    const wchar_t *cur = off ? (s_ctx == 1 ? MODE_NAME[0] : L"Single player only") : MODE_NAME[choice()];
+    look_text(l, (Ink){ f, off ? LOOK_FAINT : 0xffffff }, (Place){ 2, fy, w - fh - 10, fh }, how, cur);
+    look_button(l, (Place){ w - fh, fy, fh, fh }, off ? LOOK_OFF : LOOK_NORMAL);
+    HBRUSH br = CreateSolidBrush(look_ref(LOOK_INK));
+    HGDIOBJ ob = SelectObject(l->dc, br), op = SelectObject(l->dc, GetStockObject(NULL_PEN));
+    float ax = (w - fh / 2) * s, ay = (fy + fh / 2) * s, a = fh * 0.24f * s;
+    POINT p[3] = { { (LONG)(ax - a), (LONG)(ay - a * 0.6f) }, { (LONG)(ax + a), (LONG)(ay - a * 0.6f) }, { (LONG)ax, (LONG)(ay + a * 0.8f) } };
+    Polygon(l->dc, p, 3);
+    SelectObject(l->dc, ob); SelectObject(l->dc, op); DeleteObject(br);
     if (s_open_list) {
-        int ly = fy + fh, rh = (int)(s_row_h * s);
-        box(dc, 0, ly, fw, ly + 4 * rh + (int)(8 * k), C_BG, C_EDGE, (int)(2 * k));
+        float ly = fy + fh;
+        look_fill(l, (Place){ 0, ly, w, 4 * row + 8 }, LIST_BACK, 0);
+        look_edges(l, (Place){ 0, ly, w, 4 * row + 8 }, 2, LOOK_SINK_HI, LOOK_SINK_HI);
         for (int i = 0; i < 4; i++) {
-            int y = ly + (int)(4 * k) + i * rh;
-            if (i == s_hover || (s_hover < 0 && i == choice())) box(dc, (int)(3 * k), y, fw - (int)(3 * k), y + rh - 1, C_HI, 0, 0);
-            text(dc, fv, C_TXT, (int)(8 * k), y, fw, y + rh, DT_LEFT | DT_VCENTER, MODE_NAME[i]);
-            if (i == 0) box(dc, (int)(8 * k), y + rh, fw - (int)(8 * k), y + rh + (int)(1 * k), RGBC(0x2a5a64), 0, 0);
+            float y = ly + 4 + i * row;
+            if (i == s_hover || (s_hover < 0 && i == choice())) look_fill(l, (Place){ 2, y, w - 4, row }, LIST_CHOSEN, 0);
+            look_text(l, (Ink){ f, 0xffffff }, (Place){ 2, y, w - 4, row }, how, MODE_NAME[i]);
         }
     }
-    DeleteObject(fl); DeleteObject(ft); DeleteObject(fv);
+    DeleteObject(f);
 }
-static void paint_rule(HDC dc, float s, int W2, int H2)
+enum { RULE_H = 220 };
+static void paint_rule(const Look *l)
 {
-    float k = s_k * s;
+    float w = s_fld_w / s_k, h = RULE_H;
     int c = choice();
-    HFONT fh = ui_font(16 * k, 1), fn = ui_font(30 * k, 1), fb = ui_font(16 * k, 0), fs = ui_font(15 * k, 0);
-    box(dc, 0, 0, W2 - 1, H2 - 1, RGBC(0x08101e), C_GOLD, (int)(2 * k));
-    int x = (int)(18 * k);
-    text(dc, fh, C_CYAN, x, (int)(12 * k), W2, (int)(34 * k), DT_LEFT | DT_VCENTER, EEP_W(EEP_NAME_CAPS) L" MODE");
-    text(dc, fn, C_GOLD, x, (int)(34 * k), W2, (int)(76 * k), DT_LEFT | DT_VCENTER, MODE_NAME[c]);
-    text(dc, fb, C_TXT, x, (int)(84 * k), W2, (int)(106 * k), DT_LEFT | DT_VCENTER, MODE_RULE[c][0]);
-    text(dc, fb, C_TXT, x, (int)(106 * k), W2, (int)(128 * k), DT_LEFT | DT_VCENTER, MODE_RULE[c][1]);
-    text(dc, fs, C_DIM, x, (int)(144 * k), W2, (int)(166 * k), DT_LEFT | DT_VCENTER, L"Works with any map and the other options");
-    text(dc, fs, C_DIM, x, (int)(166 * k), W2, (int)(188 * k), DT_LEFT | DT_VCENTER, L"on this screen. Computer players don't");
-    text(dc, fs, C_DIM, x, (int)(188 * k), W2, (int)(210 * k), DT_LEFT | DT_VCENTER, L"know the special rules.");
-    DeleteObject(fh); DeleteObject(fn); DeleteObject(fb); DeleteObject(fs);
+    HFONT fn = look_font(30 * l->s, 1, 1), fb = look_font(17 * l->s, 0, 0), fs = look_font(15 * l->s, 0, 0);
+    look_raised(l, (Place){ 0, 0, w, h }, LOOK_DARK, 26);
+    look_text(l, (Ink){ fn, LOOK_TITLE }, (Place){ 18, 12, w - 36, 42 }, DT_LEFT | DT_VCENTER | DT_SINGLELINE, MODE_NAME[c]);
+    look_text(l, (Ink){ fb, LOOK_LIGHT }, (Place){ 18, 60, w - 36, 24 }, DT_LEFT | DT_VCENTER | DT_SINGLELINE, MODE_RULE[c][0]);
+    look_text(l, (Ink){ fb, LOOK_LIGHT }, (Place){ 18, 84, w - 36, 24 }, DT_LEFT | DT_VCENTER | DT_SINGLELINE, MODE_RULE[c][1]);
+    look_text(l, (Ink){ fs, LOOK_SOFT }, (Place){ 18, 124, w - 36, 80 }, DT_LEFT | DT_WORDBREAK, L"Works with any map and the other options on this screen. Computer players don't know the special rules.");
+    DeleteObject(fn); DeleteObject(fb); DeleteObject(fs);
 }
 
+/* where everything goes this frame, from where the game drew its own label */
+static void modes_places(void)
+{
+    s_k = G.rt_h / 1440.0f;
+    int rowdy = s_lbl_prev.bottom > s_lbl_prev.top && s_lbl.top > s_lbl_prev.top ? s_lbl.top - s_lbl_prev.top : (int)(113 * s_k);
+    s_txt_h = s_lbl.bottom - s_lbl.top; if (s_txt_h < 10) s_txt_h = (int)(28 * s_k);
+    s_lab_h = (int)(20 * s_k + s_txt_h * 0.5f + 0.5f);    /* the game's label is in the middle of 36 lines, its field starts at the 38th */
+    s_fld_h = s_txt_h + 4; s_row_h = s_txt_h;
+    s_fld_w = (int)(393 * s_k + 0.5f);                    /* the menus are 4:3 on every screen */
+    int x = s_lbl.left, y = s_lbl.top + rowdy + s_lab_h;
+    SetRect(&s_field, x, y, x + s_fld_w, y + s_fld_h);
+    SetRect(&s_list, x, y + s_fld_h, x + s_fld_w, y + s_fld_h + (s_open_list ? 4 * s_row_h + (int)(8 * s_k) : 0));
+}
+/* Windows' own pointer in the game's pixels */
+static int windows_pointer(POINT *p)
+{
+    POINT q;
+    int w = g_game_dst.right - g_game_dst.left, h = g_game_dst.bottom - g_game_dst.top;
+    if (w <= 0 || h <= 0 || !g_panel_hwnd) return 0;
+    if (!GetCursorPos(&q) || !ScreenToClient(g_panel_hwnd, &q)) return 0;
+    p->x = (LONG)((q.x - g_game_dst.left) * (float)G.rt_w / w);
+    p->y = (LONG)((q.y - g_game_dst.top) * (float)G.rt_h / h);
+    return 1;
+}
+static int over_ours(POINT p)
+{
+    RECT list = popup_place();                              /* a click on the game's open list is the game's */
+    return !PtInRect(&list, p) && (PtInRect(&s_field, p) || (s_open_list && PtInRect(&s_list, p)));
+}
+/* the row of the open list under the pointer, or -1 */
+static int row_at(POINT p)
+{
+    int y = p.y - s_list.top - (int)(4 * s_k);
+    if (!s_open_list || y < 0 || p.x < s_list.left || p.x >= s_list.right) return -1;
+    return y / s_row_h < 4 ? y / s_row_h : -1;
+}
+/* the game's own lists open over the Mode box, but the box is drawn after them: it leaves their place out */
+static void show(const Shown *pic, int x, int y, RECT *at)
+{
+    RECT part[4], list = popup_place();
+    SetRect(at, x, y, x + pic->w, y + pic->h);
+    if (!pic->srv) return;
+    for (int i = popup_beside(at, &list, part) - 1; i >= 0; i--) {
+        RECT src = part[i];
+        OffsetRect(&src, -x, -y);
+        quad_draw(pic->srv, &part[i], &src, pic->w, pic->h, QUAD_BLEND, G.rt_w, G.rt_h, NULL);
+    }
+}
+static void draw_rule(int y)                              /* what the chosen mode does, in the right-hand column */
+{
+    SIZE size = { s_fld_w, (int)(RULE_H * s_k) };
+    unsigned hash = (unsigned)choice() * 13u ^ (unsigned)(size.cx * 7 + size.cy) ^ (unsigned)gamma_inverse(1, 200) << 20;
+    if (!s_rule_pic.tex || hash != s_rule_hash) { canvas_over(size, s_k, paint_rule, 1, &s_rule_pic); s_rule_hash = hash; }
+    show(&s_rule_pic, G.rt_w / 2 + (int)(513 * s_k), y, &s_rule);
+}
 void modes_draw(void)                                     /* text.c: the session that drew "Game Unit Limit" */
 {
     static DWORD drawn, calls;
     if (!s_ctx || drawn == G.frames + 1) return;
     if (dbg_all && (++calls % 50) == 1) ee_log("modes: setup drawn %lu times (frame %lu)", calls, (unsigned long)G.frames);
     drawn = G.frames + 1;
-    int W = G.rt_w, H = G.rt_h;
-    s_k = H / 1440.0f;
-    int rowdy = s_lbl_prev.bottom > s_lbl_prev.top && s_lbl.top > s_lbl_prev.top ? s_lbl.top - s_lbl_prev.top : (int)(113 * s_k);
-    s_lab_h = s_lbl.bottom - s_lbl.top; if (s_lab_h < 10) s_lab_h = (int)(28 * s_k);
-    s_fld_h = (int)(24 * s_k + 0.5f); s_row_h = (int)(30 * s_k + 0.5f);
-    s_fld_w = (int)(371.0f * W / 2560.0f);
-    int x0 = s_lbl.left, y0 = s_lbl.top + rowdy;
-    int w = s_fld_w + (int)(30 * s_k), h = s_lab_h + s_fld_h + (s_open_list ? 4 * s_row_h + (int)(10 * s_k) : 2);
-    SetRect(&s_field, x0, y0 + s_lab_h, x0 + w, y0 + s_lab_h + s_fld_h);
-    SetRect(&s_list, x0, y0 + s_lab_h + s_fld_h, x0 + s_fld_w, y0 + s_lab_h + s_fld_h + (s_open_list ? 4 * s_row_h + (int)(8 * s_k) : 0));
-    s_hover = -1;
-    int hx = g_cursor_x, hy = g_cursor_y;
-    {   /* Windows' own pointer when the game's is not over the list (see modes_click) */
-        POINT q, c0 = { hx, hy };
-        if (s_open_list && !PtInRect(&s_list, c0) && g_panel_hwnd && GetCursorPos(&q) && ScreenToClient(g_panel_hwnd, &q) &&
-            g_game_dst.right > g_game_dst.left && g_game_dst.bottom > g_game_dst.top) {
-            hx = (int)((q.x - g_game_dst.left) * (float)G.rt_w / (g_game_dst.right - g_game_dst.left));
-            hy = (int)((q.y - g_game_dst.top) * (float)G.rt_h / (g_game_dst.bottom - g_game_dst.top));
-        }
-    }
-    if (s_open_list && hx >= s_list.left && hx < s_list.right && hy >= s_list.top + (int)(4 * s_k))
-        s_hover = (hy - s_list.top - (int)(4 * s_k)) / s_row_h;
-    if (s_hover > 3) s_hover = -1;
-    unsigned hs = (unsigned)(choice() * 7 + s_open_list * 31 + (s_hover + 2) * 131 + usable() * 977 + s_ctx * 5) ^ (unsigned)(w * 3 + h * 1009) ^ (unsigned)gamma_inverse(1, 200) << 20;
-    if (!s_ftex || hs != s_fh) { make(w, h, paint_field, 250, &s_ftex, &s_fsrv, &s_ftw, &s_fth); s_fh = hs; }
+    modes_places();
+    POINT p = { g_cursor_x, g_cursor_y };
+    if (s_open_list && !PtInRect(&s_list, p)) windows_pointer(&p);        /* the game's is not over the list: see modes_click */
+    s_hover = row_at(p);
+    int top = s_field.top - s_lab_h;
+    SIZE size = { s_fld_w, s_lab_h + s_fld_h + (s_open_list ? 4 * s_row_h + (int)(10 * s_k) : 2) };
+    unsigned hash = (unsigned)(choice() * 7 + s_open_list * 31 + (s_hover + 2) * 131 + usable() * 977 + s_ctx * 5) ^ (unsigned)(size.cx * 3 + size.cy * 1009) ^ (unsigned)gamma_inverse(1, 200) << 20;
+    if (!s_field_pic.tex || hash != s_field_hash) { canvas_over(size, s_k, paint_field, 1, &s_field_pic); s_field_hash = hash; }
     ID3D11RenderTargetView *rtv = active_rtv();
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &rtv, NULL);
-    if (s_fsrv) { RECT d = { x0, y0, x0 + s_ftw, y0 + s_fth }; quad_draw(s_fsrv, &d, NULL, s_ftw, s_fth, 4, W, H, NULL); }
+    RECT all;
+    show(&s_field_pic, s_field.left, top, &all);
     SetRectEmpty(&s_rule);
-    if (usable() && choice() > 0) {                       /* the rule, in the right-hand column */
-        int rw = (int)(410.0f * W / 2560.0f), rh = (int)(220 * s_k);
-        int rx = (int)(1790.0f * W / 2560.0f), ry = y0 + (int)(36 * s_k);   /* under the Cheat Codes box */
-        unsigned rhs = (unsigned)choice() * 13u ^ (unsigned)(rw * 7 + rh) ^ (unsigned)gamma_inverse(1, 200) << 20;
-        if (!s_rtex || rhs != s_rh) { make(rw, rh, paint_rule, 240, &s_rtex, &s_rsrv, &s_rtw, &s_rth); s_rh = rhs; }
-        if (s_rsrv) { SetRect(&s_rule, rx, ry, rx + s_rtw, ry + s_rth); quad_draw(s_rsrv, &s_rule, NULL, s_rtw, s_rth, 4, W, H, NULL); }
-    }
+    if (usable() && choice() > 0) draw_rule(top + (int)(44 * s_k));       /* under the Cheat Codes box */
     device_invalidate_rt();
-    (void)s_ltex2; (void)s_lsrv2; (void)s_ltw2; (void)s_lth2; (void)s_lh2;
 }
 
+/* the first clicks on this screen go to the log (they tell why a click was not taken) */
+static void click_to_log(POINT p, int gx, int gy)
+{
+    static int n;
+    if (!dbg_all && n >= 6) return;
+    n++;
+    ee_log("modes: click %ld,%ld (game cursor %d,%d), field %ld,%ld-%ld,%ld, list %s", p.x, p.y, gx, gy, s_field.left, s_field.top, s_field.right, s_field.bottom,
+           s_open_list ? "open" : "closed");
+}
+static void click_list(POINT p)                           /* any click closes the open list, one on a row chooses it */
+{
+    int i = PtInRect(&s_list, p) ? row_at(p) : -1;
+    if (i >= 0) { set_choice(i); ee_log("modes: %ls chosen", MODE_NAME[i]); }
+    s_open_list = 0;
+}
 int modes_click(int gx, int gy)                           /* panel.c: a left click (game pixels), 1 = it was ours */
 {
-    if (!s_ctx || s_lbl.right <= s_lbl.left) { s_open_list = 0; return 0; }
-    if (ee_now() - s_lbl_t > 4000.0) return 0;           /* the setup screen is not drawn any more */
-    POINT p = { gx, gy };
-    /* 3.9.9: also where Windows' own pointer is (NeoEE's dreXmod can draw the pointer itself, and the game's
-       cursor position is then not seen): mapped from the window to the game's pixels */
-    {
-        POINT q;
-        if (!PtInRect(&s_field, p) && !(s_open_list && PtInRect(&s_list, p)) && g_panel_hwnd && GetCursorPos(&q) && ScreenToClient(g_panel_hwnd, &q) &&
-            g_game_dst.right > g_game_dst.left && g_game_dst.bottom > g_game_dst.top) {
-            POINT g2 = { (LONG)((q.x - g_game_dst.left) * (float)G.rt_w / (g_game_dst.right - g_game_dst.left)),
-                         (LONG)((q.y - g_game_dst.top) * (float)G.rt_h / (g_game_dst.bottom - g_game_dst.top)) };
-            if (PtInRect(&s_field, g2) || (s_open_list && PtInRect(&s_list, g2))) p = g2;
-        }
-    }
-    {   /* the first clicks on this screen go to the log (they tell why a click was not taken) */
-        static int n;
-        if (dbg_all || n < 6) { n++; ee_log("modes: click %ld,%ld (game cursor %d,%d), field %ld,%ld-%ld,%ld, list %s", p.x, p.y, gx, gy, s_field.left, s_field.top,
-                                         s_field.right, s_field.bottom, s_open_list ? "open" : "closed"); }
-    }
     static double last;                                   /* one click can arrive by two input paths */
     double now = ee_now();
-    if (now - last < 250.0 && (PtInRect(&s_field, p) || (s_open_list && PtInRect(&s_list, p)) || s_open_list)) return 1;
-    if (s_open_list || PtInRect(&s_field, p)) last = now;
+    int seen = s_ctx && s_lbl.right > s_lbl.left;
+    if (!seen) s_open_list = 0;
+    if (!seen || now - s_lbl_t > 4000.0) return 0;       /* the setup screen is not drawn (any more) */
+    POINT p = { gx, gy }, own;
+    /* 3.9.9: also where Windows' own pointer is (NeoEE's dreXmod can draw the pointer itself, and the game's
+       cursor position is then not seen) */
+    if (!over_ours(p) && windows_pointer(&own) && over_ours(own)) p = own;
+    click_to_log(p, gx, gy);
+    if (!s_open_list && !over_ours(p)) return 0;
+    if (now - last < 250.0) return 1;
+    last = now;
     if (s_open_list) {
-        if (PtInRect(&s_list, p)) {
-            int i = (p.y - s_list.top - (int)(4 * s_k)) / s_row_h;
-            if (i >= 0 && i < 4) { set_choice(i); ee_log("modes: %ls chosen", MODE_NAME[i]); }
-        }
-        s_open_list = 0;
-        return 1;
+        click_list(p);
+    } else {
+        s_open_list = usable();
+        ee_log("modes: the list %s", s_open_list ? "opens" : "is for single player");
     }
-    if (PtInRect(&s_field, p)) { if (usable()) s_open_list = 1; ee_log("modes: the list %s", usable() ? "opens" : "is for single player"); return 1; }
-    return 0;
+    return 1;
 }
 
 /* the game setup screen's events: opened as single player / host / client, closed by Start or Cancel */
@@ -545,6 +541,7 @@ static void modes_ui_init(void)
 }
 void modes_release(void)
 {
-    SAFE_RELEASE(s_fsrv); SAFE_RELEASE(s_ftex); s_ftw = s_fth = 0; s_fh = 0;
-    SAFE_RELEASE(s_rsrv); SAFE_RELEASE(s_rtex); s_rtw = s_rth = 0; s_rh = 0;
+    Shown *const pics[2] = { &s_field_pic, &s_rule_pic };
+    for (int i = 0; i < 2; i++) { SAFE_RELEASE(pics[i]->srv); SAFE_RELEASE(pics[i]->tex); }
+    s_field_hash = s_rule_hash = 0;
 }

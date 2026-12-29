@@ -385,7 +385,7 @@ def failures(box, pc):
     listed = {'Steam': win(game), 'AoCSteam': win(aoc)}
     os.remove(f'{game}/WONLobby.cfg')
     os.makedirs(f'{game}/WONLobby.cfg/in the way')
-    shutil.copy('/bin/sleep', f'{aoc}/{NAMES["EEP_LAUNCHER_EXE"]}')
+    shutil.copy(install_test.SLEEP, f'{aoc}/{NAMES["EEP_LAUNCHER_EXE"]}')
     os.chmod(f'{aoc}/{NAMES["EEP_LAUNCHER_EXE"]}', 0o755)
     with subprocess.Popen([f'{aoc}/{NAMES["EEP_LAUNCHER_EXE"]}', '300']) as p:
         for folder in (game, aoc):

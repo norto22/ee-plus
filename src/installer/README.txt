@@ -3,6 +3,16 @@
 EE+ comes from @EEP_FOREIGN_NAME@ (MIT licence): the credits are at the end.
 For Empire Earth Gold Edition (2001) from Steam or GOG, and NeoEE's copy for online play.
 
+NEW IN v3.12.0 - the original look and feel
+  - Every menu, panel, button and dialog is the game's own art again, twice as sharp; the navy theme that
+    the notes of older versions below describe is gone. The panels of a match change with the ages again.
+  - The launcher, the F12 panel, match information, the match report and the tech tree have the same look.
+  - Mouse: the cursor moves the same distance on every screen, set by the game's own slider alone
+    (Game Settings). Its lowest setting is now really slow.
+  - Camera: it looks down as steeply as the original at every height the original had.
+  - Fixed: drop-down boxes that ran into each other, the stretched minimap on wide screens, match
+    information that vanished when a unit was selected, and gaps and stray icons around the panels.
+
 NEW IN v3.10.0 - smarter computer players
   Always on in single player random maps (network games keep the game's own computer players, so every
   PC works them out the same way):
@@ -358,7 +368,7 @@ NEW IN v2.7.2 - the new look on every screen
   narrower copy of the timeline and epoch panels. It now fills the screen like the other menus.
 - The light text is a new renderer feature: wherever the game writes black or dark text onto a
   dark panel, the @EEP_RENDERER_NAME@ draws it light. @EEP_INI@, [Text] LightOnDark=1 (0 turns
-  it off); [Renderer] DialogStyle=0 still brings back the old parchment / grey look.
+  it off); since v3.12.0 the parchment / grey look is back for good.
 - With another renderer ("Direct3D", "Direct3D Hardware TnL" or the classic dgVoodoo mode) the
   game writes the Civilization Builder lists in black again, so switching renderer with the
   included .bat files also switches those two lists back to the light parchment (and
@@ -369,7 +379,7 @@ NEW IN v2.7.1 - fixes from the second test on a real PC
 - Question boxes ("Do you wish to quit this game ...?", resign, restart and the like) and the
   button hints now have the HUD's look: a navy panel in the new cyan frame, navy buttons with a
   cyan outline and light text. Before they were beige parchment with grey buttons and black text.
-  @EEP_INI@, [Renderer] DialogStyle=0 brings back the parchment.
+  Since v3.12.0 they are parchment again.
 - The in-game menu (F10) has a new frame: a navy rail with the HUD's cyan line and small diamond
   corners instead of the gold curls. Its buttons are navy with one cyan outline (they were half
   gold, half teal); the same buttons are used in all the game's dialogs.
@@ -555,7 +565,7 @@ GOOD TO KNOW
 - If the picture is cropped or blurry, right-click "Empire Earth.exe" > Properties > Compatibility >
   "Change high DPI settings" > tick "Override high DPI scaling" (Application). The installer already sets this.
 - Monitor picture modes that brighten dark areas (often called "Shadow Boost" or "Black
-  Equalizer") make the dark navy HUD look bright blue. Turn them off for the intended look.
+  Equalizer") make the dark panels look washed out. Turn them off for the intended look.
 - Your own mods: loose files in Data\db and Data\Textures override data.ssa, so you can edit
   the .dat files with the EE-modders DB Editor.
 
@@ -566,6 +576,3 @@ CREDITS
 - Camera constants: j-frei "EmpireEarthZoomChanger"
 - Reading the game's archive: blast.c by Mark Adler (from zlib, zlib licence)
 - dgVoodoo2 by Dege (downloaded from the official release, not bundled)
-- Match report fonts (@EEP_DIR@\fonts): made from Cinzel (The Cinzel Project Authors) and Josefin Sans
-  (The Josefin Sans Project Authors), SIL Open Font License 1.1 - renamed "@EEP_FONT_REPORT_TITLE@" and
-  "@EEP_FONT_REPORT_LABEL@" as the licence asks for changed versions; the licence is inside each file.

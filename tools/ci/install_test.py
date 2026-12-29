@@ -19,6 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, 'src'))
 from product import NAMES  # noqa: E402
 
+SLEEP = shutil.which('gnusleep') or '/bin/sleep'          # Ubuntu's newer sleep does not run under another name
 PKG = os.environ.get('EEP_TEST_PKG') or os.path.join(ROOT, 'build', 'package-test', NAMES['EEP_TOOLS_DIR'])
 WORK = os.path.join(ROOT, 'build', 'scratch', 'install')
 BACKUP, DIR, INI, REG = NAMES['EEP_BACKUP_DIR'], NAMES['EEP_DIR'], NAMES['EEP_INI'], NAMES['EEP_REG_KEY']
@@ -281,7 +282,7 @@ class Pc:
     stand_in = None
 
     def __init__(self, name, admin=True):
-        self.name, self.bad = name, []
+        self.name, self.bad, self.pkg = name, [], PKG
         self.work = os.path.join(WORK, name.replace(' ', '-'))
         self.registry = os.path.join(self.work, 'windows', 'registry.txt')
         for d in ('Desktop', 'Programs', 'CommonDesktopDirectory', 'CommonPrograms'):
@@ -315,7 +316,7 @@ class Pc:
         return out
 
     def command(self, script, game, *args):
-        return ['pwsh', '-NoProfile', '-NonInteractive', '-File', Pc.stand_in, os.path.join(PKG, f'{NAMES["EEP_FILE_PREFIX"]}{script}.ps1'), '-GameDir', game, *args]
+        return ['pwsh', '-NoProfile', '-NonInteractive', '-File', Pc.stand_in, os.path.join(self.pkg, f'{NAMES["EEP_FILE_PREFIX"]}{script}.ps1'), '-GameDir', game, *args]
 
     def run(self, script, game, *args, want=0, **env):
         p = subprocess.run(self.command(script, game, *args), env={**self.env, **env}, stdin=subprocess.DEVNULL,
@@ -456,7 +457,7 @@ def running(pc):
     """#54, #55: with the game or the launcher open nothing is changed"""
     game = pc.folder('Empire Earth')
     for script in (pc.install, pc.uninstall):
-        shutil.copy('/bin/sleep', f'{game}/{LAUNCHER}')
+        shutil.copy(SLEEP, f'{game}/{LAUNCHER}')
         os.chmod(f'{game}/{LAUNCHER}', 0o755)
         before = state(game)
         p = subprocess.Popen([f'{game}/{LAUNCHER}', '60'])
@@ -588,6 +589,30 @@ def from_3100(pc):
     pc.same(game, before, 'uninstalled after an update from 3.10.0')
 
 
+def from_3110(pc):
+    """an update from 3.11.0: the files of its navy look go, and what the player had in their place comes back"""
+    game = pc.folder('Empire Earth')
+    before = state(game)
+    had = ['Data/WONLobby Resources/_LobbySkin.cfg', 'Data/Textures/uicontrols.sst']
+    came = ['Data/WONLobby Resources/Images/Main.jpg', f'Data/Textures/{NAMES["EEP_TEX_PREFIX"]}hud.sst', f'{DIR}/fonts/Title.ttf', f'{DIR}/civ/dark/1.sst']
+    own = {f: read(f'{game}/{f}') for f in had}
+    pc.pkg = os.path.join(pc.work, 'package of 3.11.0')
+    shutil.copytree(PKG, pc.pkg)
+    for f in had + came:
+        pc.check(not os.path.exists(f'{PKG}/files/{f}'), f'the package still has {f}')
+        write(f'{pc.pkg}/files/{f}', b'navy and cyan')
+    pc.install(game)
+    pc.check(all(read(f'{game}/{f}') == b'navy and cyan' for f in had + came), 'the old look was not installed')
+    pc.pkg = PKG
+    pc.install(game)
+    for f in had:
+        pc.check(read(f'{game}/{f}') == own[f], f"{f}: not the player's own")
+    for f in came:
+        pc.check(not os.path.exists(f'{game}/{f}'), f'{f} is still there')
+    pc.uninstall(game)
+    pc.same(game, before, 'uninstalled after an update from 3.11.0')
+
+
 def dgvoodoo(pc):
     """A12, #66, #69: a changed download is refused; the player's own dgVoodoo.conf is never touched"""
     game = pc.folder('Empire Earth')
@@ -671,7 +696,7 @@ def art_of_conquest(pc):
 
 
 TESTS = [(round_trip, True), (round_trip, False), (all_users, True), (broken_copy, True), (killed, True), (killed_and_repeated, True), (killed_uninstall, True), (broken_uninstall, True), (running, True), (newer_exe, True),
-         (bad_lists, True), (bad_lists, False), (changed_original, True), (planted_text_file, True), (cut_off_backup, True), (from_3100, True), (dgvoodoo, True), (honest, True), (two_copies, True),
+         (bad_lists, True), (bad_lists, False), (changed_original, True), (planted_text_file, True), (cut_off_backup, True), (from_3100, True), (from_3110, True), (dgvoodoo, True), (honest, True), (two_copies, True),
          (art_of_conquest, True)]
 
 

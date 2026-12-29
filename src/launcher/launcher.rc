@@ -2,10 +2,6 @@
 #include "product.h"
 #include "version.h"
 1 ICON "eeplus.ico"
-101 RCDATA "bg.jpg"
-102 RCDATA "eeplus_title.ttf"
-103 RCDATA "eeplus_ui.ttf"
-104 RCDATA "eeplus_ui_bold.ttf"
 1 VERSIONINFO
 FILEVERSION EEP_VERSION_NUMBERS
 PRODUCTVERSION EEP_VERSION_NUMBERS

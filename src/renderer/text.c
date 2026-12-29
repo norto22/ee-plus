@@ -403,12 +403,7 @@ static BOOL draw_text(HDC dc, int x, int y, UINT opts, const RECT *rc, const voi
         if (!e && !at) return FALSE;
         if (e && !e->empty) {
             RECT cell = { cx, cy, cx + adv, cy + tm.tmHeight };
-            if (!am) {   /* v2.7.1: dark text on a message box / tooltip that now has the HUD's navy look */
-                int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
-                if (r * 30 + g * 59 + b * 11 < 100 * 100 && ui_on_parchment(&cell)) {
-                    int mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-                    c = mx - mn < 40 ? RGB(236, 228, 210) : RGB(255 - (255 - r) / 3, 255 - (255 - g) / 3, 255 - (255 - b) / 3);
-                }
+            if (!am) {
                 am = 0xff000000u;
                 if (on_tfill(&cell)) am = 0xfe000000u;
                 else if (GetRValue(c) * 30 + GetGValue(c) * 59 + GetBValue(c) * 11 < 107 * 100) session_dark = 1;

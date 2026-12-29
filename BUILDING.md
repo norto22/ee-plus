@@ -20,6 +20,7 @@ Both run in that image on a build server: any machine with Docker that you reach
 | `make lint` | ruff, shellcheck, cppcheck, PowerShell's parser and new compiler warnings |
 | `make prove-checks` | breaks a copy of the code on purpose, once for each case in `tools/ci/prove_checks.py`, and sees that the check for it fails and says where |
 | `make names-check` | the old project's name is gone, and every file the installer looks for is in the package |
+| `make look-check` | nothing that draws has a colour of the navy theme EE+ had up to 3.11.0 |
 | `make tree-check` | no stray or double files |
 | `make package-test` | the package holds exactly the files in `tools/ci/package-manifest.txt` |
 | `make setup-check` | Setup and the install scripts refuse a folder with Empire Earth Re-Vision, and change nothing. Setup installs, updates and removes made-up Steam and GOG copies in Wine, and a step that fails can be tried again |
@@ -38,7 +39,7 @@ Both run in that image on a build server: any machine with Docker that you reach
 | `src/launcher/` | **EE Plus Launcher.exe**: settings before the game, repair, update check, hotkeys. C, plain GDI. |
 | `src/setup/` | **EE Plus Setup.exe**: the NSIS script; it runs the PowerShell installer. |
 | `src/installer/` | The PowerShell install, uninstall and HUD-size scripts and their `.bat` starters. |
-| `src/build_mod.py` | Builds the interface tables and textures from your own copy of the game, with `src/theme/` (the interface art) and `src/hdtex.py` (the Ultra HD textures). |
+| `src/build_mod.py` | Builds the interface tables and textures from your own copy of the game, with `src/art.py` (the game's interface art, twice as large) and `src/hdtex.py` (the Ultra HD textures). |
 | `src/rules/`, `src/tools/` | The Engineer rules, the game modes' map scripts, the tech tree, the sharp button pictures. |
 | `src/package.py` | Puts the package together. |
 | `src/paths.py` | The variables that say where the game and the tools' data are. |
@@ -51,7 +52,7 @@ Both run in that image on a build server: any machine with Docker that you reach
 
 ## The interface data
 
-It is made from the game's own files, which are not in this repository, so `make check` does not cover it. It needs Python 3.11 or newer with Pillow, NumPy, OpenCV (with `dnn_superres`), Playwright (Chromium), fontTools and pefile.
+It is made from the game's own files, which are not in this repository, so `make check` does not cover it. It needs Python 3.11 or newer with Pillow, NumPy, OpenCV (with `dnn_superres`) and pefile.
 
 1. Say where things are:
 

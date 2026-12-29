@@ -27,16 +27,16 @@ GEN  = $(BUILD)/gen
 INC  = -I$(GEN) -I$(NAMES_IN) -Isrc
 WARN = -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type
 
-RENDERER_C = $(addprefix src/renderer/, eeplus_renderer.c dd_main.c d3d_device.c trace.c hud.c minimap.c canvas.c text.c shadow.c msaa.c post.c panel.c \
-	matchinfo.c net.c lang.c graphs.c diag.c techtree.c discord.c gamemodes.c computer.c)
+RENDERER_C = $(addprefix src/renderer/, eeplus_renderer.c dd_main.c d3d_device.c trace.c hud.c popup.c minimap.c canvas.c text.c shadow.c msaa.c post.c panel.c \
+	matchinfo.c net.c lang.c graphs.c diag.c techtree.c discord.c gamemodes.c computer.c vanilla.c)
 LAUNCHER_C = src/launcher/launcher.c src/third_party/blast.c
-HEADERS    = $(NAMES_IN)/product.h src/version.h
+HEADERS    = $(NAMES_IN)/product.h src/version.h src/look.h src/look_grain.h
 DLL        = $(BUILD)/$(call name,EEP_DLL)
 # "EE Plus Launcher.exe" has spaces, which make cannot use in a target: build/launcher.done stands for it
 LAUNCHER   = $(BUILD)/$(call name,EEP_LAUNCHER_EXE)
 SETUP     ?= $(BUILD)/$(call name,EEP_FILE_NAME) Setup.exe
 
-.PHONY: all data package setup check clean tree-check paths-check names-check docs-check \
+.PHONY: all data package setup check clean tree-check paths-check names-check look-check docs-check \
 	package-test setup-check install-test test test-python test-c lint lint-baseline prove-checks game-smoke bench shader-check
 
 all: $(DLL) $(BUILD)/launcher.done
@@ -56,7 +56,7 @@ $(DLL): $(RENDERER_C) $(wildcard src/renderer/*.h) $(GEN)/shaders.h $(GEN)/eeplu
 	$(CC) -O2 $(WARN) -Wno-missing-field-initializers -std=gnu11 $(INC) -shared -o $@ $(RENDERER_C) $(GEN)/eeplus_renderer.def \
 		-ld3d11 -ldxguid -lgdi32 -luser32 -lwinmm -lws2_32 -static-libgcc -s
 
-$(GEN)/launcher.res: src/launcher/launcher.rc $(GEN)/launcher.manifest $(wildcard src/launcher/*.ttf) src/launcher/eeplus.ico src/launcher/bg.jpg $(HEADERS) Makefile
+$(GEN)/launcher.res: src/launcher/launcher.rc $(GEN)/launcher.manifest src/launcher/eeplus.ico $(HEADERS) Makefile
 	$(WINDRES) $(INC) -Isrc/launcher $< -O coff -o $@
 
 $(BUILD)/launcher.done: $(LAUNCHER_C) $(wildcard src/launcher/*.inc src/launcher/*.h src/third_party/*.h) $(GEN)/launcher.res $(HEADERS) Makefile
@@ -80,7 +80,7 @@ clean:
 	rm -rf $(BUILD)
 
 # ---------------------------------------------------------------- checks
-tree-check paths-check names-check docs-check:
+tree-check paths-check names-check look-check docs-check:
 	$(PYTHON) tools/ci/checks.py $@
 package-test: all
 	$(PYTHON) tools/ci/package_test.py
@@ -112,7 +112,7 @@ bench: $(GEN)/shaders.h
 	$(PYTHON) tools/ci/bench.py
 
 ifdef EEP_IN_IMAGE
-check: tree-check paths-check names-check docs-check all setup-check install-test test lint prove-checks
+check: tree-check paths-check names-check look-check docs-check all setup-check install-test test lint prove-checks
 else
 check:
 	tools/ci/pierre.sh check
