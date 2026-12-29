@@ -1,12 +1,12 @@
 ; ${EEP_TITLE} 3.5 - one-file installer (NSIS 3, Unicode)
 ; Build: make setup (makensis -DGEN=<folder of product.nsh> -DPKG=<the ${EEP_TOOLS_DIR} package folder> setup.nsi)
 ;
-; One run installs everything: it finds every copy of Empire Earth on the PC - the Steam / GOG game and
-; NeoEE's copy (online play) - and installs ${EEP_NAME} into each one that is ticked (all of them by
+; One run installs everything: it finds every copy of Empire Earth on the PC - Steam's, GOG's (or the CD's) and
+; NeoEE's (online play) - and installs ${EEP_NAME} into each one that is ticked (all of them by
 ; default), with the screen size of the monitor. It unpacks the package to a temporary folder and runs
 ; the same install script as "Install ${EEP_FILE_NAME}.bat" for each copy (backups, manifest, exe patch,
 ; settings). The maintenance scripts and an uninstaller stay in <game>\${EEP_TOOLS_DIR}; Windows
-; "Apps" lists "${EEP_TITLE}" (and "... (NeoEE)") with an Uninstall button.
+; "Apps" lists "${EEP_TITLE}" (and "... (Steam)", "... (NeoEE)") with an Uninstall button.
 
 Unicode true
 ManifestDPIAware true
@@ -17,6 +17,8 @@ RequestExecutionLevel admin
 !include "${GEN}/product.nsh"            ; every ${EEP_...} name and the version, from src/product.h and src/version.h
 !define VERSION "${EEP_VERSION}"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${EEP_UNINSTALL_ID}"
+; by its full path: Windows looks for a bare name in the folder Setup was started from first, and Setup has administrator rights
+!define POWERSHELL '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File'
 !ifndef PKG
   !define PKG "..\pkg\${EEP_TOOLS_DIR}"
 !endif
@@ -72,28 +74,36 @@ Var MonW
 Var MonH
 Var UnKey      ; 3.5: GOG / Gold and NeoEE each get their own entry in Windows Settings > Apps
 Var UnName
-Var GogDir     ; 3.5: every copy of the game Setup found, installed in one go
+Var SteamDir   ; 3.5: every copy of the game Setup found, installed in one go (3.11: Steam's and GOG's apart)
+Var GogDir
 Var NeoDir
 Var OtherDir
+Var UseSteam
 Var UseGog
 Var UseNeo
-Var AocGog     ; 3.9: The Art of Conquest next to the GOG / Gold game, and NeoEE's: the ${EEP_RENDERER_NAME} only
+Var AocSteam   ; 3.9: The Art of Conquest next to each of them: the ${EEP_RENDERER_NAME} only
+Var AocGog
 Var AocNeo
 Var UseAoc
 Var ChkAoc
+Var ChkSteam
 Var ChkGog
 Var ChkNeo
 Var TxtOther
-Var LastDir
-Var RunDir     ; 3.5.1: the copy the finish page starts (the first one installed: GOG / Gold before NeoEE)
+Var RunDir     ; 3.5.1: the copy the finish page starts (the first one installed)
 Var Done
 Var Failed
 Var FinText
+Var Warn       ; what the finish page adds: a copy whose exe ${EEP_NAME} does not know
+Var HudWas     ; the sizes and textures the options page starts with: a copy that has ${EEP_NAME} already
+Var ScreenWas  ; keeps its own unless the player changes them there
+Var HDWas
+Var New        ; 1 = ${EEP_NAME} was not in this folder before
 Var Foreign    ; a chosen folder that holds ${EEP_FOREIGN_NAME} ("" if none)
 Var ForeignSign  ; what was found there
 
 !define MUI_WELCOMEPAGE_TITLE "${EEP_TITLE} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs ${EEP_TITLE} in one go - into your ${EEP_EDITIONS} game and into NeoEE's copy for online play, whichever you have (The Art of Conquest gets the new graphics):$\r$\n$\r$\n\
+!define MUI_WELCOMEPAGE_TEXT "This installs ${EEP_TITLE} in one go - into your Steam and GOG games and into NeoEE's copy for online play, whichever you have (The Art of Conquest gets the new graphics):$\r$\n$\r$\n\
   - New menus and HUD, sharp at 1440p and 4K$\r$\n\
   - Modern Direct3D 11 graphics: shadows, smooth edges, better water and weather$\r$\n\
   - A launcher, in-game settings (F12) and a report after every match$\r$\n$\r$\n\
@@ -140,22 +150,35 @@ Function GameIn
   StrCpy $R9 ""
 FunctionEnd
 
-Function TryDir
-  ; $R9 = candidate folder: the GOG / Gold game goes to $GogDir, NeoEE's copy (neoee.dll) to $NeoDir
-  Call GameIn
-  ${If} $R9 != ""
-    IfFileExists "$R9\Empire Earth.exe" 0 done
-    IfFileExists "$R9\neoee.dll" neo
-      ${If} $GogDir == ""
-        StrCpy $GogDir $R9
-      ${EndIf}
-      Goto done
-    neo:
-      ${If} $NeoDir == ""
-        StrCpy $NeoDir $R9
-      ${EndIf}
+Function Edition
+  ; $R9 = a game folder; $R4 = "NeoEE", "${EEP_EDITION_STEAM}" or "" (GOG, CD). The scripts and the launcher tell them apart in the same way.
+  StrCpy $R4 "NeoEE"
+  IfFileExists "$R9\neoee.dll" done
+  ${StrStr} $R4 "$R9\" "\steamapps\"
+  ${If} $R4 != ""
+    StrCpy $R4 "${EEP_EDITION_STEAM}"
   ${EndIf}
   done:
+FunctionEnd
+
+Function TryDir
+  ; $R9 = candidate folder: the first Steam copy goes to $SteamDir, NeoEE's to $NeoDir, any other to $GogDir
+  Call GameIn
+  ${If} $R9 == ""
+    Return
+  ${EndIf}
+  Call Edition
+  ${If} $R4 == "NeoEE"
+    ${If} $NeoDir == ""
+      StrCpy $NeoDir $R9
+    ${EndIf}
+  ${ElseIf} $R4 == "${EEP_EDITION_STEAM}"
+    ${If} $SteamDir == ""
+      StrCpy $SteamDir $R9
+    ${EndIf}
+  ${ElseIf} $GogDir == ""
+    StrCpy $GogDir $R9
+  ${EndIf}
 FunctionEnd
 
 Function FindGOG
@@ -176,12 +199,20 @@ Function FindGOG
   ${Loop}
 FunctionEnd
 
+!macro OwnCopy SUFFIX
+  ReadRegStr $R9 HKLM "${UNKEY}${SUFFIX}" "InstallLocation"
+  Call TryDir
+  ReadRegDWORD $0 HKLM "${UNKEY}${SUFFIX}" "NoHD"
+  ${If} $0 == 1
+    StrCpy $HD 0
+  ${EndIf}
+!macroend
+
 Function FindOwn
   ; the copies ${EEP_NAME} is installed in come first: an update goes where it was before
-  ReadRegStr $R9 HKLM "${UNKEY}" "InstallLocation"
-  Call TryDir
-  ReadRegStr $R9 HKLM "${UNKEY}NeoEE" "InstallLocation"
-  Call TryDir
+  !insertmacro OwnCopy "${EEP_EDITION_STEAM}"
+  !insertmacro OwnCopy ""
+  !insertmacro OwnCopy "NeoEE"
 FunctionEnd
 
 Function FindSteam
@@ -193,27 +224,45 @@ Function FindSteam
     StrCpy $R7 $R9
     StrCpy $R9 "$R7\steamapps\common\Empire Earth Gold Edition"
     Call TryDir
-    ; Steam's other library folders: lines like   "path"   "D:\\SteamLibrary"
+    ; Steam's other library folders: lines like   "path"   "D:\\SteamLibrary". Reading stops at the game, or after
+    ; more libraries ($6) or lines ($7) than any PC has: a broken list must not keep Setup busy for minutes.
+    StrCpy $6 0
+    StrCpy $7 0
     ClearErrors
+    StrCpy $R3 0
     FileOpen $0 "$R7\steamapps\libraryfolders.vdf" r
     ${IfNot} ${Errors}
       ${Do}
+        ${If} $SteamDir != ""
+        ${OrIf} $6 >= 64
+        ${OrIf} $7 >= 20000
+          ${Break}
+        ${EndIf}
+        IntOp $7 $7 + 1
         ClearErrors
-        FileSeek $0 0 CUR $3
         FileRead $0 $1
         ${If} ${Errors}
           ${Break}
         ${EndIf}
-        ${StrStr} $2 $1 '"path"'
-        ${If} $2 != ""
+        ${Do}                                   ; without the tabs before it
+          StrCpy $2 $1 1
+          ${If} $2 != "$\t"
+          ${AndIf} $2 != " "
+            ${Break}
+          ${EndIf}
+          StrCpy $1 $1 "" 1
+        ${Loop}
+        StrCpy $2 $1 6
+        ${If} $2 == '"path"'
+          IntOp $6 $6 + 1
           ; the file is UTF-8 and FileRead takes it for the PC's own code page: read the same line again
           FileSeek $0 0 CUR $4
-          FileSeek $0 $3 SET
-          IntOp $4 $4 - $3
+          FileSeek $0 $R3 SET
+          IntOp $4 $4 - $R3
           IntOp $5 $4 + 1
           System::Alloc $5                      ; filled with zeros: the text ends at the last one
           Pop $5
-          System::Call 'kernel32::ReadFile(p r0, p r5, i r4, *i .r6, p 0)'
+          System::Call 'kernel32::ReadFile(p r0, p r5, i r4, *i .r3, p 0)'
           System::Call 'kernel32::MultiByteToWideChar(i 65001, i 0, p r5, i -1, w .r1, i ${NSIS_MAX_STRLEN})'
           System::Free $5
           ${WordFind} $1 '"' "+4" $2
@@ -221,6 +270,7 @@ Function FindSteam
           StrCpy $R9 "$R9\steamapps\common\Empire Earth Gold Edition"
           Call TryDir
         ${EndIf}
+        FileSeek $0 0 CUR $R3                   ; where the next line starts
       ${Loop}
       FileClose $0
     ${EndIf}
@@ -252,6 +302,10 @@ Function FindNeoEE
 FunctionEnd
 
 Function .onInit
+  StrCpy $HD 1
+  StrCpy $Dgv 0
+  StrCpy $Warn ""
+  StrCpy $SteamDir ""
   StrCpy $GogDir ""
   StrCpy $NeoDir ""
   StrCpy $OtherDir ""
@@ -308,19 +362,20 @@ Function .onInit
   Call TryDir
   StrCpy $R9 "D:\Neo Empire Earth\Empire Earth"
   Call TryDir
+  StrCpy $AocSteam ""
   StrCpy $AocGog ""
   StrCpy $AocNeo ""
-  StrCpy $R9 $GogDir
-  Call FindAoc
-  StrCpy $R9 $NeoDir
-  Call FindAoc
+  Call FindAocs
   StrCpy $UseAoc 0
-  ${If} $AocGog != ""
-  ${OrIf} $AocNeo != ""
+  ${If} "$AocSteam$AocGog$AocNeo" != ""
     StrCpy $UseAoc 1
   ${EndIf}
+  StrCpy $UseSteam 0
   StrCpy $UseGog 0
   StrCpy $UseNeo 0
+  ${If} $SteamDir != ""
+    StrCpy $UseSteam 1
+  ${EndIf}
   ${If} $GogDir != ""
     StrCpy $UseGog 1
   ${EndIf}
@@ -345,13 +400,16 @@ Function .onInit
     StrCpy $Screen "3840x2160"
   ${EndIf}
   StrCpy $Hud "100"
-  StrCpy $HD 1
-  StrCpy $Dgv 0
-  ; an earlier install keeps its HUD size and screen size
-  StrCpy $R9 $GogDir
-  Call ReadSaved
+  ; the options page starts with the sizes of the first copy that has ${EEP_NAME}
   StrCpy $R9 $NeoDir
   Call ReadSaved
+  StrCpy $R9 $GogDir
+  Call ReadSaved
+  StrCpy $R9 $SteamDir
+  Call ReadSaved
+  StrCpy $HudWas $Hud
+  StrCpy $ScreenWas $Screen
+  StrCpy $HDWas $HD
 
   ; /CHECK: only look for ${EEP_FOREIGN_NAME} in the folders found; /S: look before anything is written.
   ; Exit codes: 0 done, 2 ${EEP_FOREIGN_NAME} found (nothing changed), 3 no game found, 4 stopped half-way
@@ -373,15 +431,14 @@ Function .onInit
     SetErrorLevel 2
     Quit
   ${EndIf}
-  ${If} $GogDir == ""
-  ${AndIf} $NeoDir == ""
+  ${If} "$SteamDir$GogDir$NeoDir" == ""
     StrCpy $2 "Empire Earth was not found on this PC. Nothing was changed."
     Call WriteLog
     SetErrorLevel 3
     Quit
   ${EndIf}
   ${If} $1 == "yes"
-    StrCpy $2 "Ready to install: no ${EEP_FOREIGN_NAME} in the folders found: $GogDir | $NeoDir | $AocGog | $AocNeo"
+    StrCpy $2 "Ready to install: no ${EEP_FOREIGN_NAME} in the folders found: $SteamDir | $GogDir | $NeoDir | $AocSteam | $AocGog | $AocNeo"
     Call WriteLog
     SetErrorLevel 0
     Quit
@@ -416,9 +473,11 @@ Function FindForeign
   ; folder: installing over it would back up its files as if they were the game's. Every chosen folder is
   ; looked at before the first one is changed.
   StrCpy $Foreign ""
+  !insertmacro CheckForeign $UseSteam $SteamDir
   !insertmacro CheckForeign $UseGog $GogDir
   !insertmacro CheckForeign $UseNeo $NeoDir
   !insertmacro CheckForeign 1 $OtherDir
+  !insertmacro CheckForeign $UseAoc $AocSteam
   !insertmacro CheckForeign $UseAoc $AocGog
   !insertmacro CheckForeign $UseAoc $AocNeo
 FunctionEnd
@@ -438,47 +497,121 @@ Function FindAoc
   ${If} $R7 == ""
     Return
   ${EndIf}
-  IfFileExists "$R7\neoee.dll" 0 +3
-    StrCpy $AocNeo $R7
-    Return
-  StrCpy $AocGog $R7
+  StrCpy $R9 $R7
+  Call SetAoc
+FunctionEnd
+
+Function SetAoc
+  ; $R9 = a folder of The Art of Conquest
+  Call Edition
+  ${If} $R4 == "NeoEE"
+    StrCpy $AocNeo $R9
+  ${ElseIf} $R4 == "${EEP_EDITION_STEAM}"
+    StrCpy $AocSteam $R9
+  ${Else}
+    StrCpy $AocGog $R9
+  ${EndIf}
+FunctionEnd
+
+Function FindAocs
+  StrCpy $R9 $SteamDir
+  Call FindAoc
+  StrCpy $R9 $GogDir
+  Call FindAoc
+  StrCpy $R9 $NeoDir
+  Call FindAoc
 FunctionEnd
 
 Function AocLabel
   ; the text of the Art of Conquest line, into $R6
+  StrCpy $R6 ""
+  ${If} $AocSteam != ""
+    StrCpy $R6 "$R6, ${EEP_EDITION_STEAM}"
+  ${EndIf}
   ${If} $AocGog != ""
-  ${AndIf} $AocNeo != ""
-    StrCpy $R6 "The Art of Conquest (${EEP_EDITIONS} and NeoEE): the new graphics only"
-  ${ElseIf} $AocGog != ""
-    StrCpy $R6 "The Art of Conquest (${EEP_EDITIONS}): the new graphics only"
-  ${ElseIf} $AocNeo != ""
-    StrCpy $R6 "The Art of Conquest (NeoEE): the new graphics only"
-  ${Else}
+    StrCpy $R6 "$R6, ${EEP_EDITION_GOG}"
+  ${EndIf}
+  ${If} $AocNeo != ""
+    StrCpy $R6 "$R6, NeoEE"
+  ${EndIf}
+  ${If} $R6 == ""
     StrCpy $R6 "The Art of Conquest: not found next to Empire Earth"
+  ${Else}
+    StrCpy $R6 $R6 "" 2
+    StrCpy $R6 "The Art of Conquest ($R6): the new graphics only"
   ${EndIf}
 FunctionEnd
 
-Function ReadSaved
-  ${If} $R9 == ""
-    Return
-  ${EndIf}
-  IfFileExists "$R9\${EEP_BACKUP_DIR}\hudsize.txt" 0 +6
+Function ReadHud
+  ; $R9 = a game folder; $R6 = its saved HUD size ("" if none)
+  StrCpy $R6 ""
+  ${If} ${FileExists} "$R9\${EEP_BACKUP_DIR}\hudsize.txt"
     FileOpen $0 "$R9\${EEP_BACKUP_DIR}\hudsize.txt" r
     FileRead $0 $1
     FileClose $0
     StrCpy $1 $1 3
-    StrCpy $Hud $1
-  IfFileExists "$R9\${EEP_BACKUP_DIR}\screen.txt" 0 +5
+    ${If} $1 == "100"
+    ${OrIf} $1 == "115"
+    ${OrIf} $1 == "130"
+      StrCpy $R6 $1
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function ReadSaved
+  ; $R9 = a game folder: its saved HUD size into $Hud, its screen size into $Screen (nothing saved: they stay)
+  ${If} $R9 == ""
+    Return
+  ${EndIf}
+  Call ReadHud
+  ${If} $R6 != ""
+    StrCpy $Hud $R6
+  ${EndIf}
+  ${If} ${FileExists} "$R9\${EEP_BACKUP_DIR}\screen.txt"
     FileOpen $0 "$R9\${EEP_BACKUP_DIR}\screen.txt" r
     FileRead $0 $1
     FileClose $0
-    StrCpy $Screen $1 9
+    StrCpy $1 $1 9
+    Call KnownScreen
+    ; before 3.11.0 the launcher changed the game's own setting only: that one is newer
+    StrCpy $R6 "Software\SSSI\Empire Earth"
+    ${If} ${FileExists} "$R9\neoee.dll"
+      StrCpy $R6 "Software\Neo\Empire Earth"
+    ${EndIf}
+    ReadRegDWORD $0 HKCU "$R6" "Game Window Width"
+    ReadRegDWORD $1 HKCU "$R6" "Game Window Height"
+    StrCpy $1 "$0x$1"
+    Call KnownScreen
+  ${EndIf}
+FunctionEnd
+
+Function KnownScreen
+  ; $1 = a screen size: into $Screen when it is one of the four
+  ${If} $1 == "1920x1080"
+  ${OrIf} $1 == "2560x1440"
+  ${OrIf} $1 == "3440x1440"
+  ${OrIf} $1 == "3840x2160"
+    StrCpy $Screen $1
+  ${EndIf}
 FunctionEnd
 
 ; ------------------------------------------------------------------ the options page
+!macro CopyLine CHK DIR USE Y TEXT NONE
+  ${If} ${DIR} != ""
+    ${NSD_CreateCheckbox} 6u ${Y} 100% 11u "${TEXT}:  ${DIR}"
+  ${Else}
+    ${NSD_CreateCheckbox} 6u ${Y} 100% 11u "${TEXT}: ${NONE}"
+  ${EndIf}
+  Pop ${CHK}
+  ${If} ${DIR} == ""
+    EnableWindow ${CHK} 0
+  ${ElseIf} ${USE} == 1
+    ${NSD_Check} ${CHK}
+  ${EndIf}
+!macroend
+
 Function OptionsShow
-  ${If} $GogDir == ""
-  ${AndIf} $NeoDir == ""
+  ${If} "$SteamDir$GogDir$NeoDir" == ""
     !insertmacro MUI_HEADER_TEXT "Ready to install" "Setup did not find Empire Earth by itself: click $\"Find the game...$\" and choose Empire Earth.exe."
   ${Else}
     !insertmacro MUI_HEADER_TEXT "Ready to install" "Setup found your Empire Earth. Click Install - everything can be changed later in the launcher."
@@ -487,55 +620,35 @@ Function OptionsShow
   Pop $0
   ${NSD_CreateLabel} 0 0 100% 10u "Install ${EEP_NAME} into:"
   Pop $0
-  ${If} $GogDir != ""
-    ${NSD_CreateCheckbox} 6u 11u 100% 11u "Empire Earth (${EEP_EDITIONS}):  $GogDir"
-  ${Else}
-    ${NSD_CreateCheckbox} 6u 11u 100% 11u "Empire Earth (${EEP_EDITIONS}): not found"
-  ${EndIf}
-  Pop $ChkGog
-  ${If} $GogDir == ""
-    EnableWindow $ChkGog 0
-  ${ElseIf} $UseGog == 1
-    ${NSD_Check} $ChkGog
-  ${EndIf}
-  ${If} $NeoDir != ""
-    ${NSD_CreateCheckbox} 6u 23u 100% 11u "NeoEE, for online play:  $NeoDir"
-  ${Else}
-    ${NSD_CreateCheckbox} 6u 23u 100% 11u "NeoEE, for online play: not installed (get it from neoee.net)"
-  ${EndIf}
-  Pop $ChkNeo
-  ${If} $NeoDir == ""
-    EnableWindow $ChkNeo 0
-  ${ElseIf} $UseNeo == 1
-    ${NSD_Check} $ChkNeo
-  ${EndIf}
+  !insertmacro CopyLine $ChkSteam $SteamDir $UseSteam 9u "Empire Earth (${EEP_EDITION_STEAM})" "not found"
+  !insertmacro CopyLine $ChkGog $GogDir $UseGog 20u "Empire Earth (${EEP_EDITION_GOG})" "not found"
+  !insertmacro CopyLine $ChkNeo $NeoDir $UseNeo 31u "NeoEE, for online play" "not installed (get it from neoee.net)"
   Call AocLabel
-  ${NSD_CreateCheckbox} 6u 35u 100% 11u "$R6"
+  ${NSD_CreateCheckbox} 6u 42u 100% 11u "$R6"
   Pop $ChkAoc
-  ${If} $AocGog == ""
-  ${AndIf} $AocNeo == ""
+  ${If} "$AocSteam$AocGog$AocNeo" == ""
     EnableWindow $ChkAoc 0
   ${ElseIf} $UseAoc == 1
     ${NSD_Check} $ChkAoc
   ${EndIf}
-  ${NSD_CreateLabel} 6u 49u 58u 10u "Another folder:"
+  ${NSD_CreateLabel} 6u 57u 58u 10u "Another folder:"
   Pop $0
-  ${NSD_CreateText} 64u 47u 58% 12u "$OtherDir"
+  ${NSD_CreateText} 64u 55u 58% 12u "$OtherDir"
   Pop $TxtOther
-  ${NSD_CreateBrowseButton} 82% 47u 18% 13u "Find the game..."
+  ${NSD_CreateBrowseButton} 82% 55u 18% 13u "Find the game..."
   Pop $0
   ${NSD_OnClick} $0 BrowseOther
 
-  ${NSD_CreateLabel} 0 65u 100% 10u "Screen size (your monitor: $MonW x $MonH)"
+  ${NSD_CreateLabel} 0 71u 100% 10u "Screen size (your monitor: $MonW x $MonH)"
   Pop $0
-  ${NSD_CreateRadioButton} 6u 75u 24% 11u "1920 x 1080"
+  ${NSD_CreateRadioButton} 6u 80u 24% 11u "1920 x 1080"
   Pop $RadScr0
   ${NSD_AddStyle} $RadScr0 ${WS_GROUP}
-  ${NSD_CreateRadioButton} 26% 75u 24% 11u "2560 x 1440"
+  ${NSD_CreateRadioButton} 26% 80u 24% 11u "2560 x 1440"
   Pop $RadScr1
-  ${NSD_CreateRadioButton} 50% 75u 25% 11u "3440 x 1440"
+  ${NSD_CreateRadioButton} 50% 80u 25% 11u "3440 x 1440"
   Pop $RadScr2
-  ${NSD_CreateRadioButton} 75% 75u 25% 11u "3840 x 2160"
+  ${NSD_CreateRadioButton} 75% 80u 25% 11u "3840 x 2160"
   Pop $RadScr3
   ${If} $Screen == "1920x1080"
     ${NSD_Check} $RadScr0
@@ -547,14 +660,14 @@ Function OptionsShow
     ${NSD_Check} $RadScr1
   ${EndIf}
 
-  ${NSD_CreateLabel} 0 91u 100% 10u "HUD and text size"
+  ${NSD_CreateLabel} 0 94u 100% 10u "HUD and text size"
   Pop $0
-  ${NSD_CreateRadioButton} 6u 101u 24% 11u "100%  normal"
+  ${NSD_CreateRadioButton} 6u 103u 24% 11u "100%  normal"
   Pop $RadHud0
   ${NSD_AddStyle} $RadHud0 ${WS_GROUP}
-  ${NSD_CreateRadioButton} 26% 101u 24% 11u "115%  large"
+  ${NSD_CreateRadioButton} 26% 103u 24% 11u "115%  large"
   Pop $RadHud1
-  ${NSD_CreateRadioButton} 50% 101u 30% 11u "130%  extra large"
+  ${NSD_CreateRadioButton} 50% 103u 30% 11u "130%  extra large"
   Pop $RadHud2
   ${If} $Hud == "115"
     ${NSD_Check} $RadHud1
@@ -564,13 +677,13 @@ Function OptionsShow
     ${NSD_Check} $RadHud0
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 0 118u 100% 11u "Ultra HD textures: AI-upscaled units, buildings, trees and terrain (recommended)"
+  ${NSD_CreateCheckbox} 0 117u 100% 11u "Ultra HD textures: AI-upscaled units, buildings, trees and terrain (recommended)"
   Pop $ChkHD
   ${NSD_AddStyle} $ChkHD ${WS_GROUP}
   ${If} $HD == 1
     ${NSD_Check} $ChkHD
   ${EndIf}
-  ${NSD_CreateCheckbox} 0 130u 100% 11u "Also download dgVoodoo2 (only for the old classic renderers - not needed)"
+  ${NSD_CreateCheckbox} 0 128u 100% 11u "Also download dgVoodoo2 (only for the old classic renderers - not needed)"
   Pop $ChkDgv
   ${If} $Dgv == 1
     ${NSD_Check} $ChkDgv
@@ -592,9 +705,15 @@ Function BrowseOther
   Call UseFolder
 FunctionEnd
 
+!macro CopyChosen CHK TEXT
+  ${NSD_SetText} ${CHK} "${TEXT}"
+  EnableWindow ${CHK} 1
+  ${NSD_Check} ${CHK}
+!macroend
+
 Function UseFolder
-  ; 3.5.1: a folder chosen with Browse (or typed) is checked at once: a GOG / Gold game fills and ticks
-  ; the GOG / Gold line, NeoEE's copy the NeoEE line; anything else says what is wrong with it
+  ; 3.5.1: a folder chosen with Browse (or typed) is checked at once: it fills and ticks the line of Steam,
+  ; GOG or NeoEE; anything else says what is wrong with it
   StrCpy $R7 $R9
   Call GameIn
   ${If} $R9 == ""
@@ -607,10 +726,8 @@ Function UseFolder
     StrCpy $R6 "$R7"
     IfFileExists "$R7\EE-AOC.exe" +2
       StrCpy $R6 "$R7\Empire Earth - The Art of Conquest"
-    IfFileExists "$R6\neoee.dll" 0 +3
-      StrCpy $AocNeo $R6
-      Goto +2
-    StrCpy $AocGog $R6
+    StrCpy $R9 $R6
+    Call SetAoc
     Call AocLabel
     ${NSD_SetText} $ChkAoc "$R6"
     EnableWindow $ChkAoc 1
@@ -619,26 +736,21 @@ Function UseFolder
     ${NSD_SetText} $TxtOther ""
     Return
   ${EndIf}
-  IfFileExists "$R9\neoee.dll" neo
-    StrCpy $GogDir $R9
-    ${NSD_SetText} $ChkGog "Empire Earth (${EEP_EDITIONS}):  $GogDir"
-    EnableWindow $ChkGog 1
-    ${NSD_Check} $ChkGog
-    Goto used
-  neo:
+  Call Edition
+  ${If} $R4 == "NeoEE"
     StrCpy $NeoDir $R9
-    ${NSD_SetText} $ChkNeo "NeoEE, for online play:  $NeoDir"
-    EnableWindow $ChkNeo 1
-    ${NSD_Check} $ChkNeo
-  used:
+    !insertmacro CopyChosen $ChkNeo "NeoEE, for online play:  $NeoDir"
+  ${ElseIf} $R4 == "${EEP_EDITION_STEAM}"
+    StrCpy $SteamDir $R9
+    !insertmacro CopyChosen $ChkSteam "Empire Earth (${EEP_EDITION_STEAM}):  $SteamDir"
+  ${Else}
+    StrCpy $GogDir $R9
+    !insertmacro CopyChosen $ChkGog "Empire Earth (${EEP_EDITION_GOG}):  $GogDir"
+  ${EndIf}
   StrCpy $OtherDir ""
   ${NSD_SetText} $TxtOther ""
-  StrCpy $R9 $GogDir                                  ; 3.9.5: The Art of Conquest next to the chosen game
-  Call FindAoc
-  StrCpy $R9 $NeoDir
-  Call FindAoc
-  ${If} $AocGog != ""
-  ${OrIf} $AocNeo != ""
+  Call FindAocs                                       ; 3.9.5: The Art of Conquest next to the chosen game
+  ${If} "$AocSteam$AocGog$AocNeo" != ""
     Call AocLabel
     ${NSD_SetText} $ChkAoc "$R6"
     EnableWindow $ChkAoc 1
@@ -677,12 +789,13 @@ Function OptionsLeave
   ${EndIf}
   ${NSD_GetState} $ChkHD $HD
   ${NSD_GetState} $ChkDgv $Dgv
+  ${NSD_GetState} $ChkSteam $UseSteam
   ${NSD_GetState} $ChkGog $UseGog
   ${NSD_GetState} $ChkNeo $UseNeo
   ${NSD_GetState} $ChkAoc $UseAoc
   ${NSD_GetText} $TxtOther $OtherDir
   ${If} $OtherDir != ""
-    ; a typed folder: the same check as Browse (it then shows on the GOG / Gold or NeoEE line)
+    ; a typed folder: the same check as Browse (it then shows on its own line)
     StrCpy $R9 $OtherDir
     StrCpy $R8 $R9 4 -4
     ${If} $R8 == ".exe"                               ; 3.9.5: the program's own path pasted in
@@ -693,11 +806,13 @@ Function OptionsLeave
     ${If} $OtherDir != ""
       Abort
     ${EndIf}
+    ${NSD_GetState} $ChkSteam $UseSteam
     ${NSD_GetState} $ChkGog $UseGog
     ${NSD_GetState} $ChkNeo $UseNeo
     ${NSD_GetState} $ChkAoc $UseAoc
   ${EndIf}
-  ${If} $UseGog != 1
+  ${If} $UseSteam != 1
+  ${AndIf} $UseGog != 1
   ${AndIf} $UseNeo != 1
   ${AndIf} $UseAoc != 1
   ${AndIf} $OtherDir == ""
@@ -721,6 +836,10 @@ Section "Install"
   SetDetailsPrint both
   StrCpy $Done 0
   StrCpy $Failed 0
+  ${If} $UseSteam == 1
+    StrCpy $INSTDIR $SteamDir
+    Call InstallOne
+  ${EndIf}
   ${If} $UseGog == 1
     StrCpy $INSTDIR $GogDir
     Call InstallOne
@@ -734,6 +853,10 @@ Section "Install"
     Call InstallOne
   ${EndIf}
   ${If} $UseAoc == 1
+    ${If} $AocSteam != ""
+      StrCpy $INSTDIR $AocSteam
+      Call InstallAoc
+    ${EndIf}
     ${If} $AocGog != ""
       StrCpy $INSTDIR $AocGog
       Call InstallAoc
@@ -745,7 +868,7 @@ Section "Install"
   ${EndIf}
   SetOutPath "$TEMP"
   ${If} $Failed > 0
-    MessageBox MB_ICONSTOP "The installation did not finish in $Failed folder(s). The list says where it stopped.$\r$\nNothing that was already copied is lost: running Setup again continues it." /SD IDOK
+    MessageBox MB_ICONSTOP "The installation did not finish in $Failed folder(s). The list says where it stopped.$\r$\nYour own files are safe: run Setup again to continue, or remove ${EEP_NAME} in Windows Settings > Apps." /SD IDOK
     StrCpy $2 "The installation did not finish in $Failed folder(s)."
     Call WriteLog
     SetErrorLevel 4
@@ -755,12 +878,15 @@ Section "Install"
     Abort
   ${EndIf}
   DetailPrint "Done: ${EEP_TITLE} installed ($Done of the game's folders)."
-  StrCpy $2 "Installed ($Done of the game's folders)."
+  StrCpy $2 "Installed ($Done of the game's folders).$Warn"
   Call WriteLog
   ; 3.9.9: one shortcut and one launcher for every copy: pick the game at the top of the launcher
   StrCpy $FinText "Start the game with the $\"${EEP_SHORTCUT}$\" shortcut on the desktop. At the top of the launcher, pick the game to play:"
+  ${If} $UseSteam == 1
+    StrCpy $FinText "$FinText$\r$\n  - Empire Earth (${EEP_EDITION_STEAM})"
+  ${EndIf}
   ${If} $UseGog == 1
-    StrCpy $FinText "$FinText$\r$\n  - Empire Earth (${EEP_EDITIONS})"
+    StrCpy $FinText "$FinText$\r$\n  - Empire Earth (${EEP_EDITION_GOG})"
   ${EndIf}
   ${If} $UseNeo == 1
     StrCpy $FinText "$FinText$\r$\n  - Empire Earth (NeoEE): online play"
@@ -771,64 +897,152 @@ Section "Install"
   ${If} $UseAoc == 1
     StrCpy $FinText "$FinText$\r$\n  - The Art of Conquest: the new graphics"
   ${EndIf}
-  StrCpy $FinText "$FinText$\r$\n$\r$\nIn a game, F12 opens the ${EEP_NAME} settings."
+  StrCpy $FinText "$FinText$\r$\n$\r$\nIn a game, F12 opens the ${EEP_NAME} settings.$Warn"
 SectionEnd
 
-Function InstallOne
-  DetailPrint "Installing into $INSTDIR (screen $Screen, HUD $Hud%)..."
-  StrCpy $1 ""
-  ${If} $HD != 1
-    StrCpy $1 "-NoHD"
+Function AskAgain
+  ; $0 = the script's exit code; asks when the game or the launcher was running. $R5 = "yes": try once more
+  StrCpy $R5 "no"
+  ${If} $0 == 5
+    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "Empire Earth or the ${EEP_NAME} launcher is still running in$\r$\n$INSTDIR$\r$\n$\r$\nClose it, then click Retry." /SD IDCANCEL IDCANCEL +2
+      StrCpy $R5 "yes"
   ${EndIf}
-  ${If} $Dgv != 1
-    StrCpy $1 "$1 -SkipDgVoodoo"
-  ${EndIf}
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}install.ps1" -GameDir "$INSTDIR" -HudSize $Hud -Screen $Screen $1'
-  Pop $0
-  ${If} $0 != 0
-    DetailPrint "Not finished in $INSTDIR (error $0): the list above says where it stopped."
-    IntOp $Failed $Failed + 1
-    Return
-  ${EndIf}
+FunctionEnd
 
-  ; the maintenance tools stay next to the game: HUD size, renderer switches, README, the uninstaller
-  DetailPrint "Adding the uninstaller..."
-  CreateDirectory "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\README.txt" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}hudsize.ps1" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}safe_renderer.ps1" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}uninstall.ps1" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\dgVoodoo.${EEP_ID}.conf" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\Change HUD size.bat" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\Use ${EEP_FILE_NAME} Renderer.bat" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_NAME} Renderer - classic mode (dgVoodoo).bat" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\Safe Renderer (fixes crash on map start).bat" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\classic" "$INSTDIR\${EEP_TOOLS_DIR}"
+Function AppsKey
+  ; $INSTDIR's entry in Windows Settings > Apps: $UnKey and $UnName. $R2 = "" or "AoC", $R1 = the name before the edition.
+  StrCpy $R9 $INSTDIR
+  Call Edition
+  StrCpy $UnKey "${UNKEY}$R2$R4"
+  StrCpy $UnName "$R1"
+  ${If} $R2 == "AoC"
+    StrCpy $UnName "$R1 (The Art of Conquest)"
+    ${If} $R4 != ""
+      StrCpy $UnName "$R1 (The Art of Conquest, $R4)"
+    ${EndIf}
+  ${ElseIf} $R4 != ""
+    StrCpy $UnName "$R1 ($R4)"
+  ${EndIf}
+  ; before 3.11.0 Steam's copy had the entry that is GOG's now: the copy it points at takes it along
+  ${If} $R4 == "${EEP_EDITION_STEAM}"
+    ReadRegStr $0 HKLM "${UNKEY}$R2" "InstallLocation"
+    ${If} $0 == $INSTDIR
+      ReadRegDWORD $0 HKLM "${UNKEY}$R2" "NoHD"
+      ${If} $0 == 1
+        WriteRegDWORD HKLM "$UnKey" "NoHD" 1
+      ${EndIf}
+      WriteRegStr HKLM "$UnKey" "InstallLocation" "$INSTDIR"
+      DeleteRegKey HKLM "${UNKEY}$R2"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function AddApp
+  ; the uninstaller and the entry in Windows Settings > Apps
   WriteUninstaller "$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"
-
-  StrCpy $UnKey "${UNKEY}"
-  StrCpy $UnName "${EEP_TITLE}"
-  IfFileExists "$INSTDIR\neoee.dll" 0 +3
-    StrCpy $UnKey "${UNKEY}NeoEE"
-    StrCpy $UnName "${EEP_TITLE} (NeoEE)"
-
   WriteRegStr HKLM "$UnKey" "DisplayName" "$UnName"
   WriteRegStr HKLM "$UnKey" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "$UnKey" "Publisher" "${EEP_TITLE} mod"
-  WriteRegStr HKLM "$UnKey" "Comments" "New menus and HUD, widescreen and modern Direct3D 11 graphics for Empire Earth"
   WriteRegStr HKLM "$UnKey" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "$UnKey" "DisplayIcon" "$INSTDIR\${EEP_LAUNCHER_EXE},0"
   WriteRegStr HKLM "$UnKey" "UninstallString" '"$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"'
   WriteRegStr HKLM "$UnKey" "QuietUninstallString" '"$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe" /S'
   WriteRegDWORD HKLM "$UnKey" "NoModify" 1
   WriteRegDWORD HKLM "$UnKey" "NoRepair" 1
-  ${If} $HD == 1
-    WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 520000
-  ${Else}
-    WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 390000
+FunctionEnd
+
+Function NotInstalled
+  ; $0 = the script's exit code: say so, and take the uninstaller away again when the script changed nothing
+  DetailPrint "Not finished in $INSTDIR (error $0): the list above says where it stopped."
+  IntOp $Failed $Failed + 1
+  ${If} $New == 1
+    ${If} $0 == 2
+    ${OrIf} $0 == 5
+    ${OrIf} $0 == 6
+      RMDir /r "$INSTDIR\${EEP_TOOLS_DIR}"
+      DeleteRegKey HKLM "$UnKey"
+    ${EndIf}
   ${EndIf}
-  StrCpy $LastDir $INSTDIR
-  ${If} $Done == 0
+FunctionEnd
+
+!macro Tool FILE
+  CopyFiles /SILENT "${FILE}" "$INSTDIR\${EEP_TOOLS_DIR}"
+!macroend
+
+Function InstallOne
+  StrCpy $R1 "${EEP_TITLE}"
+  StrCpy $R2 ""
+  Call AppsKey
+  StrCpy $New 1
+  ${If} ${FileExists} "$INSTDIR\${EEP_BACKUP_DIR}\manifest.txt"
+    StrCpy $New 0
+  ${EndIf}
+  ; a copy that has ${EEP_NAME} keeps its own sizes and textures, unless the player changed them on the page
+  StrCpy $R9 $INSTDIR
+  Call ReadHud
+  ReadRegDWORD $R3 HKLM "$UnKey" "NoHD"
+  ${If} $New == 1
+  ${OrIf} $R6 == ""
+  ${OrIf} $Hud != $HudWas
+    StrCpy $R6 $Hud
+  ${EndIf}
+  StrCpy $1 "-HudSize $R6"
+  ${If} $New == 1
+  ${OrIf} $Screen != $ScreenWas
+    StrCpy $1 "$1 -Screen $Screen"
+  ${EndIf}
+  ${If} $New == 1
+  ${OrIf} $HD != $HDWas
+    StrCpy $R3 0
+    ${If} $HD != 1
+      StrCpy $R3 1
+    ${EndIf}
+  ${EndIf}
+  ${If} $R3 == 1
+    StrCpy $1 "$1 -NoHD"
+  ${EndIf}
+  ${If} $Dgv != 1
+    StrCpy $1 "$1 -SkipDgVoodoo"
+  ${EndIf}
+
+  ; the maintenance tools stay next to the game: HUD size, renderer switches, README, the uninstaller. They come
+  ; first: an install that is broken off can be removed.
+  DetailPrint "Installing into $INSTDIR ($1)..."
+  CreateDirectory "$INSTDIR\${EEP_TOOLS_DIR}"
+  !insertmacro Tool "$PLUGINSDIR\pkg\README.txt"
+  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}hudsize.ps1"
+  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}safe_renderer.ps1"
+  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}uninstall.ps1"
+  !insertmacro Tool "$PLUGINSDIR\pkg\dgVoodoo.${EEP_ID}.conf"
+  !insertmacro Tool "$PLUGINSDIR\pkg\Change HUD size.bat"
+  !insertmacro Tool "$PLUGINSDIR\pkg\Use ${EEP_FILE_NAME} Renderer.bat"
+  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_NAME} Renderer - classic mode (dgVoodoo).bat"
+  !insertmacro Tool "$PLUGINSDIR\pkg\Safe Renderer (fixes crash on map start).bat"
+  !insertmacro Tool "$PLUGINSDIR\pkg\classic"
+  Call AddApp
+  WriteRegStr HKLM "$UnKey" "Comments" "New menus and HUD, widescreen and modern Direct3D 11 graphics for Empire Earth"
+  WriteRegDWORD HKLM "$UnKey" "NoHD" "0$R3"
+  ${If} $R3 == 1
+    WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 390000
+  ${Else}
+    WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 520000
+  ${EndIf}
+  again:
+  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}install.ps1" -GameDir "$INSTDIR" $1'
+  Pop $0
+  Call AskAgain
+  StrCmp $R5 "yes" again
+  ${If} $0 == 7
+    StrCpy $Warn "$Warn$\r$\n$\r$\nThe Empire Earth.exe in $INSTDIR is a build ${EEP_NAME} does not know: the menus may not fit the screen there."
+  ${ElseIf} $0 != 0
+    Call NotInstalled
+    Return
+  ${EndIf}
+  Call Installed
+FunctionEnd
+
+Function Installed
+  ${If} $RunDir == ""
     StrCpy $RunDir $INSTDIR
   ${EndIf}
   IntOp $Done $Done + 1
@@ -838,33 +1052,29 @@ FunctionEnd
 Function InstallAoc
   ; 3.9: The Art of Conquest: the ${EEP_RENDERER_NAME} only (${EEP_FILE_PREFIX}aoc.ps1), with its own uninstaller
   DetailPrint "The Art of Conquest: adding the ${EEP_RENDERER_NAME} in $INSTDIR..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$INSTDIR"'
-  Pop $0
-  ${If} $0 != 0
-    DetailPrint "Not finished in $INSTDIR (error $0)."
-    IntOp $Failed $Failed + 1
-    Return
+  StrCpy $R1 "${EEP_TITLE} Renderer"
+  StrCpy $R2 "AoC"
+  Call AppsKey
+  StrCpy $New 1
+  ${If} ${FileExists} "$INSTDIR\${EEP_BACKUP_DIR}\*.*"
+    StrCpy $New 0
   ${EndIf}
   CreateDirectory "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1" "$INSTDIR\${EEP_TOOLS_DIR}"
-  CopyFiles /SILENT "$PLUGINSDIR\pkg\README.txt" "$INSTDIR\${EEP_TOOLS_DIR}"
-  WriteUninstaller "$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"
-  StrCpy $UnKey "${UNKEY}AoC"
-  StrCpy $UnName "${EEP_TITLE} Renderer (The Art of Conquest)"
-  IfFileExists "$INSTDIR\neoee.dll" 0 +3
-    StrCpy $UnKey "${UNKEY}AoCNeoEE"
-    StrCpy $UnName "${EEP_TITLE} Renderer (The Art of Conquest, NeoEE)"
-  WriteRegStr HKLM "$UnKey" "DisplayName" "$UnName"
-  WriteRegStr HKLM "$UnKey" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "$UnKey" "Publisher" "${EEP_TITLE} mod"
-  WriteRegStr HKLM "$UnKey" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "$UnKey" "UninstallString" '"$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"'
-  WriteRegStr HKLM "$UnKey" "QuietUninstallString" '"$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe" /S'
-  WriteRegDWORD HKLM "$UnKey" "NoModify" 1
-  WriteRegDWORD HKLM "$UnKey" "NoRepair" 1
+  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1"
+  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}uninstall.ps1"
+  !insertmacro Tool "$PLUGINSDIR\pkg\README.txt"
+  Call AddApp
   WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 2000
-  IntOp $Done $Done + 1
-  DetailPrint "The Art of Conquest: done ($INSTDIR)."
+  again:
+  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$INSTDIR"'
+  Pop $0
+  Call AskAgain
+  StrCmp $R5 "yes" again
+  ${If} $0 != 0
+    Call NotInstalled
+    Return
+  ${EndIf}
+  Call Installed
 FunctionEnd
 
 Function RunLauncher
@@ -875,39 +1085,84 @@ Function RunLauncher
     MessageBox MB_ICONEXCLAMATION "Setup could not find the ${EEP_NAME} launcher to start it.$\r$\nStart the game with its $\"${EEP_SHORTCUT}$\" shortcut on the desktop."
     Return
   ${EndIf}
+  ; Setup has administrator rights: --as-user makes the launcher start itself again with the player's own
   SetOutPath "$RunDir"
-  ExecShell "open" "$RunDir\${EEP_LAUNCHER_EXE}" "--here"
+  ExecShell "open" "$RunDir\${EEP_LAUNCHER_EXE}" "--here --as-user"
   SetOutPath "$TEMP"
 FunctionEnd
 
 ; ------------------------------------------------------------------ uninstall
+Function un.WriteLog
+  ; $2 = the line for "%TEMP%\${EEP_FILE_NAME} Uninstall.log"
+  FileOpen $3 "$TEMP\${EEP_FILE_NAME} Uninstall.log" w
+  FileWriteUTF16LE /BOM $3 "$2$\r$\n"
+  FileClose $3
+FunctionEnd
+
+Function un.onInit
+  ; it deletes the folder it is in: only <game>\${EEP_TOOLS_DIR} with its script
+  ${GetFileName} "$INSTDIR" $R1
+  ${If} $R1 == "${EEP_TOOLS_DIR}"
+    ${If} ${FileExists} "$INSTDIR\${EEP_FILE_PREFIX}uninstall.ps1"
+    ${OrIf} ${FileExists} "$INSTDIR\${EEP_FILE_PREFIX}aoc.ps1"
+      Return
+    ${EndIf}
+  ${EndIf}
+  StrCpy $2 "This uninstaller only works in the ${EEP_TOOLS_DIR} folder of the game, not in $INSTDIR. Nothing was changed."
+  Call un.WriteLog
+  MessageBox MB_ICONSTOP "$2" /SD IDOK
+  SetErrorLevel 2
+  Quit
+FunctionEnd
+
+!macro DropApp SUFFIX
+  ReadRegStr $1 HKLM "${UNKEY}${SUFFIX}" "InstallLocation"
+  ${If} $1 == $R0
+    DeleteRegKey HKLM "${UNKEY}${SUFFIX}"
+  ${EndIf}
+!macroend
+
 Section "Uninstall"
   SetDetailsPrint both
   ; the uninstaller lives in <game>\${EEP_TOOLS_DIR}
   ${GetParent} "$INSTDIR" $R0
   ${If} ${FileExists} "$R0\EE-AOC.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\${EEP_FILE_PREFIX}aoc.ps1"
     ; 3.9: The Art of Conquest had the ${EEP_RENDERER_NAME} only
-    DetailPrint "Removing the ${EEP_RENDERER_NAME} from $R0..."
-    nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$R0" -Uninstall'
-    Pop $0
-    SetOutPath "$TEMP"
-    RMDir /r "$INSTDIR"
-    IfFileExists "$R0\neoee.dll" 0 +3
-      DeleteRegKey HKLM "${UNKEY}AoCNeoEE"
-      Return
-    DeleteRegKey HKLM "${UNKEY}AoC"
-    Return
+    StrCpy $R1 '"$INSTDIR\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$R0" -Uninstall'
+  ${Else}
+    StrCpy $R1 '"$INSTDIR\${EEP_FILE_PREFIX}uninstall.ps1" -GameDir "$R0"'
   ${EndIf}
+  again:
   DetailPrint "Removing ${EEP_TITLE} from $R0..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\${EEP_FILE_PREFIX}uninstall.ps1" -GameDir "$R0"'
+  nsExec::ExecToLog '${POWERSHELL} $R1'
   Pop $0
+  ; 0 done, 3 done but a file of the player's own was not put back, 4 there was nothing to remove
   ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION "The uninstall script reported a problem (error $0). The list above says what happened." /SD IDOK
+  ${AndIf} $0 != 3
+  ${AndIf} $0 != 4
+    StrCpy $2 "${EEP_TITLE} was not removed from $R0 (error $0). It is still listed in Windows Settings > Apps: try again there."
+    Call un.WriteLog
+    ${If} $0 == 5
+      MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "Empire Earth or the ${EEP_NAME} launcher is still running. Close it, then click Retry." /SD IDCANCEL IDRETRY again
+    ${Else}
+      MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "${EEP_TITLE} is not completely removed (error $0). The list says where it stopped.$\r$\n$\r$\nClick Retry to try again, or Cancel to do it later in Windows Settings > Apps." /SD IDCANCEL IDRETRY again
+    ${EndIf}
+    SetErrorLevel 1
+    Abort "$2"
   ${EndIf}
+  StrCpy $2 "${EEP_TITLE} has been removed from $R0."
+  ${If} $0 == 3
+    StrCpy $2 "$2 Something was left as it is: the list says what."
+    MessageBox MB_ICONINFORMATION "$2" /SD IDOK
+  ${EndIf}
+  Call un.WriteLog
   SetOutPath "$TEMP"
   RMDir /r "$INSTDIR"
-  IfFileExists "$R0\neoee.dll" 0 +3
-    DeleteRegKey HKLM "${UNKEY}NeoEE"
-    Goto +2
-  DeleteRegKey HKLM "${UNKEY}"
+  !insertmacro DropApp ""
+  !insertmacro DropApp "${EEP_EDITION_STEAM}"
+  !insertmacro DropApp "NeoEE"
+  !insertmacro DropApp "AoC"
+  !insertmacro DropApp "AoC${EEP_EDITION_STEAM}"
+  !insertmacro DropApp "AoCNeoEE"
 SectionEnd

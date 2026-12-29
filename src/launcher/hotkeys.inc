@@ -6,7 +6,7 @@
  * Data\db\dbButtons.dat (which the game reads instead of the one in its archive), a copy of the original
  * with only those numbers changed. The renderer then takes the file out of the game's data check again
  * (net.c), so online play is as before. With every key back to the game's own the file is removed.
- *   EEPlus\hotkeys\dbbuttons.original.dat   the game's own file (from Setup)
+ *   EEPlus\hotkeys\dbbuttons.original.dat   the game's own file (3.11: taken out of the player's Data\data.ssa)
  *   EEPlus\hotkeys\dbbuttons.base.dat       what Data\db\dbButtons.dat was before (another mod's), if anything
  *   EEPlus\hotkeys\active.txt               "base_loose=0|1": this page's file is in place
  */
@@ -48,6 +48,27 @@ static int hk_valid(const BYTE *b, DWORD n)
     return b && n >= 4 && *(const DWORD *)b > 0 && 4 + (size_t)*(const DWORD *)b * HK_REC == n;
 }
 
+/* the game's own button list: the copy in EEPlus\hotkeys, or out of the game's archive (and then the copy is made;
+   in a protected folder it stays in memory) */
+static BYTE *hk_original(DWORD *n)
+{
+    wchar_t p[MAX_PATH], q[MAX_PATH], dir[MAX_PATH];
+    *n = 0;
+    path(p, EEP_W(EEP_DIR) L"\\hotkeys\\dbbuttons.original.dat");
+    BYTE *b = hk_read(p, n);
+    if (hk_valid(b, *n)) return b;
+    free(b);
+    path(q, L"Data\\data.ssa");
+    b = ssa_file(q, "db\\dbbuttons.dat", 16u << 20, n);
+    if (!hk_valid(b, *n)) { free(b); return NULL; }
+    path(dir, EEP_W(EEP_DIR));
+    CreateDirectoryW(dir, NULL);
+    path(dir, EEP_W(EEP_DIR) L"\\hotkeys");
+    CreateDirectoryW(dir, NULL);
+    if (!hk_write(p, b, *n)) DeleteFileW(p);
+    return b;
+}
+
 static void hk_load(void)
 {
     wchar_t p[MAX_PATH], cur[MAX_PATH], act[MAX_PATH];
@@ -58,7 +79,7 @@ static void hk_load(void)
     int active = exists(act);
     if (active && exists(p)) g_hk_base = hk_read(p, &g_hk_size);          /* another mod's file was there before */
     else if (!active && exists(cur)) g_hk_base = hk_read(cur, &g_hk_size); /* another mod's file is there now */
-    if (!g_hk_base) { path(p, EEP_W(EEP_DIR) L"\\hotkeys\\dbbuttons.original.dat"); g_hk_base = hk_read(p, &g_hk_size); }
+    if (!g_hk_base) g_hk_base = hk_original(&g_hk_size);
     if (!hk_valid(g_hk_base, g_hk_size)) { free(g_hk_base); g_hk_base = NULL; return; }
     DWORD cn = 0;
     BYTE *now = active ? hk_read(cur, &cn) : NULL;
@@ -77,7 +98,7 @@ static void hk_load(void)
         memcpy(nm, r, 100); nm[100] = 0;
         char *q = strstr(nm, " (populate)");
         if (q) *q = 0;
-        MultiByteToWideChar(CP_ACP, 0, nm, -1, g_hk_name[k], 40);
+        widen(CP_ACP, nm, g_hk_name[k], 40);
     }
     free(now);
     g_hk_ok = g_hk_n > 0;
@@ -90,6 +111,8 @@ static int hk_save(void)
     path(cur, L"Data\\db\\dbButtons.dat");
     path(act, EEP_W(EEP_DIR) L"\\hotkeys\\active.txt");
     path(base, EEP_W(EEP_DIR) L"\\hotkeys\\dbbuttons.base.dat");
+    path(dir, EEP_W(EEP_DIR));
+    CreateDirectoryW(dir, NULL);
     path(dir, EEP_W(EEP_DIR) L"\\hotkeys");
     CreateDirectoryW(dir, NULL);
     int same = 1, active = exists(act);
@@ -121,9 +144,12 @@ static void hk_open(void)
 {
     hk_load();
     g_hk_wait = -1; g_hk_hover = -1; g_hk_msg[0] = 0;
-    if (!g_hk_ok) _snwprintf(g_hk_msg, 200, L"The game's button list was not found (" EEP_W(EEP_DIR) L"\\hotkeys): run " EEP_W(EEP_NAME) L" Setup again.");
+    if (!g_hk_ok) wfmt(g_hk_msg, 200, L"The game's button list could not be read from its Data\\data.ssa: let the game's shop (Steam, GOG) check its files.");
     g_page = 1;
 }
+
+/* at the start: is there a list to show? Without one the link stays away */
+static void hk_check(void) { if (!g_aoc) { hk_load(); g_hk_there = g_hk_ok; } }
 
 /* layout (logical pixels): three columns of commands */
 #define HK_Y0 200
@@ -166,7 +192,7 @@ static void hk_paint(void)
                    wait ? 0xf0c16a : changed ? 0x5dc8d2 : 0x2a4560, 255, wait || changed ? 2 : 1);
         wchar_t kl[8];
         if (wait) wcscpy(kl, L"?");
-        else _snwprintf(kl, 8, L"%c", L'A' + g_hk_key[k] - 1);
+        else wfmt(kl, 8, L"%c", L'A' + g_hk_key[k] - 1);
         text(f_btn, wait ? 0xf0c16a : dup ? 0xf0c16a : 0xffffff, x + w - 64, y + 6, 56, 34, DT_CENTER | DT_VCENTER | DT_SINGLELINE, kl);
         if (k % ((g_hk_n + 2) / 3) != (g_hk_n + 2) / 3 - 1) round_rect(x, y + HK_RH - 2, w, 1, 0, 0x16283e, 255, 0, 0, 0);
     }
@@ -189,7 +215,7 @@ static void hk_paint(void)
 static void hk_saved(void)
 {
     if (hk_save()) g_hk_msg[0] = 0;
-    else _snwprintf(g_hk_msg, 200, L"Windows did not let the launcher save the keys in Data\\db. Run " EEP_W(EEP_NAME) L" Setup again "
+    else wfmt(g_hk_msg, 200, L"Windows did not let the launcher save the keys in Data\\db. Run " EEP_W(EEP_NAME) L" Setup again "
                     L"(it sets the permissions), then try once more.");
 }
 static void hk_click(HWND h, int mx, int my)

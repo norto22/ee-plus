@@ -36,6 +36,44 @@ def load_struct(fname):
     return fields
 
 
+TEXT = ('STRING', 'DYNAMIC_STRING')
+
+
+def read_record(fields, b, o):
+    """one record's values from the bytes at o, by the layout's sizes; returns (values, where it ends)"""
+    vals = []
+    for name, size, typ in fields:
+        v = b[o:o + size]
+        if len(v) != size:
+            raise ValueError(f'the file ends inside "{name}"')
+        o += size
+        if typ == 'FLOAT':
+            v = struct.unpack('<f', v)[0]
+        elif typ not in TEXT:
+            v = int.from_bytes(v, 'little', signed=True)
+        vals.append(v)
+    return vals, o
+
+
+def pack_record(fields, vals):
+    """the bytes of one record; a value that does not fit its field is an error, never a shifted file"""
+    if len(vals) != len(fields):
+        raise ValueError(f'{len(vals)} values for {len(fields)} fields')
+    out = bytearray()
+    for (name, size, typ), v in zip(fields, vals):
+        if typ == 'FLOAT':
+            v = struct.pack('<f', v)
+        elif typ not in TEXT:
+            try:
+                v = v.to_bytes(size, 'little', signed=True)
+            except OverflowError:
+                raise ValueError(f'"{name}": {v} does not fit {size} bytes') from None
+        if len(v) != size:
+            raise ValueError(f'"{name}": {len(v)} bytes instead of {size}')
+        out += v
+    return bytes(out)
+
+
 class DB:
     def __init__(self, path, fname=None):
         import os
@@ -46,44 +84,26 @@ class DB:
         self._read()
 
     def _read(self):
-        b = open(self.path, 'rb').read()
+        with open(self.path, 'rb') as f:
+            b = f.read()
         o = 0
         while o < len(b):
-            n = struct.unpack_from('<i', b, o)[0]; o += 4
+            n = struct.unpack_from('<i', b, o)[0]
+            o += 4
             recs = []
             for _ in range(n):
-                vals = []
-                for name, size, typ in self.fields:
-                    if typ in ('STRING', 'DYNAMIC_STRING'):
-                        vals.append(b[o:o + size]); o += size
-                    elif typ == 'FLOAT':
-                        vals.append(struct.unpack_from('<f', b, o)[0]); o += 4
-                    elif size == 1:
-                        vals.append(struct.unpack_from('<b', b, o)[0]); o += 1
-                    else:
-                        vals.append(struct.unpack_from('<i', b, o)[0]); o += 4
+                vals, o = read_record(self.fields, b, o)
                 recs.append(vals)
             self.groups.append(recs)
-        assert o == len(b), (o, len(b))
 
     def to_bytes(self):
-        out = bytearray()
-        for recs in self.groups:
-            out += struct.pack('<i', len(recs))
-            for vals in recs:
-                for (name, size, typ), v in zip(self.fields, vals):
-                    if typ in ('STRING', 'DYNAMIC_STRING'):
-                        assert len(v) == size; out += v
-                    elif typ == 'FLOAT':
-                        out += struct.pack('<f', v)
-                    elif size == 1:
-                        out += struct.pack('<b', v)
-                    else:
-                        out += struct.pack('<i', v)
-        return bytes(out)
+        return b''.join(struct.pack('<i', len(recs)) + b''.join(pack_record(self.fields, vals) for vals in recs)
+                        for recs in self.groups)
 
     def save(self, path):
-        open(path, 'wb').write(self.to_bytes())
+        data = self.to_bytes()                      # before the file is opened: an error leaves it as it was
+        with open(path, 'wb') as f:
+            f.write(data)
 
     def idx(self, name, nth=0):
         hits = [i for i, f in enumerate(self.fields) if f[0] == name]
@@ -96,7 +116,9 @@ class DB:
     @staticmethod
     def mk(text, size=100):
         b = text.encode('latin-1')
-        return b + b'\0' * (size - len(b))
+        if len(b) >= size:
+            raise ValueError(f'{text!r} is too long for {size} bytes')
+        return b.ljust(size, b'\0')
 
     def records(self):
         for recs in self.groups:

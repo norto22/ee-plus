@@ -4,32 +4,18 @@ Centre: original art upscaled (FSRCNN + light unsharp) to fill the full height (
 Sides: the same art scaled to cover the full width, heavily blurred and darkened, with a soft
 shadow where it meets the sharp centre, so the original framed artwork sits on a matching backdrop.
 """
-import cv2
-import numpy as np
 from PIL import Image, ImageFilter, ImageDraw
 
-from paths import need
+from upscale import upscale
 
 W, H = 2560, 1440
-_sr = {}
 
 
-def _model(scale):
-    if scale not in _sr:
-        m = cv2.dnn_superres.DnnSuperResImpl_create()
-        m.readModel(f'{need("EEP_SR_MODELS")}/FSRCNN_x{scale}.pb')
-        m.setModel('fsrcnn', scale)
-        _sr[scale] = m
-    return _sr[scale]
-
-
-def upscale(img: Image.Image, target_size):
+def fill(img: Image.Image, target_size):
     """AI 2x/3x upscale then exact resize to target, plus gentle sharpening."""
     tw, th = target_size
     scale = 3 if th / img.height > 2.2 else 2
-    arr = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
-    up = _model(scale).upsample(arr)
-    up = Image.fromarray(cv2.cvtColor(up, cv2.COLOR_BGR2RGB))
+    up = upscale(img.convert('RGB'), 'fsrcnn', scale, pad=0)
     up = up.resize((tw, th), Image.LANCZOS)
     return up.filter(ImageFilter.UnsharpMask(radius=1.2, percent=55, threshold=2))
 
@@ -37,7 +23,7 @@ def upscale(img: Image.Image, target_size):
 def widescreen(img: Image.Image, blur=38, darken=0.42):
     img = img.convert('RGB')
     cw = round(H * img.width / img.height)          # centre width at full height (1920 for 4:3)
-    centre = upscale(img, (cw, H))
+    centre = fill(img, (cw, H))
 
     # backdrop: cover-scale, blur, darken, slight warm vignette
     s = max(W / img.width, H / img.height)

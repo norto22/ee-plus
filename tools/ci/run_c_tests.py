@@ -6,10 +6,28 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, 'build', 'tests')
 CC = ['i686-w64-mingw32-gcc', '-std=gnu11', '-O1', '-Wall', '-Wno-unused-function', '-Wno-unused-parameter', '-Isrc', '-static-libgcc']
-RENDERER = sys.argv[1:]                 # the Makefile's list, without net.c: the test includes that one
+RENDERER = sys.argv[1:]                 # the Makefile's list
+LIBS = ['-ld3d11', '-ldxguid', '-lgdi32', '-luser32', '-lwinmm', '-lws2_32']
+LAUNCHER = ['src/third_party/blast.c', '-municode', '-lgdi32', '-luser32', '-lole32', '-loleaut32', '-luuid', '-lshell32', '-lwinhttp', '-lbcrypt', '-ladvapi32']
+# the renderer's files a test includes as they are, to reach their static functions; it is linked with all the others
+INCLUDES = {
+    'net': ['net.c'],
+    'match_modes': ['gamemodes.c'],
+    'match_info': ['matchinfo.c'],
+    'match_computer': ['computer.c'],
+    'match_start': ['eeplus_renderer.c'],
+    'match_panel': ['panel.c', 'lang.c'],
+    'match_report': ['graphs.c'],
+    'graphics_dd': ['dd_main.c'],
+    'graphics_d3d': ['dd_main.c', 'd3d_device.c', 'hud.c'],
+    'graphics_text': ['text.c'],
+    'graphics_post': ['post.c'],
+}
 TESTS = {
-    'test_launcher': ['tests/c/test_launcher.c', '-municode', '-lgdi32', '-luser32', '-lole32', '-loleaut32', '-luuid', '-lshell32', '-lwinhttp'],
-    'test_net': ['tests/c/test_net.c', *RENDERER, '-ld3d11', '-ldxguid', '-lgdi32', '-luser32', '-lwinmm', '-lws2_32'],
+    'test_launcher': ['tests/c/test_launcher.c', *LAUNCHER],
+    'test_archive': ['tests/c/test_archive.c', *LAUNCHER],
+    **{f'test_{name}': ['-Itests/c/no_shaders' if name.startswith('match_') else '-Ibuild/gen', f'tests/c/test_{name}.c', *(f for f in RENDERER if os.path.basename(f) not in parts), *LIBS]
+       for name, parts in INCLUDES.items()},
 }
 
 

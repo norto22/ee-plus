@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/hero.jpg" alt="A Bronze Age harbour with the new water, lighting and interface" width="100%"></p>
 
-<h1 align="center">EE+ 3.10.0</h1>
+<h1 align="center">EE+ 3.11.0</h1>
 
 <p align="center"><b>A fan-made remaster of Empire Earth (2001)</b><br>
 A new DirectX 11 renderer, a redrawn interface for widescreen and 4K, and tools for your matches.</p>
@@ -30,11 +30,11 @@ There is no ready-made download of EE+ yet: [BUILDING.md](BUILDING.md) explains 
 3. Run **`EE Plus Setup.exe`**. It finds your game, asks for your screen and HUD size, and installs.
 4. Start **EE Plus** from the desktop. The launcher opens first: pick your settings and press Play.
 
-Setup backs up the game's files it replaces in the `EEPlus-backup` folder, and uninstalling puts them back. One exception: with the dgVoodoo option, a `dgVoodoo.conf` of your own is overwritten, so save it first. To remove EE+: *Windows Settings › Apps › EE+ › Uninstall*.
+Setup backs up the game's files it replaces in the `EEPlus-backup` folder, and uninstalling puts them back. Close the game and the launcher first. To remove EE+: *Windows Settings › Apps › EE+ › Uninstall*.
 
 ## Problems?
 
-**Report a problem** (top right of the launcher) saves a report on your Desktop; names on your PC are replaced. Open an [issue](../../issues) and attach it, or `eeplus_renderer.log` from the game folder. Most features can be turned off in `eeplus_renderer.ini`; each one is explained there.
+**Report a problem** (top right of the launcher) saves a report on your Desktop; names, internet addresses and chat are taken out. Open an [issue](../../issues) and attach it, or `eeplus_renderer.log` from the game folder. Most features can be turned off in `eeplus_renderer.ini`; each one is explained there.
 
 If the router refuses to open the ports, forward **TCP and UDP 33334–33336** to your PC.
 
@@ -43,7 +43,7 @@ If the router refuses to open the ports, forward **TCP and UDP 33334–33336** t
 | | |
 |---|---|
 | [BUILDING.md](BUILDING.md) | What is where, how to build it, and the checks (`make check`) |
-| [docs/AUDIT.md](docs/AUDIT.md) | What an audit of the code found, and a ranked list of what to improve next |
+| [docs/AUDIT.md](docs/AUDIT.md) | What an audit of version 3.10.0 found; 3.11.0 worked through it |
 | [CHANGELOG.md](CHANGELOG.md) | Every version |
 
 ## Credits
@@ -52,6 +52,7 @@ If the router refuses to open the ports, forward **TCP and UDP 33334–33336** t
 - [NeoEE](https://www.neoee.net/) and the Empire Earth Reborn team for keeping online play alive
 - EE-modders: *Empire Earth DB Editor* (MarcoForlini, zocker_160) and *Empire Earth Studio II* (file formats)
 - j-frei: *EmpireEarthZoomChanger* (camera constants)
+- Mark Adler: `blast.c` from zlib (reads the game's archive), zlib license
 - Dege: *dgVoodoo2* (optional fallback renderer, downloaded from its official release, not bundled)
 - Fonts: Cinzel (Natanael Gama) and Josefin Sans (Santiago Orozco), SIL Open Font License
 

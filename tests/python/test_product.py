@@ -42,9 +42,9 @@ def test_version_text_and_numbers_agree():
     assert numbers == text.replace('.', ',') + ',0'
 
 
-def test_old_and_new_header_have_the_same_names():
+def test_the_new_header_has_every_name_of_the_old_one():
     old = product.load(os.path.join(SRC, '..', 'tests', 'legacy', 'product.h'))
-    assert set(old) == set(product.NAMES)
+    assert set(old) <= set(product.NAMES)
 
 
 def test_the_names_that_mark_a_re_vision_install_are_the_ones_it_really_used():
@@ -54,9 +54,10 @@ def test_the_names_that_mark_a_re_vision_install_are_the_ones_it_really_used():
     assert (n['EEP_FOREIGN_BACKUP'], n['EEP_FOREIGN_DLL'], n['EEP_FOREIGN_TOOLS']) == (old['EEP_BACKUP_DIR'], old['EEP_DLL'], old['EEP_TOOLS_DIR'])
 
 
-def test_the_update_check_ships_switched_off():
-    """updates are not signed yet (docs/AUDIT.md): no repository to look in"""
-    assert re.findall(r'(?m)^Repo=(.*?)\r?$', header('renderer/eeplus_renderer.ini')) == ['']
+def test_the_update_check_ships_switched_on():
+    """the repository is part of the program: no settings file can name another one"""
+    assert re.findall(r'(?m)^#define EEP_UPDATE_ON (.*?)\r?$', header('launcher/update.inc')) == ['1']
+    assert not re.search(r'(?m)^(Repo|Asset)=', header('renderer/eeplus_renderer.ini'))
 
 
 def test_setup_gets_registry_paths_with_single_backslashes(tmp_path):

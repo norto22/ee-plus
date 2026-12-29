@@ -11,15 +11,14 @@ import os
 import re
 import struct
 import sys
-import cv2
-import numpy as np
-from PIL import Image, ImageFilter
+from PIL import ImageFilter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eedb import DB  # noqa: E402
 from paths import need  # noqa: E402
 from sst import sst_to_image  # noqa: E402
 from sstwrite import write_sst  # noqa: E402
+from upscale import upscale  # noqa: E402
 
 
 ICON_RE = re.compile(r'^(but_|act_|button_|mp_|genbut_)')
@@ -39,43 +38,18 @@ TERRAIN_BASES = ['asphalt_1', 'bcrackedmud_1', 'basegrass_1', 'bricks_1', 'cliff
                  'tcrackedmud_1', 'techplates_1', 'underwater_1', 'water_ocean', 'gwildgrass_1', 'dwildgrass_1',
                  'grasspatch_1', 'overgrowngrass_1', 'desert', 'marsh', 'rock', 'brick', 'side_']
 
-_models = {}
-
-
-def model(kind):
-    if kind not in _models:
-        m = cv2.dnn_superres.DnnSuperResImpl_create()
-        m.readModel(f'{need("EEP_SR_MODELS")}/{kind.upper()}_x2.pb')
-        m.setModel(kind, 2)
-        _models[kind] = m
-    return _models[kind]
-
-
 def is_terrain(name):
     n = name.lower()
     return any(n.startswith(b) for b in TERRAIN_BASES)
 
 
-def upscale(img: Image.Image, kind='fsrcnn', wrap=False):
-    has_a = img.mode == 'RGBA'
-    rgb = img.convert('RGB')
-    w, h = rgb.size
-    pad = 8 if wrap else 0
-    arr = np.array(rgb)
-    if wrap:
-        arr = np.pad(arr, ((pad, pad), (pad, pad), (0, 0)), mode='wrap')
-    else:
-        arr = np.pad(arr, ((4, 4), (4, 4), (0, 0)), mode='edge')
-        pad = 4
-    up = model(kind).upsample(cv2.cvtColor(arr, cv2.COLOR_RGB2BGR))
-    up = cv2.cvtColor(up, cv2.COLOR_BGR2RGB)[pad * 2:pad * 2 + h * 2, pad * 2:pad * 2 + w * 2]
-    out = Image.fromarray(up)
-    if kind == 'fsrcnn':
-        out = out.filter(ImageFilter.UnsharpMask(radius=1.0, percent=45, threshold=2))
-    if has_a:
-        a = img.getchannel('A').resize((w * 2, h * 2), Image.LANCZOS)
-        out = out.convert('RGBA')
-        out.putalpha(a)
+def twice(img, kind='fsrcnn', wrap=False):
+    out = upscale(img, kind, 2, pad=8 if wrap else 4, wrap=wrap)
+    if kind == 'fsrcnn':                  # the colours only: the transparency stays as it was scaled
+        rgb = out.convert('RGB').filter(ImageFilter.UnsharpMask(radius=1.0, percent=45, threshold=2))
+        if out.mode == 'RGBA':
+            rgb.putalpha(out.getchannel('A'))
+        out = rgb
     return out
 
 
@@ -98,30 +72,30 @@ def coord_referenced():
     return refs
 
 
+def is_simple(path):
+    """one uncompressed picture of at most 128 x 128: mip-mapped, multi-tile, DDS or JPEG textures stay as they are"""
+    with open(path, 'rb') as f:
+        hdr = f.read(15)
+    return (hdr[0], hdr[14], hdr[1], hdr[2]) == (0, 0, 1, 1) and max(struct.unpack('<II', hdr[6:14])) <= 128
+
+
 def plan():
     tex = need('EEP_UNPACKED') + '/textures'
     refs = coord_referenced()
     icons, world = [], []
     for f in sorted(os.listdir(tex)):
-        if not f.endswith('.sst'):
-            continue
         name = f[:-4].lower()
-        if SKIP_RE.match(name) or name in refs:
+        if not f.endswith('.sst') or SKIP_RE.match(name) or name in refs or not is_simple(os.path.join(tex, f)):
             continue
-        hdr = open(os.path.join(tex, f), 'rb').read(15)
-        rev, nres, ntiles = hdr[0], hdr[1], hdr[2]
-        w, h = struct.unpack('<II', hdr[6:14])
-        if rev != 0 or hdr[14] != 0 or nres != 1 or ntiles != 1:
-            continue                      # mip-mapped, multi-tile, DDS or JPEG textures stay as they are
         if ICON_RE.match(name):
-            if max(w, h) <= 128:
-                icons.append(f)
-        elif max(w, h) <= 128 and (WORLD_RE.match(name) or is_terrain(name)):
+            icons.append(f)
+        elif WORLD_RE.match(name) or is_terrain(name):
             world.append(f)
     return icons, world
 
 
-def run(out_tex, which=('icons', 'world'), log_every=50):
+def run(out_tex, which=('icons', 'world'), log_every=50, part=(0, 1)):
+    """part (i, n): every n-th texture from the i-th on, so that several processes can share the work"""
     icons, world = plan()
     os.makedirs(out_tex, exist_ok=True)
     tex = need('EEP_UNPACKED') + '/textures'
@@ -130,16 +104,17 @@ def run(out_tex, which=('icons', 'world'), log_every=50):
         jobs += [(f, 'edsr', False) for f in icons]
     if 'world' in which:
         jobs += [(f, 'fsrcnn', is_terrain(f)) for f in world]
+    jobs = jobs[part[0]::part[1]]
     for i, (f, kind, wrap) in enumerate(jobs):
         img = sst_to_image(os.path.join(tex, f))[1]
-        write_sst(os.path.join(out_tex, f), upscale(img, kind, wrap))
+        write_sst(os.path.join(out_tex, f), twice(img, kind, wrap))
         if i % log_every == 0:
             print(f'  [{i + 1}/{len(jobs)}] {f} {img.size} -> 2x ({kind}{", seamless" if wrap else ""})', flush=True)
     return icons, world
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':       # hdtex.py <out> [icons,world] [i/n]
     out = sys.argv[1]
     which = sys.argv[2].split(',') if len(sys.argv) > 2 else ('icons', 'world')
-    i, w = run(out, which)
+    i, w = run(out, which, part=tuple(int(v) for v in sys.argv[3].split('/')) if len(sys.argv) > 3 else (0, 1))
     print('done', len(i), 'icons,', len(w), 'world textures')

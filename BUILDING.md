@@ -12,20 +12,21 @@ Both run in that image on a build server: any machine with Docker that you reach
 | Command | What it makes or checks |
 |---|---|
 | `make` | `build/EEPlusDisplay.dll` (the renderer) and `build/EE Plus Launcher.exe` |
+| `make data` | `out/data`: the interface data from your own game (below) |
 | `make package DATA=<folder>` | the package in `build/pkg/EE-Plus`: the programs, the scripts and the interface data from `DATA` |
 | `make setup` | `build/EE Plus Setup.exe` from that package |
 | `make test` | the tests: Python, and C programs run in Wine |
+| `make shader-check` | every shader in `src/renderer/shaders/` compiles for each anti-aliasing level, is in the DLL, and draws what it should; part of `make test`. A shader that does not compile stops `make` |
 | `make lint` | ruff, shellcheck, cppcheck, PowerShell's parser and new compiler warnings |
-| `make prove-checks` | breaks a copy of the code on purpose, nine times, and sees that the check for it fails and says where |
+| `make prove-checks` | breaks a copy of the code on purpose, once for each case in `tools/ci/prove_checks.py`, and sees that the check for it fails and says where |
 | `make names-check` | the old project's name is gone, and every file the installer looks for is in the package |
-| `make tree-check` | no stray or double files; what differs from 3.10.0 is listed in `tools/ci/expected-edits.txt` |
-| `make verify-identical` | with the old names put back, the programs have the same code and data, byte for byte, as 3.10.0 |
+| `make tree-check` | no stray or double files |
 | `make package-test` | the package holds exactly the files in `tools/ci/package-manifest.txt` |
-| `make setup-check` | Setup and the install scripts refuse a folder with Empire Earth Re-Vision, and change nothing |
+| `make setup-check` | Setup and the install scripts refuse a folder with Empire Earth Re-Vision, and change nothing. Setup installs, updates and removes made-up Steam and GOG copies in Wine, and a step that fails can be tried again |
+| `make install-test` | the install scripts on made-up game folders: install, break off at different moments, repeat, uninstall; every file must be as before. PowerShell 7 with stand-ins for what only Windows has. `ONLY=<test>` runs one of them |
 | `make paths-check`, `make docs-check` | no path of one machine in a script; the files these pages name exist |
-| `make game-smoke` | starts the game in Wine from the launcher, with 3.10.0's programs and with these, and compares: once drawn in software and once by the server's NVIDIA card, if it has one. Needs an installed `Empire Earth` folder in `/mnt/user/appdata/eeplus-build/game/` on the build server (or in `EEP_GAME`); it is only read |
-
-`make verify-identical` and `make tree-check` prove that the move from 3.10.0 changed nothing but names. The first change to how the programs behave ends that: remove both then.
+| `make game-smoke` | starts the game in Wine from the launcher, with 3.10.0's programs and with these, and compares: once drawn in software and once by the server's NVIDIA card, if it has one. It also reads in the log that EE+ can tell single player from a network game, with the game modes on and off. Needs an installed `Empire Earth` folder in `/mnt/user/appdata/eeplus-build/game/` on the build server (or in `EEP_GAME`); it is only read |
+| `make bench` | times the walk over the unit list, the picture under the cursor, the minimap and a thousand draw calls, in 3.10.0 and now, and fails if one of the first three is not faster, or draw calls are clearly slower |
 
 ## What is where
 
@@ -43,6 +44,8 @@ Both run in that image on a build server: any machine with Docker that you reach
 | `src/paths.py` | The variables that say where the game and the tools' data are. |
 | `tests/` | The tests. `tests/fixtures/` is made-up data; nothing in it comes from the game. |
 | `tools/ci/` | The checks and the build image. |
+| `tools/release/` | `sign_setup.py`: the release key, and the signature an update needs. |
+| `src/third_party/` | `blast.c` from zlib (unpacks the game's archive). |
 | `tools/dev/` | Development helpers: a small disassembler, a NeoEE probe, a fake UPnP router. |
 | `docs/upstream/` | Release notes of Empire Earth Re-Vision, whose source is not here. |
 
@@ -50,31 +53,25 @@ Both run in that image on a build server: any machine with Docker that you reach
 
 It is made from the game's own files, which are not in this repository, so `make check` does not cover it. It needs Python 3.11 or newer with Pillow, NumPy, OpenCV (with `dnn_superres`), Playwright (Chromium), fontTools and pefile.
 
-1. Unpack `Data\data.ssa` of Empire Earth Gold Edition, for example with the EE-modders' *Empire Earth Studio II*.
-2. Say where things are:
+1. Say where things are:
 
 ```sh
 export EEP_GAME="/path/to/Empire Earth"          # the folder with Empire Earth.exe
-export EEP_UNPACKED=/path/to/unpacked            # the folder with db/ and textures/
 export EEP_DATS=/path/to/EEEditorData/Vanilla    # from the EE-modders' DB Editor
 export EEP_SR_MODELS=/path/to/models             # EDSR_x2.pb, EDSR_x4.pb, FSRCNN_x2.pb, FSRCNN_x3.pb
 ```
 
-3. Make the parts into one folder:
+2. `make -j8 data`. It unpacks the game's `Data\data.ssa` first (`src/ssa.py`; set `EEP_UNPACKED` if you have a folder with `db/` and `textures/` already) and makes the parts side by side into `out/data`. A finished part is not made again, so it can be stopped and started.
 
-```sh
-D=out/data
-for s in 1920x1080 2560x1440 3440x1440 3840x2160; do for h in 100 115 130; do
-  python3 src/build_mod.py $D/screen/$s/$h --theme epoch --screen $s --hud $(echo "$h/100" | bc -l)
-done; done
-EEP_CIV_LIGHT=1 python3 src/build_mod.py $D/civ-light --theme epoch
-python3 src/hdtex.py $D/hd
-python3 src/rules/rules_mod.py $EEP_UNPACKED/db/dbtechtree.dat $D/rules/dbtechtree.dat
-python3 src/tools/make_modes.py $D/modes "$EEP_GAME/Data/Random Map Scripts/Common"
-python3 src/tools/gen_hdicons.py $D/buttons $D/hd
-```
+   On the build server: `tools/ci/data/run.sh` starts it there, from the copy of the game on that server, and gets the tools by itself. `tools/ci/data/run.sh fetch` shows how far it is, and brings `out/data` back when it is done.
 
-4. `make package setup DATA=out/data`, or without the tools: `tools/ci/pierre.sh package setup DATA=out/data`. The result is `build/EE Plus Setup.exe`.
+3. `make package setup DATA=out/data`, or without the tools: `tools/ci/pierre.sh package setup DATA=out/data`. The result is `build/EE Plus Setup.exe`. It holds pictures made from the game's files: keep it to yourself unless you may share them.
+
+4. `tools/ci/data/run.sh try` installs it on the build server into a copy of the game, starts the game from the launcher and brings pictures of both to `build/try/`.
+
+## Updates
+
+The launcher only starts a downloaded Setup that is signed with the release key. It looks at this repository's latest release without a login, so players only get updates while the repository is public. `tools/release/sign_setup.py key` makes the key in `~/.config/eeplus/`, outside this repository; keep a copy in a safe place, because no launcher that is out there takes an update signed with another key. For a release: `tools/release/sign_setup.py sign "build/EE Plus Setup.exe" <version>`, and put the Setup and its `.sig` file into the GitHub release.
 
 ## Changing the version or a name
 

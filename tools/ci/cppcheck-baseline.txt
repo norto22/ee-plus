@@ -88,7 +88,5 @@ src/renderer/shadow.c: constVariable: Variable 'q' can be declared as const arra
 src/renderer/shadow.c: constVariable: Variable 'q' can be declared as const array | float q[3] = { p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12],
 src/renderer/shadow.c: constVariable: Variable 'q' can be declared as const array | float q[3] = { x * r[0] + y * r[1] + z * r[2], x * u[0] + y * u[1] + z * u[2], x * f[0] + y * f[1] + z * f[2] };
 src/renderer/shadow.c: constVariable: Variable 'qf' can be declared as const array | float qf[3] = { dot3(pf, r), dot3(pf, u), dot3(pf, f) };
-src/renderer/shadow.c: unusedStructMember: struct member 'Anonymous2::col' is never used. | struct { float dst[4], src[4], col[4]; int mode[4]; } q;
-src/renderer/shadow.c: unusedStructMember: struct member 'Anonymous2::mode' is never used. | struct { float dst[4], src[4], col[4]; int mode[4]; } q;
 src/renderer/text.c: memleakOnRealloc: Common realloc mistake: 'verts' nulled but not freed upon failure | verts = realloc(verts, (size_t)capverts * sizeof *verts);
 src/renderer/text.c: unusedStructMember: struct member 'TEntry::nd' is never used. | int font, wide, len, nd;

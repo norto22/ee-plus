@@ -34,18 +34,14 @@
  *   - The speed message carries the speed as a plain float and the receiving side copies it as it
  *     is (EEMGameSpeed handler 0x4b6bd4), so 3x works on PCs without EE+ too.
  */
-#include "d3d11_backend.h"
+#include "canvas.h"
+#include "game.h"
 #include <stdlib.h>
 
-#define EE_WORLD      0x919774
 #define EE_SPEED      0x9183c0
-#define EE_PLAYERS    0x918374
-#define EE_ME         0x918e84
 #define EE_LOCK       0x918812
-#define EE_DISPATCH   0x91984c
 #define EE_NEW        0x683718     /* operator new (cdecl) */
 #define EE_SPEED_MSG  0x64a631     /* EEMGameSpeed::EEMGameSpeed(float) */
-#define EE_STATS_OFS  0x4a8
 
 enum { ST_BLD_LOST = 1, ST_BLD_RAZED = 2, ST_KILLED = 3, ST_LOST = 4, ST_HOTKEYS = 20 };   /* index = the Language.dll text 31200 + index (3.5: was one off) */
 static const float speeds[3] = { 1.0f, 2.0f, 3.0f };
@@ -67,12 +63,31 @@ static int check_build(void)
     return s_ok;
 }
 
+/* Is this memory there? The answer of Windows costs a system call, and the unit list asks thousands of times a
+   second, so the last regions are remembered - within one picture (the game changes nothing meanwhile), for 50 ms
+   at most, and only on the game's thread. */
+#define RDN 8
+static struct { const BYTE *from, *to; } s_rd[RDN];
+static int s_rd_n, s_rd_next;
+static DWORD s_rd_tid, s_rd_frame;
+static double s_rd_t;
+static unsigned s_rd_asked;                 /* how often Windows was asked (tests) */
+static void readable_forget(void) { s_rd_n = s_rd_next = 0; s_rd_tid = GetCurrentThreadId(); s_rd_frame = G.frames; s_rd_t = ee_now(); }
 static int readable(const void *p, size_t n)
 {
-    MEMORY_BASIC_INFORMATION mi;
-    if (!p || !VirtualQuery(p, &mi, sizeof mi)) return 0;
-    if (mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
-    return (const BYTE *)p + n <= (const BYTE *)mi.BaseAddress + mi.RegionSize;
+    const BYTE *b = p;
+    if (!p || (UINT_PTR)b + n < (UINT_PTR)b) return 0;
+    int mine = s_rd_tid == GetCurrentThreadId() && s_rd_frame == G.frames && ee_now() - s_rd_t < 50.0;
+    for (int i = 0; mine && i < s_rd_n; i++) if (b >= s_rd[i].from && b + n <= s_rd[i].to) return 1;
+    const BYTE *from, *to;
+    s_rd_asked++;
+    if (!ee_memory(p, n, &from, &to)) return 0;
+    if (mine) {
+        s_rd[s_rd_next].from = from; s_rd[s_rd_next].to = to;
+        s_rd_next = (s_rd_next + 1) % RDN;
+        if (s_rd_n < RDN) s_rd_n++;
+    }
+    return 1;
 }
 
 static int stat_of(BYTE *st, int k)
@@ -99,22 +114,9 @@ static int idle_build_ok(void)
     }
     return ok;
 }
-static int idle_citizens(BYTE *pl)
-{
-    if (!idle_build_ok() || !readable(pl + 0x450, 4)) return 0;
-    int n = 0, guard = 0;
-    for (BYTE *e = *(BYTE **)(pl + 0x450); e && guard < 20000; e = *(BYTE **)(e + 0x0c), guard++) {
-        if (!readable(e, 0x40)) break;
-        BYTE *u = *(BYTE **)(e + 0x30), *t = *(BYTE **)(e + 0x2c);
-        if (!u || *(int *)(e + 0x3c) <= 0 || !*(DWORD *)(e + 0x14) || !readable(t + 0x4b4, 4)) continue;
-        int fam = *(int *)(t + 0x4b4);
-        if (fam != 6 && fam != 0x16) continue;
-        BYTE *bh = readable(u + 0x1e8, 4) ? *(BYTE **)(u + 0x1e8) : NULL;
-        int state = bh && readable(bh + 0x24, 4) ? *(int *)(bh + 0x24) : 0;
-        if (state == 0x1388 || state == 0xfba) n++;
-    }
-    return n;
-}
+/* the one walk over this player's unit list, four times a second (unit_scan, below); everything that counts units
+   reads it from here */
+static struct { int idle, army[11], total, research; double t; } s_scan;   /* research: the longest time left at a Town Center or Capitol */
 static void select_next_idle(void)          /* on the game's thread (Flip) */
 {
     if (!idle_build_ok()) return;
@@ -126,9 +128,10 @@ static void select_next_idle(void)          /* on the game's thread (Flip) */
     typedef int (__attribute__((thiscall)) *exec_fn)(void *, DWORD, DWORD);
     int me = *(int *)EE_ME;
     BYTE *pl = me >= 0 && me < 16 ? *(BYTE **)(EE_PLAYERS + 4 * me) : NULL;
-    int hk0 = pl ? stat_of(pl + EE_STATS_OFS, ST_HOTKEYS) : -1;
+    int hk0 = pl ? stat_of(pl + EE_STATS, ST_HOTKEYS) : -1;
     ((exec_fn)EE_IDLE_FN)(&ev, 0, 0);
-    ee_log("match info: next idle citizen (%d idle, hot keys %d -> %d)", pl ? idle_citizens(pl) : -1, hk0, pl ? stat_of(pl + EE_STATS_OFS, ST_HOTKEYS) : -1);
+    s_scan.t = 0;                                         /* count again at the next picture */
+    ee_log("match info: next idle citizen (%d idle, hot keys %d -> %d)", s_scan.idle, hk0, pl ? stat_of(pl + EE_STATS, ST_HOTKEYS) : -1);
 }
 
 /* ------------------------------------------------------------------ the next age (3.7) */
@@ -188,17 +191,20 @@ static int cfg_age_reminder(void)                      /* [Renderer] AgeReminder
     return v;
 }
 static int topbar_on(void);                                 /* 3.9.6, at the end */
-void techtree_age_name(int e, wchar_t *out, int n);         /* techtree.c */
-typedef struct { int next; int ready; int busy; int miss[3]; int need[5], miss5[5], live, pct, left_ms; } AgeState;
+typedef struct { int next; int ready; int busy; int miss[3]; int need[5], miss5[5], live, pct, left_ms;
+                 int bld_need, bld_have, bld_miss, last; } AgeState;     /* bld: buildings of this age; last: the match's last age */
 static AgeState s_age;
 /* 3.9.9: the price the game itself asks for a technology (the next age), with the game variant's and the
    civilization's changes (NeoEE's too): the player's tech tree (player +0x9d4) gives the node (0x4019a1), the
    node's own cost (vtable +0xc: resource, a building key, a factor; what 0x556faa compares with the stock at
    player +0xaf8) and the player's cost change (player vtable +0x6c). Resources 2..6. 0 = not readable. */
+#ifndef EE_TREE_FIND                        /* a test has its own */
+#define EE_TREE_FIND 0x4019a1
+#endif
 static int tech_node_ok(void)
 {
     static int ok = -1;
-    if (ok < 0) ok = *(const BYTE *)0x4019a1 == 0x56 && *(const DWORD *)0x556fbe == 0x0af8be8d && *(const BYTE *)0x556fe0 == 0xff &&
+    if (ok < 0) ok = *(const BYTE *)EE_TREE_FIND == 0x56 && *(const DWORD *)0x556fbe == 0x0af8be8d && *(const BYTE *)0x556fe0 == 0xff &&
                      *(const DWORD *)0x5be8b4 == 0x83ec8b55;
     return ok;
 }
@@ -208,7 +214,7 @@ static BYTE *tech_node(BYTE *pl, int id)
     void *tree = *(void **)(pl + 0x9d4);
     if (!readable(tree, 16)) return NULL;
     typedef BYTE *(__attribute__((thiscall)) *find_fn)(void *, int);
-    BYTE *n = ((find_fn)0x4019a1)(tree, id);
+    BYTE *n = ((find_fn)EE_TREE_FIND)(tree, id);
     return readable(n, 0x20) && readable(*(void **)n, 0x10) ? n : NULL;
 }
 static int tech_price(BYTE *pl, int id, int out[7])
@@ -234,18 +240,29 @@ static int research_left(BYTE *pl, int id, double *total_ms)
     if (!n || !readable(n + 0x34, 8)) return -1;
     BYTE **b = *(BYTE ***)(n + 0x34), **be = *(BYTE ***)(n + 0x38);
     if (!b || be <= b) return 0;                         /* not being researched */
-    int best = 0, guard = 0;
-    for (BYTE *en = *(BYTE **)(pl + 0x450); en && guard < 20000; en = *(BYTE **)(en + 0x0c), guard++) {
-        if (!readable(en, 0x40)) break;
-        BYTE *u = *(BYTE **)(en + 0x30), *ty = *(BYTE **)(en + 0x2c);
-        if (!u || !readable(ty + 0x4b8, 4) || !readable(u + 0x27c, 4)) continue;
-        int oid = *(int *)(ty + 0x4b8), left = *(int *)(u + 0x27c);
-        if ((oid == 35 || oid == 41) && left > best && left < 2000000) best = left;
-    }
+    int best = s_scan.research;
     double base = 120000.0 + 5000.0 * id;
     if (*total_ms < base) *total_ms = base;
     if (best > *total_ms) *total_ms = best;
     return best > 0 ? best : 1;
+}
+/* The game's second condition for an age: enough buildings finished in the present one. The next age's node is an
+   EETechTreeEpoch (vtable 0x830838): +0x40 the buildings it asks for, +0x48 those finished since the age began
+   (0x5bd9b8 counts them), +6 set when it has enough. Buildings the map placed do not count.
+   +0x08 -> +0x4c is the node's age, +0x0c -> +0x4ec the game's Ending Age. 0 = not such a node. */
+#define EE_EPOCH_VT 0x830838
+static int epoch_node(const BYTE *n, int *need, int *have, int *last)
+{
+    *need = *have = *last = 0;
+    if (!readable(n, 0x54) || *(const DWORD *)n != EE_EPOCH_VT) return 0;
+    const BYTE *a = *(BYTE *const *)(n + 8), *b = *(BYTE *const *)(n + 0xc);
+    if (readable(a + 0x4c, 4) && readable(b + 0x4ec, 4)) *last = *(const int *)(a + 0x4c) > *(const int *)(b + 0x4ec);
+    int want = *(const int *)(n + 0x40), got = *(const int *)(n + 0x48);
+    if (want < 0 || want > 100 || got < 0) return 0;
+    if (n[6] && got < want) got = want;                  /* the game says it is enough */
+    *need = want;
+    *have = got;
+    return 1;
 }
 static void age_update(double game_ms)
 {
@@ -294,7 +311,9 @@ static void age_update(double game_ms)
         if (s_age.miss5[r]) ok = 0;
     }
     s_age.miss[0] = s_age.miss5[0]; s_age.miss[1] = s_age.miss5[3]; s_age.miss[2] = s_age.miss5[4];
-    s_age.ready = !s_age.busy && ok;
+    if (live) epoch_node(tech_node(pl, e), &s_age.bld_need, &s_age.bld_have, &s_age.last);
+    s_age.bld_miss = s_age.bld_need > s_age.bld_have ? s_age.bld_need - s_age.bld_have : 0;
+    s_age.ready = !s_age.busy && !s_age.last && ok && !s_age.bld_miss;
     /* the gentle part: a notice when it becomes possible, once more two minutes later if still not started */
     if (s_age.busy) reminders = 2;
     if (s_age.ready && cfg_age_reminder() && (reminders == 0 || (reminders == 1 && now - last_toast > 120000.0))) {
@@ -308,12 +327,13 @@ static void age_update(double game_ms)
 }
 
 /* ------------------------------------------------------------------ the army overview (3.8) */
+/* unit_scan walks the unit list once for all of these: the idle citizens, the army, the research time and the
+   attack alerts. */
 /* A small plate under the top bar, on the right: this player's army by group (infantry, archers, cavalry, siege, tanks,
    mechs, aircraft, ships, heroes and priests), counted four times a second from the same unit list as the
    idle citizens (the unit type's object ID at +0x4b8 -> army.h). [Renderer] ArmyOverview=0 turns it off. */
 #include "army.h"
 static int s_in_match;
-static int s_army[11], s_army_total;
 static int army_on(void)
 {
     static int v = -1;
@@ -324,35 +344,55 @@ static int army_on(void)
     }
     return v;
 }
-static void attack_scan(BYTE *pl, double game_ms);      /* 3.9, below */
+static int attack_begin(double game_ms);                /* 3.9, below */
+static void attack_unit(BYTE *e, BYTE *u, BYTE *t, int watch);
 static int alerts_on(void);
-static void army_count(void)
+static int army_debug(void)                                /* [Debug] ArmyPlayer=n: count player n (tests) */
 {
-    static double last;
+    static int v = -1;
+    if (v < 0) { char ini[MAX_PATH]; snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir); v = GetPrivateProfileIntA("Debug", "ArmyPlayer", 0, ini); }
+    return v > 0 && v < 9 ? v : 0;
+}
+static BYTE *player_at(int p) { return p >= 0 && p < 16 && readable((void *)(EE_PLAYERS + 4 * p), 4) ? *(BYTE **)(EE_PLAYERS + 4 * p) : NULL; }
+static void unit_scan(void)
+{
     double now = ee_now();
-    if (now - last < 250.0 || (!army_on() && !alerts_on()) || !idle_build_ok()) return;
-    last = now;
-    static int dbg = -1;                                   /* [Debug] ArmyPlayer=n: count player n (tests) */
-    if (dbg < 0) { char ini[MAX_PATH]; snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir); dbg = GetPrivateProfileIntA("Debug", "ArmyPlayer", 0, ini); }
-    int me = dbg > 0 && dbg < 9 ? dbg : *(int *)EE_ME, n[11] = { 0 }, tot = 0, guard = 0;
-    BYTE *pl = me >= 0 && me < 16 && readable((void *)(EE_PLAYERS + 4 * me), 4) ? *(BYTE **)(EE_PLAYERS + 4 * me) : NULL;
-    if (pl && readable(pl + 0x450, 4))
+    if (s_scan.t && now - s_scan.t < 250.0) return;
+    memset(&s_scan, 0, sizeof s_scan);
+    s_scan.t = now;
+    if (!idle_build_ok()) return;
+    int me = *(int *)EE_ME, dbg = army_debug(), guard = 0;
+    BYTE *pl = player_at(me), *w = *(BYTE **)EE_WORLD;
+    int alerts = alerts_on() && !dbg, watch = alerts && attack_begin(readable(w, 0xd4) ? *(float *)(w + 0x94) : 0);
+    for (int pass = 0; pass < (dbg ? 2 : 1); pass++) {
+        if (pass) pl = player_at(dbg);
+        if (!pl || !readable(pl + 0x450, 4)) continue;
+        guard = 0;
         for (BYTE *e = *(BYTE **)(pl + 0x450); e && guard < 20000; e = *(BYTE **)(e + 0x0c), guard++) {
             if (!readable(e, 0x40)) break;
-            BYTE *t = *(BYTE **)(e + 0x2c);
-            if (!*(BYTE **)(e + 0x30) || *(int *)(e + 0x3c) <= 0 || !*(DWORD *)(e + 0x14) || !readable(t + 0x4b8, 4)) continue;
-            int id = *(int *)(t + 0x4b8);
-            int c = id >= 0 && id <= ARMY_MAXID ? army_cat[id] : 0;
-            if (c > 0 && c < 11) { n[c]++; tot++; }
+            BYTE *u = *(BYTE **)(e + 0x30), *t = *(BYTE **)(e + 0x2c);
+            if (!u || !readable(t + 0x4b4, 8)) continue;
+            int fam = *(int *)(t + 0x4b4), id = *(int *)(t + 0x4b8), live = *(DWORD *)(e + 0x14) != 0, hp = *(int *)(e + 0x3c);
+            if (!pass && (id == 35 || id == 41) && readable(u + 0x27c, 4)) {
+                int left = *(int *)(u + 0x27c);
+                if (left > s_scan.research && left < 2000000) s_scan.research = left;
+            }
+            if (!live) continue;
+            if (hp > 0 && pass == (dbg != 0)) {
+                int c = id >= 0 && id <= ARMY_MAXID ? army_cat[id] : 0;
+                if (c > 0 && c < 11) { s_scan.army[c]++; s_scan.total++; }
+            }
+            if (pass) continue;
+            if (hp > 0 && (fam == 6 || fam == 0x16)) {
+                BYTE *bh = readable(u + 0x1e8, 4) ? *(BYTE **)(u + 0x1e8) : NULL;
+                int state = bh && readable(bh + 0x24, 4) ? *(int *)(bh + 0x24) : 0;
+                if (state == 0x1388 || state == 0xfba) s_scan.idle++;
+            }
+            if (alerts && readable(u + 0x160, 4)) attack_unit(e, u, t, watch);
         }
-    memcpy(s_army, n, sizeof n);
-    s_army_total = tot;
-    if (pl && dbg <= 0) {                                  /* 3.9: attack alerts (this player only) */
-        BYTE *w = *(BYTE **)EE_WORLD;
-        attack_scan(pl, readable(w, 0xd4) ? *(float *)(w + 0x94) : 0);
     }
     static int said;
-    if (!said++) ee_log("army overview: on (player %d, %d units in the army)", me, tot);
+    if (!said++) ee_log("army overview: on (player %d, %d units in the army)", dbg ? dbg : me, s_scan.total);
 }
 /* ------------------------------------------------------------------ attack alerts (3.9) */
 /* The same walk over this player's units remembers each one's hit points (list node +0x3c, what the unit
@@ -405,30 +445,25 @@ static void attack_seen(int kind, BYTE *u)
     ee_log("attack alerts: %s at %.0f, %.0f", kind == 1 ? "buildings" : kind == 2 ? "citizens" : "army", p[0], p[2]);
     toast_show(what[kind], L"Click the alert under the army overview, or press Home, to look", 5000);
 }
-static void attack_scan(BYTE *pl, double game_ms)
+static int attack_begin(double game_ms)                    /* once per walk; 0 = the first moments of a (loaded) game: just learn */
 {
-    static double start_ms = -1;
+    static double start_ms = -1, last_ms = -1;
     s_hp_gen++;
-    if (!alerts_on()) return;
-    static double last_ms = -1;
     if (start_ms < 0 || game_ms < last_ms || game_ms - last_ms > 10000.0) start_ms = game_ms;   /* new or loaded game */
     last_ms = game_ms;
-    int watch = game_ms - start_ms > 3000.0;               /* the first moments of a (loaded) game: just learn */
-    int guard = 0;
-    for (BYTE *e = *(BYTE **)(pl + 0x450); e && guard < 20000; e = *(BYTE **)(e + 0x0c), guard++) {
-        if (!readable(e, 0x40)) break;
-        BYTE *u = *(BYTE **)(e + 0x30), *t = *(BYTE **)(e + 0x2c);
-        if (!u || !*(DWORD *)(e + 0x14) || !readable(t + 0x4b8, 4) || !readable(u + 0x160, 4)) continue;
-        int hp = *(int *)(e + 0x3c), old = hp_seen(e, hp);
-        static int test = -1;                              /* [Debug] AlertTest=1: one made-up hit (tests) */
-        if (test < 0) { char ini[MAX_PATH]; snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir); test = GetPrivateProfileIntA("Debug", "AlertTest", 0, ini); }
-        static double test_t;
-        if (test == 1 && watch && old > 1 && *(int *)(t + 0x4b4) == 2 && ee_now() - test_t > 25000.0) { test_t = ee_now(); old = hp + 1; ee_log("attack alerts: test hit"); }
-        if (!watch || old < 0 || hp >= old) continue;
-        int ut = *(int *)(t + 0x4b4), id = *(int *)(t + 0x4b8);
-        int kind = ut == 2 || ut == 25 || ut == 29 ? 1 : (ut == 6 || ut == 22) ? 2 : (id >= 0 && id <= ARMY_MAXID && army_cat[id]) ? 3 : 0;
-        if (kind) attack_seen(kind, u);
-    }
+    return game_ms - start_ms > 3000.0;
+}
+static void attack_unit(BYTE *e, BYTE *u, BYTE *t, int watch)
+{
+    int hp = *(int *)(e + 0x3c), old = hp_seen(e, hp);
+    static int test = -1;                                  /* [Debug] AlertTest=1: one made-up hit (tests) */
+    if (test < 0) { char ini[MAX_PATH]; snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir); test = GetPrivateProfileIntA("Debug", "AlertTest", 0, ini); }
+    static double test_t;
+    if (test == 1 && watch && old > 1 && *(int *)(t + 0x4b4) == 2 && ee_now() - test_t > 25000.0) { test_t = ee_now(); old = hp + 1; ee_log("attack alerts: test hit"); }
+    if (!watch || old < 0 || hp >= old) return;
+    int ut = *(int *)(t + 0x4b4), id = *(int *)(t + 0x4b8);
+    int kind = ut == 2 || ut == 25 || ut == 29 ? 1 : (ut == 6 || ut == 22) ? 2 : (id >= 0 && id <= ARMY_MAXID && army_cat[id]) ? 3 : 0;
+    if (kind) attack_seen(kind, u);
 }
 static void jump_to_attack(void)                           /* on the game's thread (Flip) */
 {
@@ -469,58 +504,40 @@ void mi_army_release(void)
     SAFE_RELEASE(s_asrv); SAFE_RELEASE(s_atex); s_atw = s_ath = 0; s_ahash = 0;
     SAFE_RELEASE(s_lsrv); SAFE_RELEASE(s_ltex); s_ltw = s_lth = 0; s_lhash = 0;
 }
-/* 3.9: the attack alert plate, under the army overview, for 12 seconds after the last hit */
-static void plate_text(const wchar_t *line, int head_chars, DWORD edge_rgb, float k, ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv,
-                       int *ptw, int *pth)
+/* one line on a dark plate; its first letters and the edge in a colour of their own */
+static void plate_text(const wchar_t *line, int head_chars, DWORD rgb, float k, ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv, int *tw, int *th)
 {
-    HDC dc = CreateCompatibleDC(NULL);
-    HFONT f = CreateFontW(-(int)(21 * k), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
-    HGDIOBJ of = SelectObject(dc, f);
+    HFONT f = ui_font((float)(int)(21 * k), 1);
+    HDC m = CreateCompatibleDC(NULL);
+    HGDIOBJ of = SelectObject(m, f);
     SIZE sz = { 0, 0 }, hs = { 0, 0 };
-    GetTextExtentPoint32W(dc, line, (int)wcslen(line), &sz);
-    GetTextExtentPoint32W(dc, line, head_chars, &hs);
-    int tw = (sz.cx + (int)(30 * k)) & ~1, th = (int)(36 * k), e = k >= 0.75f ? 2 : 1;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = tw; bi.bmiHeader.biHeight = -th;
-    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    void *bits = NULL;
-    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (bm) {
-        HGDIOBJ ob = SelectObject(dc, bm);
-        memset(bits, 0, (size_t)tw * th * 4);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(255, 255, 255));
-        RECT r = { (LONG)(15 * k), 0, tw, th };
-        DrawTextW(dc, line, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        GdiFlush();
-        DWORD *px = bits;
-        int head_end = (int)(15 * k) + hs.cx;
-        int er = edge_rgb >> 16 & 255, eg = edge_rgb >> 8 & 255, eb = edge_rgb & 255;
-        for (int y = 0; y < th; y++)
-            for (int x = 0; x < tw; x++) {
-                DWORD c = px[y * tw + x];
-                int a = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100;
-                int edge = x < e || y < e || x >= tw - e || y >= th - e;
-                int br = edge ? er : 10, bg = edge ? eg : 20, bb = edge ? eb : 36, ba = edge ? 230 : 184;
-                int tr = x <= head_end ? er : 0xd8, tg = x <= head_end ? eg : 0xe2, tb = x <= head_end ? eb : 0xee;
-                int R = br + (tr - br) * a / 255, Gc = bg + (tg - bg) * a / 255, B = bb + (tb - bb) * a / 255, A = ba + (255 - ba) * a / 255;
-                px[y * tw + x] = (DWORD)A << 24 | (DWORD)R << 16 | (DWORD)Gc << 8 | (DWORD)B;
-            }
-        if (!*tex || *ptw != tw || *pth != th) {
-            SAFE_RELEASE(*srv); SAFE_RELEASE(*tex);
-            D3D11_TEXTURE2D_DESC td = { (UINT)tw, (UINT)th, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
-                                        D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-            if (SUCCEEDED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, tex)))
-                ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)*tex, NULL, srv);
-            *ptw = tw; *pth = th;
+    GetTextExtentPoint32W(m, line, (int)wcslen(line), &sz);
+    GetTextExtentPoint32W(m, line, head_chars, &hs);
+    SelectObject(m, of); DeleteDC(m);
+    int w = (sz.cx + (int)(30 * k)) & ~1, h = (int)(36 * k), e = k >= 0.75f ? 2 : 1, head_end = (int)(15 * k) + hs.cx;
+    Canvas cv;
+    if (!canvas_open(&cv, w, h, 0)) { DeleteObject(f); return; }
+    of = SelectObject(cv.dc, f);
+    SetTextColor(cv.dc, RGB(255, 255, 255));
+    RECT r = { (LONG)(15 * k), 0, w, h };
+    DrawTextW(cv.dc, line, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    GdiFlush();
+    static const int plate[3] = { 10, 20, 36 }, light[3] = { 0xd8, 0xe2, 0xee };
+    const int own[3] = { rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255 };
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            DWORD *p = &cv.px[y * w + x], c = *p;
+            int a = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100;      /* how much of a letter is here */
+            int edge = x < e || y < e || x >= w - e || y >= h - e, under = edge ? 230 : 184;
+            const int *back = edge ? own : plate, *ink = x <= head_end ? own : light;
+            *p = (DWORD)(under + (255 - under) * a / 255) << 24;
+            for (int i = 0; i < 3; i++) *p |= (DWORD)(back[i] + (ink[i] - back[i]) * a / 255) << (16 - 8 * i);
         }
-        if (*tex) ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)*tex, 0, NULL, bits, (UINT)tw * 4, 0);
-        SelectObject(dc, ob); DeleteObject(bm);
-    }
-    SelectObject(dc, of); DeleteObject(f); DeleteDC(dc);
+    ui_upload(cv.px, w, h, tex, srv, tw, th);
+    SelectObject(cv.dc, of); DeleteObject(f);
+    canvas_close(&cv);
 }
+/* 3.9: the attack alert plate, under the army overview, for 12 seconds after the last hit */
 void mi_alert_draw(int W, int H)
 {
     s_alert_rect.right = 0;
@@ -540,7 +557,6 @@ void mi_alert_draw(int W, int H)
 /* panel.c: a click at the game's cursor (game pixels): 1 = it was on the alert plate */
 int mi_alert_click(int gx, int gy)
 {
-    extern RECT g_game_dst;
     if (s_alert_rect.right <= s_alert_rect.left || !G.rt_w || g_game_dst.right <= g_game_dst.left) return 0;
     float wx = g_game_dst.left + gx * (float)(g_game_dst.right - g_game_dst.left) / G.rt_w;
     float wy = g_game_dst.top + gy * (float)(g_game_dst.bottom - g_game_dst.top) / G.rt_h;
@@ -549,77 +565,28 @@ int mi_alert_click(int gx, int gy)
     return 1;
 }
 /* dd_main.c, on the window's picture after the frame rate (y0: below it when that is shown) */
-void mi_army_draw(int W, int H, int below_fps)
+void mi_army_draw(int W, int H)
 {
     if (!s_in_match || !army_on() || !check_build() || !idle_build_ok()) return;
     if (ee_now() - s_res_t > 2000.0) return;               /* only with the game's HUD (its resource counters) on screen */
     static const wchar_t *gname[11] = { L"", L"Infantry", L"Archers", L"Cavalry", L"Siege", L"Tanks", L"Mechs", L"Aircraft", L"Ships", L"", L"Heroes" };
     wchar_t line[200];
-    _snwprintf(line, 200, L"ARMY  %d", s_army_total);
+    _snwprintf(line, 200, L"ARMY  %d", s_scan.total);
     int any = 0;
     for (int c = 1; c < 11; c++)
-        if (s_army[c]) { _snwprintf(line + wcslen(line), 200 - wcslen(line), L"%s%s %d", any ? L"   \x00b7   " : L"      ", gname[c], s_army[c]); any = 1; }
+        if (s_scan.army[c]) { _snwprintf(line + wcslen(line), 200 - wcslen(line), L"%s%s %d", any ? L"   \x00b7   " : L"      ", gname[c], s_scan.army[c]); any = 1; }
     float k = H / 1440.0f;
     if (k < 0.5f) k = 0.5f;
     unsigned h = 2166136261u;
     for (const wchar_t *c = line; *c; c++) h = (h ^ *c) * 16777619u;
     h = (h ^ (unsigned)(k * 1000)) * 16777619u;
     if (!s_atex || h != s_ahash) {
-        HDC dc = CreateCompatibleDC(NULL);
-        HFONT f = CreateFontW(-(int)(21 * k), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
-        HGDIOBJ of = SelectObject(dc, f);
-        SIZE sz = { 0, 0 };
-        GetTextExtentPoint32W(dc, line, (int)wcslen(line), &sz);
-        int tw = (sz.cx + (int)(30 * k)) & ~1, th = (int)(36 * k), e = k >= 0.75f ? 2 : 1;
-        BITMAPINFO bi;
-        memset(&bi, 0, sizeof bi);
-        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-        bi.bmiHeader.biWidth = tw; bi.bmiHeader.biHeight = -th;
-        bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-        void *bits = NULL;
-        HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-        if (bm) {
-            HGDIOBJ ob = SelectObject(dc, bm);
-            memset(bits, 0, (size_t)tw * th * 4);
-            SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, RGB(255, 255, 255));
-            RECT r = { (LONG)(15 * k), 0, tw, th };
-            DrawTextW(dc, line, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            GdiFlush();
-            DWORD *px = bits;
-            int head_end = (int)(15 * k);
-            {   /* "ARMY  n" in cyan, the groups in light grey-blue */
-                SIZE hs; wchar_t hd[24];
-                _snwprintf(hd, 24, L"ARMY  %d", s_army_total);
-                GetTextExtentPoint32W(dc, hd, (int)wcslen(hd), &hs);
-                head_end += hs.cx;
-            }
-            for (int y = 0; y < th; y++)
-                for (int x = 0; x < tw; x++) {
-                    DWORD c = px[y * tw + x];
-                    int a = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100;
-                    int edge = x < e || y < e || x >= tw - e || y >= th - e;
-                    int br = edge ? 0x5d : 10, bg = edge ? 0xc8 : 20, bb = edge ? 0xd2 : 36, ba = edge ? 230 : 184;
-                    int tr = x <= head_end ? 0x5d : 0xd8, tg = x <= head_end ? 0xc8 : 0xe2, tb = x <= head_end ? 0xd2 : 0xee;
-                    int R = br + (tr - br) * a / 255, Gc = bg + (tg - bg) * a / 255, B = bb + (tb - bb) * a / 255, A = ba + (255 - ba) * a / 255;
-                    px[y * tw + x] = (DWORD)A << 24 | (DWORD)R << 16 | (DWORD)Gc << 8 | (DWORD)B;
-                }
-            if (!s_atex || s_atw != tw || s_ath != th) {
-                SAFE_RELEASE(s_asrv); SAFE_RELEASE(s_atex);
-                D3D11_TEXTURE2D_DESC td = { (UINT)tw, (UINT)th, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
-                                            D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-                if (SUCCEEDED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &s_atex)))
-                    ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)s_atex, NULL, &s_asrv);
-                s_atw = tw; s_ath = th;
-            }
-            if (s_atex) ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)s_atex, 0, NULL, bits, (UINT)tw * 4, 0);
-            SelectObject(dc, ob); DeleteObject(bm);
-        }
-        SelectObject(dc, of); DeleteObject(f); DeleteDC(dc);
+        wchar_t head[24];                              /* "ARMY  n" in cyan, the groups in light grey-blue */
+        _snwprintf(head, 24, L"ARMY  %d", s_scan.total);
+        plate_text(line, (int)wcslen(head), 0x5dc8d2, k, &s_atex, &s_asrv, &s_atw, &s_ath);
         s_ahash = h;
     }
     if (!s_asrv) return;
-    (void)below_fps;                                      /* top right: the game's messages use the top left */
     int x0 = W - s_atw - (int)(14 * k), y0 = (int)(52 * k);
     RECT d = { x0, y0, x0 + s_atw, y0 + s_ath };
     quad_draw(s_asrv, &d, NULL, s_atw, s_ath, 4, W, H, NULL);
@@ -690,18 +657,17 @@ typedef struct { int ok; double ms; float speed; int lock; int st[4]; int hotkey
 static State s_st;
 
 static void read_state(void);
-/* 3.9.7 (discord.c): how long the match has run in real seconds, about (game time over the game speed) */
-double mi_match_seconds(void)
+/* 3.9.7 (discord.c): how long the match has run in real seconds, about (game time over the game speed); -1 = no
+   match. Written on the game's thread (mi_net_frame): the Discord thread never reads the game's memory, which may
+   go away under it when a match ends */
+static volatile LONG s_match_sec = -1;
+static void set_match_seconds(double sec) { InterlockedExchange(&s_match_sec, sec < 0 ? -1 : (LONG)sec); }
+double mi_match_seconds(void) { return s_match_sec; }
+static void read_state(void)                            /* once a picture; the later callers get the same */
 {
-    if (!s_in_match || !check_build()) return -1;
-    BYTE *w = *(BYTE **)EE_WORLD;
-    if (!readable(w, 0xd4)) return -1;
-    float ms = *(float *)(w + 0x94), sp = *(float *)EE_SPEED;
-    if (!(ms >= 0 && ms < 1e9f) || !(sp > 0.05f && sp < 20.0f)) return -1;
-    return ms / 1000.0 / sp;
-}
-static void read_state(void)
-{
+    static DWORD done;
+    if (done == G.frames + 1) return;
+    done = G.frames + 1;
     State n;
     memset(&n, 0, sizeof n);
     BYTE *w = *(BYTE **)EE_WORLD;
@@ -711,13 +677,14 @@ static void read_state(void)
     n.lock = *(BYTE *)EE_LOCK != 0;
     int me = *(int *)EE_ME;
     BYTE *pl = me >= 0 && me < 16 && readable((void *)(EE_PLAYERS + 4 * me), 4) ? *(BYTE **)(EE_PLAYERS + 4 * me) : NULL;
-    if (pl && readable(pl, EE_STATS_OFS + 0x300)) {
-        BYTE *st = pl + EE_STATS_OFS;
+    if (pl && readable(pl, EE_STATS + 0x300)) {
+        BYTE *st = pl + EE_STATS;
         n.st[0] = stat_of(st, ST_KILLED); n.st[1] = stat_of(st, ST_LOST);
         n.st[2] = stat_of(st, ST_BLD_RAZED); n.st[3] = stat_of(st, ST_BLD_LOST);
         n.hotkeys = stat_of(st, ST_HOTKEYS);
     }
-    n.idle = pl ? idle_citizens(pl) : 0;
+    if (!s_in_match) unit_scan();                          /* a long pause counts as no match: mi_net_frame does not count then */
+    n.idle = pl ? s_scan.idle : 0;
     n.ok = n.ms >= 0 && n.ms < 1e9f && n.speed > 0.05f && n.speed < 20.0f;
     s_st = n;
 }
@@ -790,6 +757,7 @@ static LONG s_hk_seen;
 
 void mi_net_frame(void)                  /* every frame (backend_present) */
 {
+    readable_forget();
     if (!check_build()) return;
     hook_speed_hotkey();
     int role = net_role();
@@ -807,9 +775,10 @@ void mi_net_frame(void)                  /* every frame (backend_present) */
     int in_match = ms > 1500.0f && now - s_ms_moved < 10000.0;
     stock_frame();                                         /* 3.7: the next-age reminder */
     s_in_match = in_match;                                 /* 3.8: the army overview */
-    if (in_match) army_count();
-    if (in_match) age_update(ms); else memset(&s_age, 0, sizeof s_age);
-    if (!role || !in_match) {
+    if (in_match) { unit_scan(); age_update(ms); }
+    else memset(&s_age, 0, sizeof s_age);
+    set_match_seconds(in_match && ms < 1e9f && sp > 0.05f && sp < 20.0f ? ms / 1000.0 / sp : -1);
+    if (role < 1 || !in_match) {                           /* -1 (not known) as in single player: only shown, nothing sent */
         if (!in_match && now - s_ms_moved >= 10000.0) s_guard_on = 0;
         if (!s_guard_on) s_prev_speed = sp;
         return;
@@ -867,106 +836,74 @@ static float hud_size(void)
     return s_hud;
 }
 
-int gamma_inverse(int ch, int v);      /* dd_main.c: the game's gamma ramp, undone for our colours */
-#define KEY 0x00ff00ffu
-#define C(rgb) RGB((rgb) >> 16 & 255, (rgb) >> 8 & 255, (rgb) & 255)
-static HFONT mkfont(float px, int bold) { return CreateFontW(-(int)(px + 0.5f), 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI"); }
-static void rrect(HDC dc, float s, float x, float y, float w, float h, float r, COLORREF fill, COLORREF line, int lw)
-{
-    HPEN pen = line == (COLORREF)-1 ? (HPEN)GetStockObject(NULL_PEN) : CreatePen(PS_INSIDEFRAME, lw, line);
-    HBRUSH br = fill == (COLORREF)-1 ? (HBRUSH)GetStockObject(NULL_BRUSH) : CreateSolidBrush(fill);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
-    RoundRect(dc, (int)(x * s), (int)(y * s), (int)((x + w) * s) + 1, (int)((y + h) * s) + 1, (int)(r * 2 * s), (int)(r * 2 * s));
-    SelectObject(dc, op); SelectObject(dc, ob);
-    if (line != (COLORREF)-1) DeleteObject(pen);
-    if (fill != (COLORREF)-1) DeleteObject(br);
-}
-static void txt(HDC dc, float s, HFONT f, COLORREF c, float x, float y, float w, float h, UINT fmt, const wchar_t *t)
-{
-    RECT r = { (LONG)(x * s), (LONG)(y * s), (LONG)((x + w) * s), (LONG)((y + h) * s) };
-    SelectObject(dc, f);
-    SetTextColor(dc, c);
-    DrawTextW(dc, t, -1, &r, fmt | DT_NOPREFIX);
-}
-
 static void render(float k)
 {
     int w = (int)(LW * k + 0.5f), h = (int)(LH * k + 0.5f);
     float s = k * 2;
-    int W2 = w * 2, H2 = h * 2;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = W2; bi.bmiHeader.biHeight = -H2;
-    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    void *bits = NULL;
-    HDC dc = CreateCompatibleDC(NULL);
-    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!bm) { DeleteDC(dc); return; }
-    HGDIOBJ obm = SelectObject(dc, bm);
-    DWORD *px = bits;
-    for (int i = 0; i < W2 * H2; i++) px[i] = 0x0c1628;     /* the unit panel's own flat colour (hudskin.py UNIT_PANEL):
-                                                                 text edges blend into it, never into a key colour */
-    SetBkMode(dc, TRANSPARENT);
-    HFONT f_head = mkfont(14 * s, 1), f_time = mkfont(42 * s, 1), f_lab = mkfont(14 * s, 0), f_val = mkfont(18 * s, 1),
-          f_btn = mkfont(17 * s, 1), f_btn2 = mkfont(17 * s, 0), f_idle = mkfont(26 * s, 1);
+    Canvas cv;                                               /* on the unit panel's own flat colour (hudskin.py UNIT_PANEL): */
+    if (!canvas_open(&cv, w * 2, h * 2, 0x0c1628)) return;   /* text edges blend into it, never into a key colour */
+    HDC dc = cv.dc;
+    HFONT f_head = ui_font(14 * s, 1), f_time = ui_font(42 * s, 1), f_lab = ui_font(14 * s, 0), f_val = ui_font(18 * s, 1),
+          f_btn = ui_font(17 * s, 1), f_btn2 = ui_font(17 * s, 0), f_idle = ui_font(26 * s, 1);
     HGDIOBJ of = SelectObject(dc, f_head);
     const COLORREF cy = C(0x5dc8d2), tx = C(0xe2e8f2), dim = C(0x7d8ea6), line = C(0x22384f);
     wchar_t b[64];
     int top = topbar_on();
     if (!top) {   /* match time (3.9.6: in the top bar instead) */
-        txt(dc, s, f_head, cy, 0, 0, LW, 18, DT_LEFT | DT_SINGLELINE, L"MATCH TIME");
+        ui_text(dc, s, f_head, cy, 0, 0, LW, 18, DT_LEFT | DT_SINGLELINE, L"MATCH TIME");
         long sec = s_st.ok ? (long)(s_st.ms / 1000.0) : 0;
         if (sec >= 3600) _snwprintf(b, 64, L"%ld:%02ld:%02ld", sec / 3600, sec / 60 % 60, sec % 60);
         else _snwprintf(b, 64, L"%02ld:%02ld", sec / 60, sec % 60);
-        txt(dc, s, f_time, tx, -2, 14, LW, 50, DT_LEFT | DT_SINGLELINE, b);
+        ui_text(dc, s, f_time, tx, -2, 14, LW, 50, DT_LEFT | DT_SINGLELINE, b);
     }
     {   /* 3.6: idle citizens, a button that selects the next one */
         float x = IDLE_X, y = 6, bw2 = LW - IDLE_X, bh = 56;
         int any = s_st.idle > 0;
         COLORREF fill = s_idle_hover ? C(0x13263f) : C(0x0c1729);
         COLORREF edge = any ? (s_idle_hover ? C(0xf0c16a) : C(0x9a7a3c)) : C(0x2a4560);
-        rrect(dc, s, x, y, bw2, bh, 8, fill, edge, (int)((any ? 2 : 1) * s));
+        ui_box(dc, s, x, y, bw2, bh, 8, fill, edge, (int)((any ? 2 : 1) * s));
         _snwprintf(b, 64, L"%d", s_st.idle);
         if (top) {                                         /* 3.9.6: one wide row, the count on the right */
-            txt(dc, s, f_val, any ? C(0xe8c98a) : dim, x + 16, y, bw2 - 32, bh, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Idle citizens");
-            txt(dc, s, f_idle, any ? C(0xffffff) : dim, x + 16, y, bw2 - 32, bh, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, b);
+            ui_text(dc, s, f_val, any ? C(0xe8c98a) : dim, x + 16, y, bw2 - 32, bh, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Idle citizens");
+            ui_text(dc, s, f_idle, any ? C(0xffffff) : dim, x + 16, y, bw2 - 32, bh, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, b);
         } else {
-            txt(dc, s, f_lab, any ? C(0xe8c98a) : dim, x, y + 4, bw2, 18, DT_CENTER | DT_SINGLELINE, L"Idle citizens");
-            txt(dc, s, f_idle, any ? C(0xffffff) : dim, x, y + 20, bw2, 34, DT_CENTER | DT_SINGLELINE | DT_VCENTER, b);
+            ui_text(dc, s, f_lab, any ? C(0xe8c98a) : dim, x, y + 4, bw2, 18, DT_CENTER | DT_SINGLELINE, L"Idle citizens");
+            ui_text(dc, s, f_idle, any ? C(0xffffff) : dim, x, y + 20, bw2, 34, DT_CENTER | DT_SINGLELINE | DT_VCENTER, b);
         }
     }
-    rrect(dc, s, 0, 70, LW, 1, 0, line, (COLORREF)-1, 0);
+    ui_box(dc, s, 0, 70, LW, 1, 0, line, (COLORREF)-1, 0);
     /* statistics */
-    txt(dc, s, f_head, cy, 0, 80, LW, 18, DT_LEFT | DT_SINGLELINE, L"STATISTICS");
+    ui_text(dc, s, f_head, cy, 0, 80, LW, 18, DT_LEFT | DT_SINGLELINE, L"STATISTICS");
     if (s_age.next && !top) {                              /* 3.7: the next age (3.9.6: on the age name in the top bar) */
-        if (s_age.busy) txt(dc, s, f_lab, dim, 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE, L"next age: researching");
-        else if (s_age.ready) txt(dc, s, f_head, C(0xf0c16a), 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE, L"NEXT AGE: READY");
+        if (s_age.last) ui_text(dc, s, f_lab, dim, 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE, L"last age");
+        else if (s_age.busy) ui_text(dc, s, f_lab, dim, 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE, L"next age: researching");
+        else if (s_age.ready) ui_text(dc, s, f_head, C(0xf0c16a), 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE, L"NEXT AGE: READY");
         else {
             static const wchar_t *rn[3] = { L"food", L"gold", L"iron" };
-            wchar_t m[64] = L"age needs ";
+            wchar_t m[96] = L"age needs ";
             int first = 1;
             for (int i = 0; i < 3; i++)
                 if (s_age.miss[i]) { _snwprintf(m + wcslen(m), 20, L"%s%d %s", first ? L"" : L", ", s_age.miss[i], rn[i]); first = 0; }
-            txt(dc, s, f_lab, dim, 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS, m);
+            if (s_age.bld_miss) _snwprintf(m + wcslen(m), 20, L"%s%d building%s", first ? L"" : L", ", s_age.bld_miss, s_age.bld_miss == 1 ? L"" : L"s");
+            ui_text(dc, s, f_lab, dim, 90, 80, LW - 90, 18, DT_RIGHT | DT_SINGLELINE | DT_END_ELLIPSIS, m);
         }
     }
     static const wchar_t *lab[4] = { L"Units killed", L"Units lost", L"Buildings razed", L"Buildings lost" };
     for (int i = 0; i < 4; i++) {
         float x = (i % 2) * (LW / 2.0f + 4), y = 100 + (i / 2) * 46, cw = LW / 2.0f - 4;
-        rrect(dc, s, x, y, cw, 40, 6, C(0x0a1323), line, (int)s);
-        txt(dc, s, f_lab, dim, x + 10, y + 3, cw - 14, 18, DT_LEFT | DT_SINGLELINE, lab[i]);
+        ui_box(dc, s, x, y, cw, 40, 6, C(0x0a1323), line, (int)s);
+        ui_text(dc, s, f_lab, dim, x + 10, y + 3, cw - 14, 18, DT_LEFT | DT_SINGLELINE, lab[i]);
         _snwprintf(b, 64, L"%d", s_st.st[i]);
-        txt(dc, s, f_val, tx, x + 10, y + 17, cw - 14, 22, DT_LEFT | DT_SINGLELINE, b);
+        ui_text(dc, s, f_val, tx, x + 10, y + 17, cw - 14, 22, DT_LEFT | DT_SINGLELINE, b);
     }
-    rrect(dc, s, 0, 196, LW, 1, 0, line, (COLORREF)-1, 0);
+    ui_box(dc, s, 0, 196, LW, 1, 0, line, (COLORREF)-1, 0);
     /* game speed */
-    txt(dc, s, f_head, cy, 0, 206, LW, 18, DT_LEFT | DT_SINGLELINE, L"GAME SPEED");
+    ui_text(dc, s, f_head, cy, 0, 206, LW, 18, DT_LEFT | DT_SINGLELINE, L"GAME SPEED");
     int role = net_role(), off = role == 2;               /* 3.9.5: single player is never locked */
     if (role == 2) _snwprintf(b, 64, L"%.1fx  \x00b7  set by the host", s_st.speed);
     else if (role == 1) _snwprintf(b, 64, L"%.1fx  \x00b7  you are the host", s_st.speed);
     else _snwprintf(b, 64, s_st.lock ? L"locked by the host" : L"%.1fx", s_st.speed);
-    txt(dc, s, f_lab, dim, 0, 206, LW, 18, DT_RIGHT | DT_SINGLELINE, b);
+    ui_text(dc, s, f_lab, dim, 0, 206, LW, 18, DT_RIGHT | DT_SINGLELINE, b);
     static const wchar_t *bl[3] = { L"Normal", L"2x", L"3x" };
     float bw = (LW - 14) / 3.0f;
     for (int i = 0; i < 3; i++) {
@@ -975,40 +912,16 @@ static void render(float k)
         int hov = s_hover == i && !off;
         COLORREF fill = sel ? C(0x1c4a6e) : hov ? C(0x13263f) : C(0x0c1729);
         COLORREF edge = off ? C(0x22384f) : sel ? cy : hov ? C(0x4a9aa6) : C(0x2a4560);
-        rrect(dc, s, x, y, bw, 38, 8, fill, edge, (int)((sel ? 2 : 1) * s));
-        txt(dc, s, sel ? f_btn : f_btn2, off ? (sel ? C(0x8a9ab0) : C(0x4a5a6c)) : sel ? C(0xffffff) : hov ? C(0xe6f4ff) : C(0xa9b8cc),
+        ui_box(dc, s, x, y, bw, 38, 8, fill, edge, (int)((sel ? 2 : 1) * s));
+        ui_text(dc, s, sel ? f_btn : f_btn2, off ? (sel ? C(0x8a9ab0) : C(0x4a5a6c)) : sel ? C(0xffffff) : hov ? C(0xe6f4ff) : C(0xa9b8cc),
             x, y, bw, 38, DT_CENTER | DT_SINGLELINE | DT_VCENTER, bl[i]);
     }
     GdiFlush();
     SelectObject(dc, of);
     HFONT fs[] = { f_head, f_time, f_lab, f_val, f_btn, f_btn2, f_idle };
     for (size_t i = 0; i < sizeof fs / sizeof fs[0]; i++) DeleteObject(fs[i]);
-    DWORD *out = malloc((size_t)w * h * 4);
-    if (out) {
-        for (int y = 0; y < h; y++)                      /* 2x2 down to 1: alpha from the key colour */
-            for (int x = 0; x < w; x++) {
-                int r = 0, g = 0, bb = 0, n = 0;
-                for (int j = 0; j < 2; j++)
-                    for (int i = 0; i < 2; i++) {
-                        DWORD c = px[(y * 2 + j) * W2 + x * 2 + i] & 0xffffff;
-                        if (c == KEY) continue;
-                        r += c >> 16 & 255; g += c >> 8 & 255; bb += c & 255; n++;
-                    }
-                out[y * w + x] = n ? (DWORD)(n * 255 / 4) << 24 | (DWORD)gamma_inverse(0, r / n) << 16 |
-                                     (DWORD)gamma_inverse(1, g / n) << 8 | (DWORD)gamma_inverse(2, bb / n) : 0;
-            }
-        if (!s_tex || s_tw != w || s_th != h) {
-            SAFE_RELEASE(s_srv); SAFE_RELEASE(s_tex);
-            D3D11_TEXTURE2D_DESC td = { (UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
-                                        D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-            if (SUCCEEDED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &s_tex)))
-                ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)s_tex, NULL, &s_srv);
-            s_tw = w; s_th = h;
-        }
-        if (s_tex) ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)s_tex, 0, NULL, out, (UINT)w * 4, 0);
-        free(out);
-    }
-    SelectObject(dc, obm); DeleteObject(bm); DeleteDC(dc);
+    canvas_show(&cv, 255, 1, &s_tex, &s_srv, &s_tw, &s_th);
+    canvas_close(&cv);
 }
 
 void mi_release(void) { SAFE_RELEASE(s_srv); SAFE_RELEASE(s_tex); s_tw = s_th = 0; s_hash = 1; }
@@ -1051,6 +964,7 @@ void mi_draw_in_panel(const RECT *b)
     for (int i = 0; i < 4; i++) MIX(s_st.st[i]);
     MIX(s_st.idle + 7); MIX(s_idle_hover + 11);
     MIX(s_age.next); MIX(s_age.ready); MIX(s_age.busy); MIX(s_age.miss[0]); MIX(s_age.miss[1]); MIX(s_age.miss[2]);
+    MIX(s_age.bld_miss); MIX(s_age.last);
     MIX(w); MIX(h); MIX(gamma_inverse(0, 200)); MIX(gamma_inverse(2, 210));
     if (!s_tex || hsh != s_hash) { render(k); s_hash = hsh; }
     if (!s_srv) return;
@@ -1109,126 +1023,6 @@ void mi_probe(void)
            s_st.ok, s_st.ms, s_st.speed, s_st.lock, s_st.st[0], s_st.st[1], s_st.st[2], s_st.st[3], s_st.hotkeys, g_cursor_x, g_cursor_y,
            readable(g, 0x4d4) ? *(float *)(g + 0x4b4) : -1.f, readable(g, 0x4d4) ? *(float *)(g + 0x4b8) : -1.f,
            readable(g, 0x4d4) ? *(float *)(g + 0x4d0) : -1.f);
-    if (on >= 3) {                                   /* 3.5 research: every player's statistics series */
-        static int dumped;
-        if (!s_st.ok || s_st.ms < 5000 || dumped++) return;
-        {   /* where is the player's name? search memory for it (UTF-16 and ANSI) and for pointers to it */
-            const char *nm = "Unknown920";
-            wchar_t wn[16]; for (int i = 0; i < 11; i++) wn[i] = (wchar_t)nm[i];
-            BYTE *a = (BYTE *)0x10000; MEMORY_BASIC_INFORMATION mi; int found = 0;
-            static BYTE *hits[16]; int nh = 0;
-            while (VirtualQuery(a, &mi, sizeof mi) && (BYTE *)mi.BaseAddress < (BYTE *)0x7ff00000) {
-                if (mi.State == MEM_COMMIT && (mi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) && !(mi.Protect & PAGE_GUARD)) {
-                    BYTE *b = mi.BaseAddress, *e = b + mi.RegionSize;
-                    for (BYTE *q = b; q + 22 < e; q++) {
-                        if (q[0] == 'U' && !memcmp(q, nm, 10) && found < 12) { ee_log("series: name ANSI at %p", (void *)q); found++; if (nh < 16) hits[nh++] = q; }
-                        if (q[0] == 'U' && !q[1] && !memcmp(q, wn, 20) && found < 12) { ee_log("series: name UTF-16 at %p", (void *)q); found++; if (nh < 16) hits[nh++] = q; }
-                    }
-                }
-                a = (BYTE *)mi.BaseAddress + mi.RegionSize;
-            }
-            /* pointers to those copies from the exe's data and from the player objects */
-            for (int h = 0; h < nh; h++) {
-                for (BYTE *q = (BYTE *)0x8c0000; q < (BYTE *)0x960000; q += 4)
-                    if (readable(q, 4) && *(BYTE **)q >= hits[h] - 8 && *(BYTE **)q <= hits[h]) ee_log("series:   exe %p -> %p", (void *)q, *(void **)q);
-                for (int pi = 0; pi < 10; pi++) {
-                    BYTE *pl = readable((void *)(EE_PLAYERS + 4 * pi), 4) ? *(BYTE **)(EE_PLAYERS + 4 * pi) : NULL;
-                    if (!pl || !readable(pl, 0x2000)) continue;
-                    for (int o = 0; o < 0x2000; o += 4) if (*(BYTE **)(pl + o) >= hits[h] - 8 && *(BYTE **)(pl + o) <= hits[h]) ee_log("series:   player %d +%03x -> %p", pi, o, *(void **)(pl + o));
-                }
-            }
-            /* every pointer anywhere to the UTF-16 copy, and what points at the block that holds it */
-            for (int h = 0; h < nh; h++) {
-                if (hits[h][1]) continue;                               /* UTF-16 only */
-                a = (BYTE *)0x10000; int nf = 0;
-                while (VirtualQuery(a, &mi, sizeof mi) && (BYTE *)mi.BaseAddress < (BYTE *)0x7ff00000 && nf < 10) {
-                    if (mi.State == MEM_COMMIT && (mi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) && !(mi.Protect & PAGE_GUARD)) {
-                        BYTE *b = mi.BaseAddress, *e = b + mi.RegionSize;
-                        for (BYTE *q = b; q + 4 <= e && nf < 10; q += 4) {
-                            BYTE *v = *(BYTE **)q;
-                            if (v >= hits[h] - 8 && v <= hits[h]) {
-                                ee_log("series:   ptr at %p -> %p; dwords before: %08x %08x %08x %08x", (void *)q, (void *)v,
-                                       *(int *)(q - 16), *(int *)(q - 12), *(int *)(q - 8), *(int *)(q - 4));
-                                nf++;
-                                /* who points at this holder (up to 0x40 before it)? */
-                                BYTE *a2 = (BYTE *)0x10000; MEMORY_BASIC_INFORMATION m2; int n2 = 0;
-                                while (VirtualQuery(a2, &m2, sizeof m2) && (BYTE *)m2.BaseAddress < (BYTE *)0x7ff00000 && n2 < 6) {
-                                    if (m2.State == MEM_COMMIT && (m2.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) && !(m2.Protect & PAGE_GUARD)) {
-                                        BYTE *b2 = m2.BaseAddress, *e2 = b2 + m2.RegionSize;
-                                        for (BYTE *r = b2; r + 4 <= e2 && n2 < 6; r += 4) {
-                                            BYTE *w = *(BYTE **)r;
-                                            if (w >= q - 0x40 && w <= q) { ee_log("series:     holder %p (+%d) is pointed to from %p", (void *)w, (int)(q - w), (void *)r); n2++; }
-                                        }
-                                    }
-                                    a2 = (BYTE *)m2.BaseAddress + m2.RegionSize;
-                                }
-                            }
-                        }
-                    }
-                    a = (BYTE *)mi.BaseAddress + mi.RegionSize;
-                }
-            }
-            for (int pi = 0; pi < 9; pi++) ee_log("series: player %d object %p", pi, readable((void *)(EE_PLAYERS + 4 * pi), 4) ? *(void **)(EE_PLAYERS + 4 * pi) : NULL);
-            BYTE *g = *(BYTE **)0x917bb8;
-            ee_log("series: settings object %p, me %d", (void *)g, *(int *)EE_ME);
-            for (int h = 0; h < nh; h++)
-                for (int o = 0; g && o < 0x3000 && readable(g + o, 4); o += 4)
-                    if (*(BYTE **)(g + o) >= hits[h] - 8 && *(BYTE **)(g + o) <= hits[h]) ee_log("series:   settings +%04x -> %p", o, *(void **)(g + o));
-            /* the player objects: any pointer to a UTF-16 text (UWideString buffers) in the first 0x2000 bytes */
-            for (int pi = 1; pi < 9; pi++) {
-                BYTE *pl = readable((void *)(EE_PLAYERS + 4 * pi), 4) ? *(BYTE **)(EE_PLAYERS + 4 * pi) : NULL;
-                if (!pl || !readable(pl, 0x2000)) continue;
-                for (int o = 0; o < 0x2000; o += 4) {
-                    BYTE *q = *(BYTE **)(pl + o);
-                    if (!readable(q, 12)) continue;
-                    int k = 0; char t[40];
-                    while (k < 39 && readable(q + 2 * k, 2) && q[2 * k] >= ' ' && q[2 * k] < 127 && !q[2 * k + 1]) { t[k] = (char)q[2 * k]; k++; }
-                    t[k] = 0;
-                    if (k >= 4 && readable(q + 2 * k, 2) && !q[2 * k] && !q[2 * k + 1]) ee_log("series: p%d +%04x -> \"%s\"", pi, o, t);
-                }
-            }
-        }
-        for (int pi = 0; pi < 10; pi++) {
-            BYTE *pl = readable((void *)(EE_PLAYERS + 4 * pi), 4) ? *(BYTE **)(EE_PLAYERS + 4 * pi) : NULL;
-            if (!pl || !readable(pl, 0x800)) { ee_log("series: player %d none", pi); continue; }
-            /* any UTF-16 text in the first 0x800 bytes or behind pointers there (the name, the civilization) */
-            for (int o = 0; o < 0x800; o += 4) {
-                BYTE *q = *(BYTE **)(pl + o);
-                if (readable(q, 64) && q[0] >= 'A' && q[0] <= 'z' && !q[1] && q[2] >= ' ' && !q[3] && q[4] >= ' ' && !q[5]) {
-                    char t[40]; int k;
-                    for (k = 0; k < 39 && q[2 * k] && !q[2 * k + 1]; k++) t[k] = (char)q[2 * k];
-                    t[k] = 0;
-                    if (k >= 3) ee_log("series: player %d +%03x -> \"%s\"", pi, o, t);
-                }
-                if (readable(q, 8) && readable(*(BYTE **)q, 64)) {
-                    BYTE *q2 = *(BYTE **)(q + 4);
-                    if (readable(q2, 16) && q2[0] >= 'A' && q2[0] <= 'z' && !q2[1] && q2[2] >= ' ' && !q2[3]) {
-                        char t[40]; int k;
-                        for (k = 0; k < 39 && q2[2 * k] && !q2[2 * k + 1]; k++) t[k] = (char)q2[2 * k];
-                        t[k] = 0;
-                        if (k >= 3) ee_log("series: player %d +%03x ->+4 \"%s\"", pi, o, t);
-                    }
-                }
-            }
-            {   /* the block before the series and the statistics header */
-                char line[600]; int L = snprintf(line, sizeof line, "series: p%d stats hdr:", pi);
-                for (int o = 0; o < 0x18; o += 4) L += snprintf(line + L, sizeof line - L, " %08x", *(int *)(pl + EE_STATS_OFS + o));
-                ee_log("%s  world time %.0f", line, s_st.ms);
-            }
-            ee_log("series: player %d at %p, ints +460..+4a8: %d %d %d %d %d %d %d %d", pi, (void *)pl, *(int *)(pl + 0x460), *(int *)(pl + 0x464),
-                   *(int *)(pl + 0x468), *(int *)(pl + 0x46c), *(int *)(pl + 0x470), *(int *)(pl + 0x474), *(int *)(pl + 0x478), *(int *)(pl + 0x47c));
-            BYTE *st = pl + EE_STATS_OFS;
-            for (int k = 0; k < 32; k++) {
-                BYTE *e = st + (3 * k + 3) * 8;
-                if (!readable(e, 12)) break;
-                BYTE *b = *(BYTE **)(e + 4), *en = *(BYTE **)(e + 8);
-                int n = b && en > b && readable(b, (size_t)(en - b)) ? (int)((en - b) / 8) : 0;
-                char line[4000]; int L = snprintf(line, sizeof line, "series: p%d s%02d n=%d hdr %08x e0 %08x e1 %08x:", pi, k, n, *(int *)e, *(int *)(e + 4) == 0, *(int *)(e - 8));
-                for (int j = 0; j < n && L < 3900; j++) L += snprintf(line + L, sizeof line - L, " (%d,%d)", ((int *)b)[2 * j], ((int *)b)[2 * j + 1]);
-                ee_log("%s", line);
-            }
-        }
-    }
 }
 
 /* ------------------------------------------------------------------ the top bar (3.9.6) */
@@ -1255,33 +1049,6 @@ static int topbar_on(void)
 }
 void mi_note_title(int x, int y, int w, int h) { SetRect(&s_title, x, y, x + w, y + h); }
 
-static void upload_bgra(const DWORD *px, int w, int h, ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv, int *tw, int *th)
-{
-    if (!*tex || *tw != w || *th != h) {
-        SAFE_RELEASE(*srv); SAFE_RELEASE(*tex);
-        D3D11_TEXTURE2D_DESC td = { (UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
-                                    D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-        if (SUCCEEDED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, tex)))
-            ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)*tex, NULL, srv);
-        *tw = w; *th = h;
-    }
-    if (*tex) ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)*tex, 0, NULL, px, (UINT)w * 4, 0);
-}
-static HDC dib(int w, int h, DWORD **bits, HBITMAP *bm, HGDIOBJ *old)
-{
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
-    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    HDC dc = CreateCompatibleDC(NULL);
-    *bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)bits, NULL, 0);
-    if (!*bm) { DeleteDC(dc); return NULL; }
-    *old = SelectObject(dc, *bm);
-    SetBkMode(dc, TRANSPARENT);
-    return dc;
-}
-
 /* the clock and the time: white on black at 4x, its coverage as alpha; the clock cyan, the digits light */
 #define SS 4
 static void make_clock(const wchar_t *t, float bar, float room)
@@ -1304,10 +1071,9 @@ static void make_clock(const wchar_t *t, float bar, float room)
     if (lw < SS) lw = SS;
     int h = (int)(bar + 0.5f), w = (int)((2 * r + lw + gap + sz.cx) / SS + 3);
     int W2 = w * SS, H2 = h * SS;
-    DWORD *bits; HBITMAP bm; HGDIOBJ ob;
-    HDC dc = dib(W2, H2, &bits, &bm, &ob);
-    if (!dc) { DeleteObject(f); return; }
-    memset(bits, 0, (size_t)W2 * H2 * 4);
+    Canvas cv;
+    if (!canvas_open(&cv, W2, H2, 0)) { DeleteObject(f); return; }
+    HDC dc = cv.dc;
     float cx = SS + lw / 2 + r, cy = H2 / 2.0f;
     HPEN pen = CreatePen(PS_SOLID, (int)lw, RGB(255, 255, 255));
     HGDIOBJ op = SelectObject(dc, pen), obr = SelectObject(dc, GetStockObject(NULL_BRUSH));
@@ -1328,45 +1094,53 @@ static void make_clock(const wchar_t *t, float bar, float room)
             for (int x = 0; x < w; x++) {
                 int a = 0;
                 for (int j = 0; j < SS; j++)
-                    for (int i = 0; i < SS; i++) a += bits[(y * SS + j) * W2 + x * SS + i] >> 8 & 255;
+                    for (int i = 0; i < SS; i++) a += cv.px[(y * SS + j) * W2 + x * SS + i] >> 8 & 255;
                 a /= SS * SS;
                 DWORD c = x * SS < icon_end ? 0x5dc8d2 : 0xe8eef6;
                 out[y * w + x] = (DWORD)a << 24 | (DWORD)gamma_inverse(0, c >> 16 & 255) << 16 |
                                  (DWORD)gamma_inverse(1, c >> 8 & 255) << 8 | (DWORD)gamma_inverse(2, c & 255);
             }
-        upload_bgra(out, w, h, &s_ctex, &s_csrv, &s_ctw, &s_cth);
+        ui_upload(out, w, h, &s_ctex, &s_csrv, &s_ctw, &s_cth);
         free(out);
     }
-    SelectObject(dc, ob); DeleteObject(bm); DeleteDC(dc);
+    canvas_close(&cv);
 }
 #undef SS
 
 /* the next age's tooltip: an opaque panel (with its pointer) on the key colour at 2x, as the match block.
    3.9.9: the price the game asks (all five resources it may ask for); while researched, how far it is. */
+static void tip_message(wchar_t *msg, int max)             /* what the player can do now (not while researching) */
+{
+    static const wchar_t *rl[5] = { L"food", L"wood", L"stone", L"gold", L"iron" };
+    int first = 1, bm = s_age.bld_miss;
+    if (s_age.last) { _snwprintf(msg, max, L"This match ends with this age"); return; }
+    if (s_age.ready) { _snwprintf(msg, max, L"READY: research it at your Town Center or Capitol"); return; }
+    wcscpy(msg, L"Still needed: ");
+    for (int i = 0; i < 5; i++)
+        if (s_age.miss5[i]) { _snwprintf(msg + wcslen(msg), max - wcslen(msg), L"%s%d %s", first ? L"" : L", ", s_age.miss5[i], rl[i]); first = 0; }
+    if (bm && first) _snwprintf(msg, max, L"Build %d more building%s in this age first", bm, bm == 1 ? L"" : L"s");
+    else if (bm) _snwprintf(msg + wcslen(msg), max - wcslen(msg), L", %d building%s", bm, bm == 1 ? L"" : L"s");
+}
 static void make_tip(float f)
 {
-    static const wchar_t *rn[5] = { L"Food", L"Wood", L"Stone", L"Gold", L"Iron" }, *rl[5] = { L"food", L"wood", L"stone", L"gold", L"iron" };
-    static const DWORD rc[5] = { 0xe8a25a, 0xc8a070, 0xb0b4bc, 0xf0c95a, 0x8fa3b8 };
-    int col[5], n = 0;
-    for (int i = 0; i < 5; i++) if (s_age.need[i] > 0) col[n++] = i;
-    wchar_t name[64], msg[128], b[48], head[32];
-    techtree_age_name(s_age.next, name, 64);
-    int busy = s_age.busy;
-    wcscpy(head, busy ? L"RESEARCHING" : L"NEXT AGE");
+    static const wchar_t *rn[6] = { L"Food", L"Wood", L"Stone", L"Gold", L"Iron", L"Buildings" };
+    static const DWORD rc[6] = { 0xe8a25a, 0xc8a070, 0xb0b4bc, 0xf0c95a, 0x8fa3b8, 0x9ab8e8 };
+    int col[6], n = 0, have[6], need[6];
+    for (int i = 0; i < 5; i++) { have[i] = s_res[i]; need[i] = s_age.need[i]; }
+    have[5] = s_age.bld_have; need[5] = s_age.bld_need;
+    for (int i = 0; i < 6; i++) if (need[i] > 0 && !s_age.last) col[n++] = i;
+    wchar_t name[64], msg[160], b[48], head[32];
+    techtree_age_name(s_age.last ? s_age.next - 1 : s_age.next, name, 64);
+    int busy = s_age.busy && !s_age.last;
+    wcscpy(head, s_age.last ? L"LAST AGE" : busy ? L"RESEARCHING" : L"NEXT AGE");
     if (busy) {
         if (s_age.pct >= 0 && s_st.speed > 0.05f) {
             long sec = (long)(s_age.left_ms / 1000.0 / s_st.speed + 0.5);
             _snwprintf(msg, 128, L"About %ld:%02ld left at this game speed", sec / 60, sec % 60);
         } else wcscpy(msg, L"Researching it now");
-    } else if (s_age.ready) wcscpy(msg, L"READY: research it at your Town Center or Capitol");
-    else {
-        wcscpy(msg, L"Still needed: ");
-        int first = 1;
-        for (int i = 0; i < 5; i++)
-            if (s_age.miss5[i]) { _snwprintf(msg + wcslen(msg), 128 - wcslen(msg), L"%s%d %s", first ? L"" : L", ", s_age.miss5[i], rl[i]); first = 0; }
-    }
+    } else tip_message(msg, 160);
     float s = f * 2;                                         /* drawn at 2x */
-    HFONT f_head = mkfont(19 * s, 1), f_name = mkfont(24 * s, 1), f_lab = mkfont(19 * s, 0), f_val = mkfont(19 * s, 1), f_msg = mkfont(18 * s, 0);
+    HFONT f_head = ui_font(19 * s, 1), f_name = ui_font(24 * s, 1), f_lab = ui_font(19 * s, 0), f_val = ui_font(19 * s, 1), f_msg = ui_font(18 * s, 0);
     HDC m = CreateCompatibleDC(NULL);
     SIZE hs, ns, ms;
     SelectObject(m, f_head); GetTextExtentPoint32W(m, head, (int)wcslen(head), &hs);
@@ -1377,16 +1151,14 @@ static void make_tip(float f)
     float a1 = (hs.cx + ns.cx) / s + 14 + 44 + (busy ? 70 : 0), a2 = ms.cx / s + 44;
     if (LWt < a1) LWt = a1;
     if (LWt < a2) LWt = a2;
-    float AR = 10, PH = busy ? 118 : 124;                   /* pointer height, panel height */
+    float AR = 10, PH = s_age.last ? 88 : busy ? 118 : 124;                   /* pointer height, panel height */
     int w = (int)(LWt * f + 0.5f) & ~1, h = (int)((PH + AR) * f + 0.5f);
-    int W2 = w * 2, H2 = h * 2;
-    DWORD *px; HBITMAP bm; HGDIOBJ ob;
-    HDC dc = dib(W2, H2, &px, &bm, &ob);
-    if (!dc) goto fonts;
-    for (int i = 0; i < W2 * H2; i++) px[i] = KEY;
+    Canvas cv;
+    if (!canvas_open(&cv, w * 2, h * 2, KEY)) goto fonts;
+    HDC dc = cv.dc;
     const COLORREF cyan = C(0x5dc8d2), gold = C(0xf0c16a), tx = C(0xe2e8f2), dim = C(0x9aaac0), green = C(0x7cf0a0);
     float pw = w / f;
-    rrect(dc, s, 0, AR, pw, PH, 8, C(0x0a1424), cyan, (int)(2 * s));
+    ui_box(dc, s, 0, AR, pw, PH, 8, C(0x0a1424), cyan, (int)(2 * s));
     {
         HBRUSH br = CreateSolidBrush(cyan);
         HGDIOBJ obr = SelectObject(dc, br), op = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -1396,49 +1168,33 @@ static void make_tip(float f)
         SelectObject(dc, obr); SelectObject(dc, op); DeleteObject(br);
     }
     float y0 = AR;
-    txt(dc, s, f_head, cyan, 22, y0 + 16, 300, 26, DT_LEFT | DT_SINGLELINE, head);
-    txt(dc, s, f_name, gold, 22 + hs.cx / s + 14, y0 + 11, pw - 44, 32, DT_LEFT | DT_SINGLELINE, name);
+    ui_text(dc, s, f_head, cyan, 22, y0 + 16, 300, 26, DT_LEFT | DT_SINGLELINE, head);
+    ui_text(dc, s, f_name, gold, 22 + hs.cx / s + 14, y0 + 11, pw - 44, 32, DT_LEFT | DT_SINGLELINE, name);
     if (busy) {
         int pct = s_age.pct < 0 ? 0 : s_age.pct;
-        if (s_age.pct >= 0) { _snwprintf(b, 48, L"%d %%", pct); txt(dc, s, f_name, C(0xffffff), 22, y0 + 11, pw - 44, 32, DT_RIGHT | DT_SINGLELINE, b); }
-        rrect(dc, s, 22, y0 + 54, pw - 44, 12, 6, C(0x22384f), (COLORREF)-1, 0);
-        if (pct > 0) rrect(dc, s, 22, y0 + 54, (pw - 44) * pct / 100.0f, 12, 6, gold, (COLORREF)-1, 0);
-        txt(dc, s, f_msg, tx, 22, y0 + 76, pw - 44, 24, DT_LEFT | DT_SINGLELINE, msg);
+        if (s_age.pct >= 0) { _snwprintf(b, 48, L"%d %%", pct); ui_text(dc, s, f_name, C(0xffffff), 22, y0 + 11, pw - 44, 32, DT_RIGHT | DT_SINGLELINE, b); }
+        ui_box(dc, s, 22, y0 + 54, pw - 44, 12, 6, C(0x22384f), (COLORREF)-1, 0);
+        if (pct > 0) ui_box(dc, s, 22, y0 + 54, (pw - 44) * pct / 100.0f, 12, 6, gold, (COLORREF)-1, 0);
+        ui_text(dc, s, f_msg, tx, 22, y0 + 76, pw - 44, 24, DT_LEFT | DT_SINGLELINE, msg);
     } else {
         for (int k = 0; k < n; k++) {
             int i = col[k];
             float rx = 22 + k * 212, ry = y0 + 54;
-            int ok = s_res[i] >= s_age.need[i];
-            txt(dc, s, f_lab, C(rc[i]), rx, ry, 190, 26, DT_LEFT | DT_SINGLELINE, rn[i]);
-            _snwprintf(b, 48, L"%d / %d", s_res[i], s_age.need[i]);
-            txt(dc, s, f_val, ok ? tx : C(0xffffff), rx, ry, 190, 26, DT_RIGHT | DT_SINGLELINE, b);
-            float p = s_age.need[i] ? (float)s_res[i] / s_age.need[i] : 1;
+            int ok = have[i] >= need[i];
+            ui_text(dc, s, f_lab, C(rc[i]), rx, ry, 190, 26, DT_LEFT | DT_SINGLELINE, rn[i]);
+            _snwprintf(b, 48, L"%d / %d", have[i], need[i]);
+            ui_text(dc, s, f_val, ok ? tx : C(0xffffff), rx, ry, 190, 26, DT_RIGHT | DT_SINGLELINE, b);
+            float p = (float)have[i] / need[i];
             if (p > 1) p = 1;
             if (p < 0) p = 0;
-            rrect(dc, s, rx, ry + 30, 190, 6, 3, C(0x22384f), (COLORREF)-1, 0);
-            if (p > 0) rrect(dc, s, rx, ry + 30, 190 * p, 6, 3, ok ? green : C(rc[i]), (COLORREF)-1, 0);
+            ui_box(dc, s, rx, ry + 30, 190, 6, 3, C(0x22384f), (COLORREF)-1, 0);
+            if (p > 0) ui_box(dc, s, rx, ry + 30, 190 * p, 6, 3, ok ? green : C(rc[i]), (COLORREF)-1, 0);
         }
-        txt(dc, s, f_msg, s_age.ready ? gold : dim, 22, y0 + PH - 32, pw - 44, 24, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, msg);
+        ui_text(dc, s, f_msg, s_age.ready ? gold : dim, 22, y0 + PH - 32, pw - 44, 24, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, msg);
     }
     GdiFlush();
-    DWORD *out = malloc((size_t)w * h * 4);
-    if (out) {
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
-                int r = 0, g = 0, bb = 0, k = 0;
-                for (int j = 0; j < 2; j++)
-                    for (int i = 0; i < 2; i++) {
-                        DWORD v = px[(y * 2 + j) * W2 + x * 2 + i] & 0xffffff;
-                        if (v == KEY) continue;
-                        r += v >> 16 & 255; g += v >> 8 & 255; bb += v & 255; k++;
-                    }
-                out[y * w + x] = k ? (DWORD)(k * 240 / 4) << 24 | (DWORD)gamma_inverse(0, r / k) << 16 |
-                                     (DWORD)gamma_inverse(1, g / k) << 8 | (DWORD)gamma_inverse(2, bb / k) : 0;
-            }
-        upload_bgra(out, w, h, &s_ttex, &s_tsrv, &s_ttw, &s_tth);
-        free(out);
-    }
-    SelectObject(dc, ob); DeleteObject(bm); DeleteDC(dc);
+    canvas_show(&cv, 240, 1, &s_ttex, &s_tsrv, &s_ttw, &s_tth);
+    canvas_close(&cv);
 fonts:
     DeleteObject(f_head); DeleteObject(f_name); DeleteObject(f_lab); DeleteObject(f_val); DeleteObject(f_msg);
 }
@@ -1454,9 +1210,9 @@ static void gather_sample(BYTE *pl, double ms)
     if (ms < s_g_last) { s_gn = 0; s_gh = 0; }              /* another match */
     if (s_g_last >= 0 && ms - s_g_last < 5000.0 && ms >= s_g_last) return;
     s_g_last = ms;
-    if (!readable(pl + EE_STATS_OFS, 0x300)) return;
+    if (!readable(pl + EE_STATS, 0x300)) return;
     s_gs[s_gh].t = ms;
-    for (int r = 0; r < 5; r++) s_gs[s_gh].v[r] = stat_of(pl + EE_STATS_OFS, RES_KEY[r]);
+    for (int r = 0; r < 5; r++) s_gs[s_gh].v[r] = stat_of(pl + EE_STATS, RES_KEY[r]);
     s_gh = (s_gh + 1) % 64;
     if (s_gn < 64) s_gn++;
 }
@@ -1482,14 +1238,13 @@ static void make_res_tip(float f)
     static const DWORD rc[5] = { 0xe8a25a, 0xc8a070, 0xb0b4bc, 0xf0c95a, 0x8fa3b8 };
     int r = s_rt_res;
     float s = f * 2, PW = 380, PH = 150, AR = 10;
-    int w = (int)(PW * f + 0.5f) & ~1, h = (int)((PH + AR) * f + 0.5f), W2 = w * 2, H2 = h * 2;
-    DWORD *px; HBITMAP bm; HGDIOBJ ob;
-    HDC dc = dib(W2, H2, &px, &bm, &ob);
-    if (!dc) return;
-    for (int i = 0; i < W2 * H2; i++) px[i] = KEY;
-    HFONT f_head = mkfont(20 * s, 1), f_rate = mkfont(22 * s, 1), f_lab = mkfont(17 * s, 0), f_sm = mkfont(14 * s, 0);
+    int w = (int)(PW * f + 0.5f) & ~1, h = (int)((PH + AR) * f + 0.5f);
+    Canvas cv;
+    if (!canvas_open(&cv, w * 2, h * 2, KEY)) return;
+    HDC dc = cv.dc;
+    HFONT f_head = ui_font(20 * s, 1), f_rate = ui_font(22 * s, 1), f_lab = ui_font(17 * s, 0), f_sm = ui_font(14 * s, 0);
     const COLORREF cyan = C(0x5dc8d2), tx = C(0xe2e8f2), dim = C(0x9aaac0), green = C(0x7cf0a0);
-    rrect(dc, s, 0, 0, PW, PH, 8, C(0x0a1424), cyan, (int)(2 * s));
+    ui_box(dc, s, 0, 0, PW, PH, 8, C(0x0a1424), cyan, (int)(2 * s));
     {
         HBRUSH br = CreateSolidBrush(cyan);
         HGDIOBJ obr = SelectObject(dc, br), op = SelectObject(dc, GetStockObject(NULL_PEN));
@@ -1498,10 +1253,10 @@ static void make_res_tip(float f)
         SelectObject(dc, obr); SelectObject(dc, op); DeleteObject(br);
     }
     wchar_t b[64];
-    txt(dc, s, f_head, C(rc[r]), 20, 14, 200, 28, DT_LEFT | DT_SINGLELINE, rn[r]);
+    ui_text(dc, s, f_head, C(rc[r]), 20, 14, 200, 28, DT_LEFT | DT_SINGLELINE, rn[r]);
     if (s_rt_rate >= 0) _snwprintf(b, 64, L"+ %d / min", s_rt_rate); else wcscpy(b, L"measuring...");
-    txt(dc, s, f_rate, s_rt_rate > 0 ? green : dim, 20, 12, PW - 40, 30, DT_RIGHT | DT_SINGLELINE, b);
-    txt(dc, s, f_lab, tx, 20, 50, PW - 40, 24, DT_LEFT | DT_SINGLELINE, L"Gathered per minute of game time");
+    ui_text(dc, s, f_rate, s_rt_rate > 0 ? green : dim, 20, 12, PW - 40, 30, DT_RIGHT | DT_SINGLELINE, b);
+    ui_text(dc, s, f_lab, tx, 20, 50, PW - 40, 24, DT_LEFT | DT_SINGLELINE, L"Gathered per minute of game time");
     int mx = 1;
     for (int i = 0; i < 5; i++) if (s_rt_bar[i] > mx) mx = s_rt_bar[i];
     for (int i = 0; i < 5; i++) {
@@ -1510,29 +1265,13 @@ static void make_res_tip(float f)
         if (bh < 2) bh = 2;
         COLORREF bc = C(rc[r]);
         if (i < 4) bc = RGB(GetRValue(bc) / 2 + 10, GetGValue(bc) / 2 + 20, GetBValue(bc) / 2 + 36);
-        rrect(dc, s, 20 + i * 30, 132 - bh, 22, bh, 2, bc, (COLORREF)-1, 0);
+        ui_box(dc, s, 20 + i * 30, 132 - bh, 22, bh, 2, bc, (COLORREF)-1, 0);
     }
-    txt(dc, s, f_sm, dim, 180, 92, PW - 200, 20, DT_LEFT | DT_SINGLELINE, L"the last five minutes,");
-    txt(dc, s, f_sm, dim, 180, 110, PW - 200, 20, DT_LEFT | DT_SINGLELINE, L"one bar a minute");
+    ui_text(dc, s, f_sm, dim, 180, 92, PW - 200, 20, DT_LEFT | DT_SINGLELINE, L"the last five minutes,");
+    ui_text(dc, s, f_sm, dim, 180, 110, PW - 200, 20, DT_LEFT | DT_SINGLELINE, L"one bar a minute");
     GdiFlush();
-    DWORD *out = malloc((size_t)w * h * 4);
-    if (out) {
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
-                int rr = 0, g = 0, bb = 0, k = 0;
-                for (int j = 0; j < 2; j++)
-                    for (int i = 0; i < 2; i++) {
-                        DWORD v = px[(y * 2 + j) * W2 + x * 2 + i] & 0xffffff;
-                        if (v == KEY) continue;
-                        rr += v >> 16 & 255; g += v >> 8 & 255; bb += v & 255; k++;
-                    }
-                out[y * w + x] = k ? (DWORD)(k * 240 / 4) << 24 | (DWORD)gamma_inverse(0, rr / k) << 16 |
-                                     (DWORD)gamma_inverse(1, g / k) << 8 | (DWORD)gamma_inverse(2, bb / k) : 0;
-            }
-        upload_bgra(out, w, h, &s_rtex, &s_rsrv, &s_rtw, &s_rth);
-        free(out);
-    }
-    SelectObject(dc, ob); DeleteObject(bm); DeleteDC(dc);
+    canvas_show(&cv, 240, 1, &s_rtex, &s_rsrv, &s_rtw, &s_rth);
+    canvas_close(&cv);
     DeleteObject(f_head); DeleteObject(f_rate); DeleteObject(f_lab); DeleteObject(f_sm);
 }
 static void res_tip_draw(int W, int H, float k)
@@ -1624,6 +1363,7 @@ void mi_topbar_draw(void)
         unsigned th = 2166136261u;
 #define MX(v) th = (th ^ (unsigned)(v)) * 16777619u
         MX(s_age.next); MX(s_age.busy); MX(s_age.ready); for (int r = 0; r < 5; r++) { MX(s_res[r]); MX(s_age.need[r]); }
+        MX(s_age.bld_need); MX(s_age.bld_have); MX(s_age.last);
         MX(s_age.pct); MX(s_age.left_ms / 1000); MX((int)(f * 1000)); MX(gamma_inverse(1, 200));
 #undef MX
         if (!s_ttex || th != s_thash) { make_tip(f); s_thash = th; }

@@ -9,13 +9,11 @@
  * game's own Language.dll, so a game in another language shows its own names.
  * [Renderer] TechTree=0 turns it off; TechTreeKey=F9 / F10 / F11 picks the key.
  */
-#include "d3d11_backend.h"
+#include "canvas.h"
 #include <stdlib.h>
 #include <wchar.h>
 #include "techtree.h"
 
-extern char g_dir[MAX_PATH];
-int mi_in_match(void);
 
 #define LW 2560.0f
 #define LH 1440.0f
@@ -148,7 +146,6 @@ static float text_w(HDC dc, HFONT f, const wchar_t *s)
     GetTextExtentPoint32W(dc, s, (int)wcslen(s), &z);
     return z.cx / S;
 }
-#define C(rgb) RGB((rgb) >> 16 & 255, (rgb) >> 8 & 255, (rgb) & 255)
 
 static const COLORREF RESCOL[5] = { C(0xe8a25a), C(0xb58a5a), C(0xa9b3bf), C(0xf0c95a), C(0x8fa3b8) };
 static const wchar_t *RESL[5] = { L"F", L"W", L"S", L"G", L"I" };
@@ -161,17 +158,10 @@ static void render(int W, int H)
 {
     S = s_k;
     int w = W, h = H;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
-    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    void *bits = NULL;
-    HDC dc = CreateCompatibleDC(NULL);
-    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!bm) { DeleteDC(dc); return; }
-    HGDIOBJ obm = SelectObject(dc, bm);
-    DWORD *px = bits;
+    Canvas cv;
+    if (!canvas_open(&cv, w, h, 0)) return;
+    HDC dc = cv.dc;
+    DWORD *px = cv.px;
     for (int y = 0; y < h; y++) {
         float g = (float)y / h;
         DWORD c = (DWORD)(7 + 8 * g) << 16 | (DWORD)(13 + 12 * g) << 8 | (DWORD)(24 + 18 * g);
@@ -285,16 +275,8 @@ static void render(int W, int H)
     for (unsigned i = 0; i < sizeof fs / sizeof fs[0]; i++) DeleteObject(fs[i]);
     GdiFlush();
     for (size_t i = 0; i < (size_t)w * h; i++) px[i] |= 0xff000000u;
-    if (!s_tex || s_tw != w || s_th != h) {
-        SAFE_RELEASE(s_srv); SAFE_RELEASE(s_tex);
-        D3D11_TEXTURE2D_DESC td = { (UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
-                                    D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-        if (SUCCEEDED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, &s_tex)))
-            ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)s_tex, NULL, &s_srv);
-        s_tw = w; s_th = h;
-    }
-    if (s_tex) ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)s_tex, 0, NULL, bits, (UINT)w * 4, 0);
-    SelectObject(dc, obm); DeleteObject(bm); DeleteDC(dc);
+    ui_upload(px, w, h, &s_tex, &s_srv, &s_tw, &s_th);
+    canvas_close(&cv);
 }
 
 void techtree_release(void) { SAFE_RELEASE(s_srv); SAFE_RELEASE(s_tex); s_tw = s_th = 0; s_hash = 0; }

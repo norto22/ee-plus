@@ -3,14 +3,15 @@
 Produces a folder that is copied over the game directory:
   Data/db/dbuiback.dat, dbuicontrols.dat, dbuiforms.dat, dbuifonts.dat   (loose files override data.ssa)
   Data/Textures/eepl_*.sst                                             (16:9 2560x1440 menu backgrounds)
-  Empire Earth.exe                                                     (menus at 2K + wider zoom)
+  WONLobby.cfg                                                         (the closed lobby servers switched off)
 """
 import argparse
 import os
-import struct
+import re
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, 'theme')]
 from eedb import DB  # noqa: E402
 from paths import need  # noqa: E402
 from product import NAMES  # noqa: E402
@@ -27,20 +28,6 @@ EPOCH_HUD = False                                 # set by --theme epoch
 INGAME_FORM = 11                                  # "Scott Main Game Form" (the in-game HUD)
 WORLD_CONTROL_TYPES = {1003, 1007, 1008}         # error log / select units / command units: full-screen world areas
 MINIMAP_DRAWN_W = 0.16                            # minimap draws 0.16 x screen width regardless of its control
-
-# --- exe patch constants ----------------------------------------------------
-MENU_MODE_OFFSETS = (0x138138, 0x13813D)          # push 768 / push 1024 before the menu SetVideoMode call
-# every hard-coded menu video mode in the exe (file offset of the push imm32, original value).
-# startup -> main menu, back to the menus after a game / post-game summary, and two 800x600 screens
-MODE_SITES = [(0x138138, 768), (0x13813D, 1024),     # startup
-              (0x25E8F9, 768), (0x25E904, 1024),     # leaving a game
-              (0x25F0C9, 768), (0x25F0CE, 1024),     # game teardown -> menus
-              (0x260958, 768), (0x26095D, 1024)]     # post-game summary -> menus
-# NOT patched: the two 800x600 switches (0x25F7E6/0x25F364) that open the loading screen. Starting a
-# match waits for a real mode change there; asking for the mode already active stalls the start.
-CAMERA_PATTERN = bytes.fromhex('cdcccc3dcdcccc3e000020413 5fa8e3cdb0f493f'.replace(' ', ''))
-AUDIO_PATTERN = bytes.fromhex('8fc2b53fcdccccbe0ad7a33b0ad7a3bb0000803f')
-GAME_ZOOM, GAME_CLIP = -42.0, 58.0                # stock -20.5 / 35.0 (the scenario editor already uses -42 / 58)
 
 
 def sq(x):
@@ -87,10 +74,22 @@ def load_atlas(name, cols, rows, max_x, max_y):
     return img.crop((0, 0, max_x, max_y))
 
 
+def in_game(key):
+    return 'demo outro' not in key and os.path.exists(f"{need('EEP_UNPACKED')}/{key.replace(chr(92), '/')}_1_1.sst")
+
+
+def all_there(done, only):
+    from theme import SCREENS
+    missing = sorted(k for k in SCREENS if k.startswith('textures') and k not in done and (not only or k in only))
+    if missing:
+        raise SystemExit('missing menu backgrounds (is EEP_UNPACKED complete?): ' + ', '.join(missing))
+
+
 def build_backgrounds(back, out, only=None, preview_dir=None, theme_pngs=None):
     from widescreen import widescreen
     from PIL import Image
-    done = {}
+    done, skipped = {}, {}
+    theme_pngs = theme_pngs or {}
     for r in back.records():
         atlas = DB.s(r[1])
         if not atlas or not is_fullscreen_back(r) or r[21] <= 0 or r[22] <= 0 or r[15] <= 0:
@@ -98,16 +97,14 @@ def build_backgrounds(back, out, only=None, preview_dir=None, theme_pngs=None):
         key = atlas.lower()
         if only and key not in only:
             continue
-        if 'demo outro' in key or not os.path.exists(f"{need('EEP_UNPACKED')}/{key.replace(chr(92), '/')}_1_1.sst"):
-            continue                     # demo-only screens are never shown in the full game
+        if not in_game(key):
+            skipped[key] = atlas         # demo-only screens are never shown in the full game
+            continue
         if key not in done:
             src = key.replace('\\', '/')
             name = BG_PREFIX + os.path.basename(src).replace(' ', '_')
             img = load_atlas(src, r[21], r[22], r[15], r[14])
-            if theme_pngs and key in theme_pngs:
-                wide = Image.open(theme_pngs[key]).convert('RGB')     # brand-new Epoch Timeline art
-            else:
-                wide = widescreen(img)
+            wide = Image.open(theme_pngs[key]).convert('RGB') if key in theme_pngs else widescreen(img)     # brand-new Epoch Timeline art
             if preview_dir:
                 wide.resize((1280, 720)).save(f'{preview_dir}/{name}.png')
             cols, rows = write_tiles(wide, f'{out}/Data/Textures', name)
@@ -118,6 +115,9 @@ def build_backgrounds(back, out, only=None, preview_dir=None, theme_pngs=None):
         r[12], r[13], r[14], r[15] = 0, 0, ah, aw      # the art's own size (2560x1440 for every 16:9 screen)
         r[21], r[22] = cols, rows
         r[6], r[7] = 1.0, 1.0          # no extra texture scaling: the atlas is now exactly screen-sized
+    for atlas in skipped.values():
+        print(f'  background {atlas} skipped: not in the unpacked game')
+    all_there(done, only)
     return done
 
 
@@ -431,14 +431,18 @@ def apply_theme(out, ctrls, theme_pngs):
     Image.open(theme_pngs['lobby_logo']).convert('RGB').save(f'{lob}/Logo.jpg', quality=95)
     Image.open(theme_pngs['lobby_banner']).convert('RGB').save(f'{lob}/DefaultBanner.jpg', quality=95)
     # lobby colours: navy panels, gold titles (the WON skin's ColorScheme block)
-    import re as _re
-    skin = open(f'{need("EEP_GAME")}/Data/WONLobby Resources/_LobbySkin.cfg', 'rb').read().decode('latin-1')
+    with open(f'{need("EEP_GAME")}/Data/WONLobby Resources/_LobbySkin.cfg', 'rb') as f:
+        skin = f.read().decode('latin-1')
+    with open(f'{out}/Data/WONLobby Resources/_LobbySkin.cfg', 'wb') as f:
+        f.write(lobby_skin(skin).encode('latin-1'))
+
+
+def lobby_skin(skin):
     for key, val in (('Scrollbar', '2C4A76'), ('Back', '0A1222'), ('Hilight', '2C4A76'), ('3DFace', '14223A'),
                      ('3DShadow', '3A5070'), ('3DHilight', 'C9B27A'), ('3DDarkShadow', '0A1222'),
                      ('GrayText', '7A8AA0'), ('ToolTipBack', '0A1222')):
-        skin = _re.sub(r'(?m)^(\t' + _re.escape(key) + r':\s*)[0-9A-Fa-f]{6}', lambda m: m.group(1) + val, skin, count=1)
-    skin = skin.replace('Define: LoginTitleColor FFFF55', 'Define: LoginTitleColor F0C46C')
-    open(f'{out}/Data/WONLobby Resources/_LobbySkin.cfg', 'wb').write(skin.encode('latin-1'))
+        skin = replace_line(skin, r'(\t' + key + r':\s*)[0-9A-Fa-f]{6}', r'\g<1>' + val)
+    return replace_line(skin, 'Define: LoginTitleColor FFFF55', 'Define: LoginTitleColor F0C46C')
 
 
 HUD_NUMBER_FONT = 59                 # 'Tahoma 14 - Bold' (was Tahoma 10) for resource / population counters
@@ -612,34 +616,25 @@ def scale_hud(back, ctrls, k):
     print(f'  HUD size {k * 100:.0f}%: {n} HUD pieces and controls scaled')
 
 
+def replace_line(text, pattern, new):
+    """the one line that `pattern` matches from its start to its end becomes `new`, with the line end it had"""
+    text, n = re.subn(r'(?m)^' + pattern + r'(?=\r?$)', lambda m: m.expand(new) if m.groups() else new, text)
+    if n != 1:
+        raise SystemExit(f'{n} lines match "{pattern}" where one is expected: is this the original file?')
+    return text
+
+
 def write_lobby_cfg(src, dst):
     """The Sierra (WON) lobby servers were shut down in 2008. Trying them can hang the Multiplayer
     screen for a long time, so point the lobby at this PC: it fails at once and offers
     'Other Multiplayer' (LAN / Direct Connect), which still works."""
-    import re
-    t = open(src, 'rb').read().decode('latin-1')
-    t = re.sub(r'(?m)^DirServer:.*$', 'DirServer: 127.0.0.1:15101\t// ' + NAMES['EEP_SHORT'] + ': Sierra servers are offline', t)
-    t = re.sub(r'(?m)^CheckForInternet:.*$', 'CheckForInternet: false\t// ' + NAMES['EEP_SHORT'], t)
-    open(dst, 'wb').write(t.encode('latin-1'))
-
-
-def patch_exe(src, dst):
-    b = bytearray(open(src, 'rb').read())
-    for off, old in MODE_SITES:
-        assert b[off - 1] == 0x68 and struct.unpack_from('<I', b, off)[0] == old, f'unexpected exe build at {off:#x}'
-        struct.pack_into('<I', b, off, SCREEN_H if old in (600, 768) else SCREEN_W)
-    b[0x96] |= 0x20                                  # large-address-aware (PE characteristics)
-    i = b.find(CAMERA_PATTERN)
-    assert i > 0 and b.count(CAMERA_PATTERN) == 1
-    fb = i + len(CAMERA_PATTERN)
-    assert struct.unpack_from('<ff', b, fb + 0x1c) == (-20.5, 35.0)
-    struct.pack_into('<ff', b, fb + 0x1c, GAME_ZOOM, GAME_CLIP)
-    j = b.find(AUDIO_PATTERN)
-    assert j > 0
-    ab = j + len(AUDIO_PATTERN)
-    start = GAME_CLIP * 27.0 / 35.0
-    struct.pack_into('<fff', b, ab, start, GAME_CLIP, 1.0 / (GAME_CLIP - start))
-    open(dst, 'wb').write(b)
+    with open(src, 'rb') as f:
+        t = f.read().decode('latin-1')
+    short = NAMES['EEP_SHORT']
+    t = replace_line(t, r'DirServer:.*?', f'DirServer: 127.0.0.1:15101\t// {short}: Sierra servers are offline')
+    t = replace_line(t, r'CheckForInternet:.*?', f'CheckForInternet: false\t// {short}')
+    with open(dst, 'wb') as f:
+        f.write(t.encode('latin-1'))
 
 
 def main():
@@ -666,7 +661,6 @@ def main():
     global EPOCH_HUD
     EPOCH_HUD = a.theme == 'epoch'
     if a.theme == 'epoch':
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'theme'))
         import theme as _th
         import widescreen as _ws
         _th.W, _th.H, _th.CIV_SQUEEZE = SCREEN_W if BG_PREFIX == TEX_WIDE else 2560, 1440, CIV_SQUEEZE
@@ -699,7 +693,6 @@ def main():
         print(f'  Ultra HD: {k} AI-upscaled icons and world textures added')
     for d, n in ((back, 'dbuiback'), (ctrls, 'dbuicontrols'), (forms, 'dbuiforms'), (fonts, 'dbuifonts')):
         d.save(f'{out}/Data/db/{n}.dat')
-    patch_exe(f'{need("EEP_GAME")}/Empire Earth.exe', f'{out}/Empire Earth.exe')
     write_lobby_cfg(f'{need("EEP_GAME")}/WONLobby.cfg', f'{out}/WONLobby.cfg')
     if theme_pngs:
         import shutil as _sh

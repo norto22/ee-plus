@@ -93,8 +93,8 @@ NEW IN v3.9.2 - softer distance haze and ground mist
 
 NEW IN v3.9.1 - updates from the launcher, sharper buttons
   - The launcher looks for a newer @EEP_NAME@ on GitHub when it starts. If there is one, a gold line
-    says so: one click downloads the new Setup and starts it (your settings stay). Set the
-    repository in @EEP_INI@, [Update] Repo=owner/name; Check=0 turns the check off.
+    says so: one click downloads the new Setup and starts it (your settings stay). Since 3.11 only a
+    Setup signed by @EEP_NAME@ is started. [Update] Check=0 in @EEP_INI@ turns the check off.
   - Sharper buttons: the buildings' portraits (Town Center, Dock, Temple ...) and the formation and
     stance buttons are drawn from 4x pictures - the HD pack could not enlarge these
     ([Renderer] SharpButtons=0 turns it off).
@@ -133,7 +133,8 @@ NEW IN v3.6 - idle citizens, playing in a window, and a problem report
     stays visible, Alt+Tab is instant). [Renderer] WindowSize in @EEP_INI@ sets its size.
   - Report a problem (launcher, top right): saves a text file on your Desktop with your PC, the
     settings and the end of the logs (names from your PC taken out) to send when something goes
-    wrong. After a crash the launcher points to it.
+    wrong. After a crash the launcher points to it. Since 3.11 players' names, internet addresses and
+    chat are taken out too.
 
 NEW IN v3.5 - the match report, NeoEE, the Engineer, and multiplayer with every HUD size
 - NeoEE (online play): NeoEE's Setup installs its own copy of Empire Earth (usually in
@@ -512,8 +513,9 @@ Easiest: run "@EEP_FILE_NAME@ Setup.exe" and follow it. Or by hand:
    sets the screen size to your monitor's (one of the four; otherwise 2560x1440). Change both
    later in the launcher.
    - It backs up everything it changes into the @EEP_BACKUP_DIR@ folder.
-   - It downloads dgVoodoo2 from its official GitHub page. The @EEP_RENDERER_NAME@ does not need it; it is
-     the fallback that lets the game's original renderers run on modern Windows.
+   - It downloads dgVoodoo2 from its official GitHub page and checks that it is the file it should be. The
+     @EEP_RENDERER_NAME@ does not need it; it is the fallback that lets the game's original renderers run on
+     modern Windows. If you have dgVoodoo already, your own files and settings stay as they are.
    - It sets the game to 2560x1440, 32-bit, @EEP_RENDERER_NAME@.
 3. Start the game with the "@EEP_SHORTCUT@" shortcut, or as usual (GOG Galaxy works too):
    the launcher opens first, choose your settings and press Play.
@@ -523,9 +525,13 @@ Easiest: run "@EEP_FILE_NAME@ Setup.exe" and follow it. Or by hand:
 
 UNINSTALL
 Windows Settings > Apps > "@EEP_TITLE@" > Uninstall (when installed with Setup), or
-double-click "Uninstall @EEP_FILE_NAME@.bat". It restores the original exe, files and video settings.
-Every file the mod writes is listed in @EEP_BACKUP_DIR@\manifest.txt; files that existed before
-(for example from another mod) are backed up and put back.
+double-click "Uninstall @EEP_FILE_NAME@.bat". Close the game and the launcher first. It takes @EEP_NAME@'s changes
+out of Empire Earth.exe (also when an update of the game replaced it since) and restores your files and
+video settings. Every file the mod writes is listed in @EEP_BACKUP_DIR@\manifest.txt; files that
+existed before (for example from another mod) are backed up and put back.
+If installing or uninstalling stops half-way, just run it again: your own files are safe.
+A saved file that somebody changed since is not put back: the uninstaller names it and leaves it in
+@EEP_BACKUP_DIR@ for you to look at.
 
 IF SOMETHING GOES WRONG
 1. Look at @EEP_LOG@ next to Empire Earth.exe. The first lines say whether the
@@ -558,6 +564,7 @@ CREDITS
 - UI database format: EE-modders "Empire Earth DB Editor" (MarcoForlini / zocker_160)
 - SSA / SST formats: EE-modders Empire Earth Studio II
 - Camera constants: j-frei "EmpireEarthZoomChanger"
+- Reading the game's archive: blast.c by Mark Adler (from zlib, zlib licence)
 - dgVoodoo2 by Dege (downloaded from the official release, not bundled)
 - Match report fonts (@EEP_DIR@\fonts): made from Cinzel (The Cinzel Project Authors) and Josefin Sans
   (The Josefin Sans Project Authors), SIL Open Font License 1.1 - renamed "@EEP_FONT_REPORT_TITLE@" and

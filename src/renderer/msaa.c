@@ -76,7 +76,7 @@ ID3D11RenderTargetView *active_rtv(void) { return s_active ? G.ms_rtv : G.rtv; }
 /* first 3D draw of a section: start from what the game's back buffer holds */
 void msaa_begin(void)
 {
-    if (!g_msaa || s_active) return;
+    if (!g_msaa || s_active || !G.rt) return;
     RECT full = { 0, 0, G.rt_w, G.rt_h };
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &G.ms_rtv, NULL);
     quad_draw(G.rt_srv, &full, NULL, G.rt_w, G.rt_h, 0, G.rt_w, G.rt_h, NULL);

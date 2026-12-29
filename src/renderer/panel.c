@@ -12,7 +12,7 @@
  * The panel is drawn on the window's picture only, never into the game's own buffers.
  */
 #define DIRECTINPUT_VERSION 0x0700
-#include "d3d11_backend.h"
+#include "canvas.h"
 #include <dinput.h>
 #include <stdlib.h>
 
@@ -96,25 +96,8 @@ static volatile LONG s_qh, s_qt;
 static int s_q[64];                     /* 1..255 scan code, 0x1000 = left button down */
 static BYTE s_kstate[256];              /* last keyboard state seen with GetDeviceState */
 static int s_mbtn;
-int mi_click(void);                     /* matchinfo.c: a click on the match information (speed buttons) */
-/* graphs.c (3.5): the match report over the game's statistics takes the mouse and keys like the panel */
-int graphs_capture(void);
-void graphs_click(float wx, float wy);
-void graphs_key(int dik);
-int graphs_button_click(int gx, int gy);
-void graphs_draw(int W, int H, float cx, float cy);
-extern int g_cursor_x, g_cursor_y;
-int techtree_capture(void);                 /* 3.9: the tech tree (techtree.c) */
-void techtree_toggle(void);
-void techtree_key(int dik);
-void techtree_click(float wx, float wy);
-void techtree_draw(int W, int H);
-int techtree_key_code(int *vk);
 static int capturing(void) { return s_open || graphs_capture() || techtree_capture(); }
-int mi_alert_click(int gx, int gy);
-int mi_alert_key(void);
 static int home_was;
-int modes_click(int gx, int gy);         /* gamemodes.c: the Mode list on the game setup screen (3.9.8) */
 static int ui_click(void) { return modes_click(g_cursor_x, g_cursor_y) || mi_click() || graphs_button_click(g_cursor_x, g_cursor_y) || mi_alert_click(g_cursor_x, g_cursor_y); }
 static int s_eat_up, s_eat_state;
 
@@ -326,20 +309,42 @@ static void hook_dinput(void)
 /* ------------------------------------------------------------------ settings file (edited as text) */
 static char *ib;
 static size_t in_, icap;
+static int ini_bad;                        /* not read whole, or no memory: the file is then left alone */
 static void ini_load(const char *p)
 {
-    free(ib); ib = NULL; in_ = 0;
+    free(ib); ib = NULL; in_ = 0; ini_bad = 0;
     FILE *f = fopen(p, "rb");
     long n = 0;
-    if (f) { fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); }
+    if (!f && GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) { ini_bad = 1; return; }
+    if (f && (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 || fseek(f, 0, SEEK_SET))) ini_bad = 1;
     icap = (size_t)(n > 0 ? n : 0) + 4096;
-    ib = malloc(icap);
-    if (f) { in_ = fread(ib, 1, (size_t)(n > 0 ? n : 0), f); fclose(f); }
+    ib = ini_bad ? NULL : malloc(icap);
+    if (!ib) ini_bad = 1;
+    else if (f && (in_ = fread(ib, 1, (size_t)n, f)) != (size_t)n) ini_bad = 1;
+    if (f) fclose(f);
+}
+/* a temporary file, then its name changed: a crash meanwhile leaves the old settings whole */
+static int ini_store(const char *p)
+{
+    char t[MAX_PATH + 8];
+    if (ini_bad) return 0;
+    snprintf(t, sizeof t, "%s.new", p);
+    FILE *f = fopen(t, "wb");
+    int ok = f && fwrite(ib, 1, in_, f) == in_;
+    if (f && fclose(f)) ok = 0;
+    if (ok && MoveFileExA(t, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+    DeleteFileA(t);
+    return 0;
 }
 static void ini_splice(size_t at, size_t cut, const char *ins)
 {
     size_t k = strlen(ins);
-    if (in_ - cut + k + 1 > icap) { icap = in_ - cut + k + 4096; ib = realloc(ib, icap); }
+    if (ini_bad) return;
+    if (in_ - cut + k + 1 > icap) {
+        char *nb = realloc(ib, in_ - cut + k + 4096);
+        if (!nb) { ini_bad = 1; return; }
+        ib = nb; icap = in_ - cut + k + 4096;
+    }
     memmove(ib + at + k, ib + at + cut, in_ - at - cut);
     memcpy(ib + at, ins, k);
     in_ = in_ - cut + k;
@@ -347,6 +352,7 @@ static void ini_splice(size_t at, size_t cut, const char *ins)
 static void ini_set(const char *sec, const char *key, const char *v)
 {
     const char *nl = "\r\n";
+    if (ini_bad) return;
     size_t i = 0, sec_end = (size_t)-1;
     int in_sec = 0;
     while (i < in_) {
@@ -420,8 +426,7 @@ static void save_settings(void)
         WideCharToMultiByte(CP_ACP, 0, preset_names[s_preset_base], -1, b, sizeof b, NULL, NULL);
         ini_set("Launcher", "Preset", b);
     }
-    FILE *f = fopen(p, "wb");
-    if (f) { fwrite(ib, 1, in_, f); fclose(f); ee_log("settings panel: settings saved"); }
+    if (ini_store(p)) ee_log("settings panel: settings saved");
     else ee_log("settings panel: could not save %s", p);
 }
 
@@ -486,7 +491,8 @@ static void apply_to_cfg(void)
     cfg.vsync = s_sel[P_VSYNC];
     cfg.msaa = aa[s_sel[P_AA]];
     cfg.shadows = s_sel[P_SHADOWS] > 0;
-    if (cfg.shadows) { cfg.shadow_map = s_sel[P_SHADOWS] == 2 ? 4096 : 2048; cfg.shadow_soft = s_sel[P_SHADOWS] == 2 ? 2 : 1; }
+    /* only another choice in this row changes the values: the player's own (MapSize, Soft in the file) stay */
+    if (cfg.shadows && s_sel[P_SHADOWS] != (cfg.shadow_map >= 4096 ? 2 : 1)) { cfg.shadow_map = s_sel[P_SHADOWS] == 2 ? 4096 : 2048; cfg.shadow_soft = s_sel[P_SHADOWS] == 2 ? 2 : 1; }
     cfg.ao = s_sel[P_AO];
     int wl = s_sel[P_WORLD], wa = s_sel[P_WATER], we = s_sel[P_WEATHER];
     cfg.epoch_look = wl ? s_epoch : 0; cfg.bloom = wl ? s_bloom : 0; cfg.haze = wl ? s_haze : 0; cfg.pixel_light = wl;
@@ -583,112 +589,48 @@ static void hit(float wx, float wy, int *row, int *opt, int *done)
 }
 
 /* ------------------------------------------------------------------ drawing (GDI at 2x, then reduced) */
-#define KEY 0x00ff00ffu
 static ID3D11Texture2D *s_tex, *s_cur_tex;
 static ID3D11ShaderResourceView *s_srv, *s_cur_srv;
 static int s_tw, s_th, s_cw, s_ch;
 static unsigned s_drawn_hash = 1;
 
-static HFONT mkfont(float px, int bold) { return CreateFontW(-(int)(px + 0.5f), 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI"); }
-static void rrect(HDC dc, float s, float x, float y, float w, float h, float r, COLORREF fill, COLORREF line, int lw)
-{
-    HPEN pen = line == (COLORREF)-1 ? (HPEN)GetStockObject(NULL_PEN) : CreatePen(PS_INSIDEFRAME, lw, line);
-    HBRUSH br = fill == (COLORREF)-1 ? (HBRUSH)GetStockObject(NULL_BRUSH) : CreateSolidBrush(fill);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
-    RoundRect(dc, (int)(x * s), (int)(y * s), (int)((x + w) * s) + 1, (int)((y + h) * s) + 1, (int)(r * 2 * s), (int)(r * 2 * s));
-    SelectObject(dc, op); SelectObject(dc, ob);
-    if (line != (COLORREF)-1) DeleteObject(pen);
-    if (fill != (COLORREF)-1) DeleteObject(br);
-}
-static void txt(HDC dc, float s, HFONT f, COLORREF c, float x, float y, float w, float h, UINT fmt, const wchar_t *t)
-{
-    RECT r = { (LONG)(x * s), (LONG)(y * s), (LONG)((x + w) * s), (LONG)((y + h) * s) };
-    SelectObject(dc, f);
-    SetTextColor(dc, c);
-    DrawTextW(dc, t, -1, &r, fmt | DT_NOPREFIX);
-}
-#define C(rgb) RGB((rgb) >> 16 & 255, (rgb) >> 8 & 255, (rgb) & 255)
-
-/* reduce a 2x picture drawn on the key colour to straight-alpha BGRA */
-static void reduce(const DWORD *src, int sw, DWORD *dst, int w, int h, int alpha_inside)
-{
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            int r = 0, g = 0, b = 0, n = 0;
-            for (int j = 0; j < 2; j++)
-                for (int i = 0; i < 2; i++) {
-                    DWORD c = src[(y * 2 + j) * sw + x * 2 + i] & 0xffffff;
-                    if (c == KEY) continue;
-                    r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; n++;
-                }
-            if (!n) { dst[y * w + x] = 0; continue; }
-            int a = n * alpha_inside / 4;
-            dst[y * w + x] = (DWORD)a << 24 | (DWORD)(r / n) << 16 | (DWORD)(g / n) << 8 | (DWORD)(b / n);
-        }
-}
-
-static int upload(ID3D11Texture2D **tex, ID3D11ShaderResourceView **srv, int *tw, int *th, int w, int h, const DWORD *px)
-{
-    if (!*tex || *tw != w || *th != h) {
-        SAFE_RELEASE(*srv); SAFE_RELEASE(*tex);
-        D3D11_TEXTURE2D_DESC td = { (UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
-                                    D3D11_BIND_SHADER_RESOURCE, 0, 0 };
-        if (FAILED(ID3D11Device_CreateTexture2D(G.dev, &td, NULL, tex))) return 0;
-        ID3D11Device_CreateShaderResourceView(G.dev, (ID3D11Resource *)*tex, NULL, srv);
-        *tw = w; *th = h;
-    }
-    ID3D11DeviceContext_UpdateSubresource(G.ctx, (ID3D11Resource *)*tex, 0, NULL, px, (UINT)w * 4, 0);
-    return 1;
-}
-
 static void render_panel(void)
 {
     int w = (int)(PW * s_k + 0.5f), h = (int)(PH * s_k + 0.5f);
     float s = s_k * 2;                                   /* drawn at twice the size */
-    int W2 = w * 2, H2 = h * 2;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = W2; bi.bmiHeader.biHeight = -H2;
-    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    void *bits = NULL;
-    HDC dc = CreateCompatibleDC(NULL);
-    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!bm) { DeleteDC(dc); return; }
-    HGDIOBJ obm = SelectObject(dc, bm);
-    DWORD *px = bits;
-    for (int i = 0; i < W2 * H2; i++) px[i] = KEY;
-    SetBkMode(dc, TRANSPARENT);
-    HFONT f_title = mkfont(30 * s, 1), f_sub = mkfont(15 * s, 0), f_lab = mkfont(18 * s, 0), f_pill = mkfont(16.5f * s, 0),
-          f_pillb = mkfont(16.5f * s, 1), f_hint = mkfont(15.5f * s, 0), f_btn = mkfont(19 * s, 1);
+    Canvas cv;
+    if (!canvas_open(&cv, w * 2, h * 2, KEY)) return;
+    HDC dc = cv.dc;
+    HFONT f_title = ui_font(30 * s, 1), f_sub = ui_font(15 * s, 0), f_lab = ui_font(18 * s, 0), f_pill = ui_font(16.5f * s, 0),
+          f_pillb = ui_font(16.5f * s, 1), f_hint = ui_font(15.5f * s, 0), f_btn = ui_font(19 * s, 1);
     HGDIOBJ of = SelectObject(dc, f_lab);
     /* the plate */
-    rrect(dc, s, 0, 0, PW, PH, 18, C(0x0a1424), C(0x2f5a78), (int)(2 * s));
+    ui_box(dc, s, 0, 0, PW, PH, 18, C(0x0a1424), C(0x2f5a78), (int)(2 * s));
     for (int i = 0; i < 4; i++) {                        /* the timeline line under the title: gold to cyan */
         COLORREF c[4] = { C(0xf0c16a), C(0xc9c48a), C(0x8fc8b8), C(0x5dc8d2) };
-        rrect(dc, s, 40 + i * (PW - 80) / 4.0f, 84, (PW - 80) / 4.0f + 1, 2, 0, c[i], (COLORREF)-1, 0);
+        ui_box(dc, s, 40 + i * (PW - 80) / 4.0f, 84, (PW - 80) / 4.0f + 1, 2, 0, c[i], (COLORREF)-1, 0);
     }
-    txt(dc, s, f_title, C(0xf0c16a), 40, 22, 400, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, EEP_W(EEP_NAME_CAPS));
-    txt(dc, s, f_sub, C(0x5dc8d2), 236, 22, 300, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"SETTINGS");
-    txt(dc, s, f_sub, C(0x7d8ea6), PW - 440, 22, 400, 44, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, L"F12 or Esc closes  \x00b7  arrow keys work too");
+    ui_text(dc, s, f_title, C(0xf0c16a), 40, 22, 400, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, EEP_W(EEP_NAME_CAPS));
+    ui_text(dc, s, f_sub, C(0x5dc8d2), 236, 22, 300, 44, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"SETTINGS");
+    ui_text(dc, s, f_sub, C(0x7d8ea6), PW - 440, 22, 400, 44, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, L"F12 or Esc closes  \x00b7  arrow keys work too");
     for (int r = 0; r < P_ROWS; r++) {
         float y = ROW0 + r * ROWH;
         int hov = s_hover_row == r, foc = s_focus == r;
-        if (foc) rrect(dc, s, 24, y + 4, 4, ROWH - 8, 2, C(0x5dc8d2), (COLORREF)-1, 0);
+        if (foc) ui_box(dc, s, 24, y + 4, 4, ROWH - 8, 2, C(0x5dc8d2), (COLORREF)-1, 0);
         wchar_t lab[96];
         if (r == P_PRESET && s_sel[r] < 0)
             _snwprintf(lab, 96, s_preset_base >= 0 ? L"%s \x2014 %s, changed" : L"%s \x2014 custom", rows[r].label,
                        s_preset_base >= 0 ? preset_names[s_preset_base] : L"");
         else if (r == P_FPS && s_sel[r] < 0) _snwprintf(lab, 96, L"%s \x2014 %d", rows[r].label, cfg.fps_limit);
         else _snwprintf(lab, 96, L"%s", rows[r].label);
-        txt(dc, s, f_lab, (hov || foc) ? C(0xffffff) : C(0xd5deea), 40, y, PILLX - 48, ROWH, DT_LEFT | DT_SINGLELINE | DT_VCENTER, lab);
+        ui_text(dc, s, f_lab, (hov || foc) ? C(0xffffff) : C(0xd5deea), 40, y, PILLX - 48, ROWH, DT_LEFT | DT_SINGLELINE | DT_VCENTER, lab);
         for (int i = 0; i < rows[r].n; i++) {
             float x, yy, ww, hh;
             pill_rect(r, i, &x, &yy, &ww, &hh);
             int sel = s_sel[r] == i, ph = hov && s_hover_opt == i;
-            rrect(dc, s, x, yy, ww, hh, 8, sel ? C(0x1c4a6e) : ph ? C(0x13263f) : C(0x0c1729),
+            ui_box(dc, s, x, yy, ww, hh, 8, sel ? C(0x1c4a6e) : ph ? C(0x13263f) : C(0x0c1729),
                   sel ? C(0x5dc8d2) : ph ? C(0x4a9aa6) : C(0x2a4560), (int)((sel ? 2 : 1) * s));
-            txt(dc, s, sel ? f_pillb : f_pill, sel ? C(0xffffff) : ph ? C(0xe6f4ff) : C(0xa9b8cc), x, yy, ww, hh,
+            ui_text(dc, s, sel ? f_pillb : f_pill, sel ? C(0xffffff) : ph ? C(0xe6f4ff) : C(0xa9b8cc), x, yy, ww, hh,
                 DT_CENTER | DT_SINGLELINE | DT_VCENTER, rows[r].opt[i]);
         }
     }
@@ -696,17 +638,17 @@ static void render_panel(void)
     {
         float y = ROW0 + P_ROWS * ROWH;
         int foc = s_focus == P_CHIPS;
-        if (foc) rrect(dc, s, 24, y + 8, 4, 76, 2, C(0x5dc8d2), (COLORREF)-1, 0);
-        rrect(dc, s, 40, y + 14, PW - 80, 1, 0, C(0x22384f), (COLORREF)-1, 0);
-        txt(dc, s, f_sub, C(0x5dc8d2), 40, y + 16, 400, 22, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"LIVING WORLD");
+        if (foc) ui_box(dc, s, 24, y + 8, 4, 76, 2, C(0x5dc8d2), (COLORREF)-1, 0);
+        ui_box(dc, s, 40, y + 14, PW - 80, 1, 0, C(0x22384f), (COLORREF)-1, 0);
+        ui_text(dc, s, f_sub, C(0x5dc8d2), 40, y + 16, 400, 22, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"LIVING WORLD");
         for (int k = 0; k < NCHIP; k++) {
             float x, yy, ww, hh;
             chip_rect(k, &x, &yy, &ww, &hh);
             int on = s_chip[k], ph = (s_hover_row == P_CHIPS && s_hover_opt == k) || (foc && s_chip_foc == k && s_hover_row < 0);
-            rrect(dc, s, x, yy, ww, hh, 8, on ? C(0x1c4a6e) : ph ? C(0x13263f) : C(0x0c1729),
+            ui_box(dc, s, x, yy, ww, hh, 8, on ? C(0x1c4a6e) : ph ? C(0x13263f) : C(0x0c1729),
                   on ? C(0x5dc8d2) : ph ? C(0x4a9aa6) : C(0x2a4560), (int)((on ? 2 : 1) * s));
-            rrect(dc, s, x + ww - 12, yy + 6, 6, 6, 3, on ? C(0x7cf0a0) : C(0x3a4a5c), (COLORREF)-1, 0);   /* on / off lamp */
-            txt(dc, s, f_pill, on ? C(0xffffff) : ph ? C(0xe6f4ff) : C(0x8a9ab0), x, yy, ww, hh,
+            ui_box(dc, s, x + ww - 12, yy + 6, 6, 6, 3, on ? C(0x7cf0a0) : C(0x3a4a5c), (COLORREF)-1, 0);   /* on / off lamp */
+            ui_text(dc, s, f_pill, on ? C(0xffffff) : ph ? C(0xe6f4ff) : C(0x8a9ab0), x, yy, ww, hh,
                 DT_CENTER | DT_SINGLELINE | DT_VCENTER, chips[k].label);
         }
     }
@@ -719,39 +661,25 @@ static void render_panel(void)
     }
     const wchar_t *hint = s_hover_done ? L"Saves these settings in " EEP_W(EEP_INI) L" and goes back to the game."
                                        : hr == P_CHIPS ? chint : rows[hr].hint;
-    rrect(dc, s, 24, PH - 92, DONE_X - 40, 78, 10, C(0x0e1c30), C(0x22384f), (int)s);
-    txt(dc, s, f_hint, C(0xb8c7dc), 38, PH - 84, DONE_X - 68, 64, DT_LEFT | DT_WORDBREAK, hint);
-    rrect(dc, s, DONE_X, DONE_Y, DONE_W, DONE_H, 11, s_hover_done ? C(0x24597f) : C(0x1c4a6e), C(0xf0c16a), (int)(2 * s));
-    txt(dc, s, f_btn, C(0xffffff), DONE_X, DONE_Y, DONE_W, DONE_H, DT_CENTER | DT_SINGLELINE | DT_VCENTER, L"Done");
+    ui_box(dc, s, 24, PH - 92, DONE_X - 40, 78, 10, C(0x0e1c30), C(0x22384f), (int)s);
+    ui_text(dc, s, f_hint, C(0xb8c7dc), 38, PH - 84, DONE_X - 68, 64, DT_LEFT | DT_WORDBREAK, hint);
+    ui_box(dc, s, DONE_X, DONE_Y, DONE_W, DONE_H, 11, s_hover_done ? C(0x24597f) : C(0x1c4a6e), C(0xf0c16a), (int)(2 * s));
+    ui_text(dc, s, f_btn, C(0xffffff), DONE_X, DONE_Y, DONE_W, DONE_H, DT_CENTER | DT_SINGLELINE | DT_VCENTER, L"Done");
     GdiFlush();
     SelectObject(dc, of);
     HFONT fs[] = { f_title, f_sub, f_lab, f_pill, f_pillb, f_hint, f_btn };
     for (size_t i = 0; i < sizeof fs / sizeof fs[0]; i++) DeleteObject(fs[i]);
-    DWORD *out = malloc((size_t)w * h * 4);
-    if (out) {
-        reduce(px, W2, out, w, h, 255);
-        upload(&s_tex, &s_srv, &s_tw, &s_th, w, h, out);
-        free(out);
-    }
-    SelectObject(dc, obm); DeleteObject(bm); DeleteDC(dc);
+    canvas_show(&cv, 255, 0, &s_tex, &s_srv, &s_tw, &s_th);
+    canvas_close(&cv);
 }
 
 static void render_cursor(void)
 {
     int w = (int)(26 * s_k) + 2, h = (int)(36 * s_k) + 2;
     float s = s_k * 2;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = w * 2; bi.bmiHeader.biHeight = -h * 2;
-    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
-    void *bits = NULL;
-    HDC dc = CreateCompatibleDC(NULL);
-    HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (!bm) { DeleteDC(dc); return; }
-    HGDIOBJ obm = SelectObject(dc, bm);
-    DWORD *px = bits;
-    for (int i = 0; i < w * h * 4; i++) px[i] = KEY;
+    Canvas cv;
+    if (!canvas_open(&cv, w * 2, h * 2, KEY)) return;
+    HDC dc = cv.dc;
     static const float pts[7][2] = { { 1, 1 }, { 1, 27 }, { 7.5f, 21 }, { 12, 31 }, { 16.5f, 29 }, { 12.2f, 19.5f }, { 21, 19.5f } };
     POINT p[7];
     for (int i = 0; i < 7; i++) { p[i].x = (LONG)(pts[i][0] * s); p[i].y = (LONG)(pts[i][1] * s); }
@@ -761,9 +689,8 @@ static void render_cursor(void)
     Polygon(dc, p, 7);
     SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(pen); DeleteObject(br);
     GdiFlush();
-    DWORD *out = malloc((size_t)w * h * 4);
-    if (out) { reduce(px, w * 2, out, w, h, 255); upload(&s_cur_tex, &s_cur_srv, &s_cw, &s_ch, w, h, out); free(out); }
-    SelectObject(dc, obm); DeleteObject(bm); DeleteDC(dc);
+    canvas_show(&cv, 255, 0, &s_cur_tex, &s_cur_srv, &s_cw, &s_ch);
+    canvas_close(&cv);
 }
 
 void panel_release(void)
@@ -893,7 +820,6 @@ void panel_poll(void)
     static int was_cap;
     int cap = capturing();
     if (cap && !was_cap && !s_open) {
-        extern RECT g_game_dst;
         if (G.rt_w && g_game_dst.right > g_game_dst.left) {
             s_cx = g_game_dst.left + g_cursor_x * (float)(g_game_dst.right - g_game_dst.left) / G.rt_w;
             s_cy = g_game_dst.top + g_cursor_y * (float)(g_game_dst.bottom - g_game_dst.top) / G.rt_h;

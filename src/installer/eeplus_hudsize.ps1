@@ -14,45 +14,42 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+. (Join-Path $here '@EEP_FILE_PREFIX@uninstall.ps1') -Library -GameDir $GameDir        # the functions they share
 $onWindows = ($env:OS -eq 'Windows_NT')
 function Say($msg, $color = 'Gray') { if (-not $Quiet) { Write-Host $msg -ForegroundColor $color } }
 
 if (-not $GameDir) {
     foreach ($c in @((Split-Path $here -Parent), $here)) {
-        if (Test-Path (Join-Path $c 'Empire Earth.exe')) { $GameDir = $c; break }
+        if (Test-Path -LiteralPath (Join-Path $c 'Empire Earth.exe')) { $GameDir = $c; break }
     }
 }
-if (-not $GameDir -or -not (Test-Path (Join-Path $GameDir 'Empire Earth.exe'))) {
+if (-not $GameDir -or -not (Test-Path -LiteralPath (Join-Path $GameDir 'Empire Earth.exe'))) {
     Write-Host 'Could not find "Empire Earth.exe". Put the @EEP_TOOLS_DIR@ folder inside your Empire Earth folder.' -ForegroundColor Red
     exit 1
 }
 $backup = Join-Path $GameDir '@EEP_BACKUP_DIR@'
-if (-not (Test-Path (Join-Path $backup 'manifest.txt'))) {
+if (-not (Test-Path -LiteralPath (Join-Path $backup 'manifest.txt'))) {
     Write-Host '@EEP_TITLE@ is not installed yet: run "Install @EEP_FILE_NAME@.bat" first.' -ForegroundColor Red
     exit 1
 }
 $screens = @('1920x1080', '2560x1440', '3440x1440', '3840x2160')
 $saved = Join-Path $backup 'hudsize.txt'
 $current = '100'
-if (Test-Path $saved) { $current = (Get-Content $saved -TotalCount 1).Trim() }
+$was = @(Read-Lines $saved)
+if ($was.Count -and $was[0].Trim() -in '100', '115', '130') { $current = $was[0].Trim() }
 
 # ---- screen size
-# 3.5: NeoEE is its own copy of the game; its Empire Earth.exe keeps its settings under Software\Neo\Empire Earth
-function Get-GameKey([string]$exePath) {
-    try {
-        $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exePath))
-        if ($t.Contains("Software\Neo\Empire Earth`0")) { return 'HKCU:\Software\Neo\Empire Earth' }
-    } catch { }
-    return 'HKCU:\Software\SSSI\Empire Earth'
-}
 $key = Get-GameKey (Join-Path $GameDir 'Empire Earth.exe')
 $regScreen = ''
-if ($onWindows -and (Test-Path $key)) {
-    $p = Get-ItemProperty -Path $key -ErrorAction SilentlyContinue
+if ($onWindows -and (Test-Path -LiteralPath $key)) {
+    $p = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
     if ($p.'Game Window Width' -and $p.'Game Window Height') { $regScreen = "$($p.'Game Window Width')x$($p.'Game Window Height')" }
 }
 if (-not $Screen) {
-    if ($regScreen -in $screens -and (Test-Path (Join-Path $backup 'screen.txt'))) { $Screen = $regScreen }
+    # an update keeps the size: the game's own setting, or what was saved here when Setup runs as another user
+    $was = @(Read-Lines (Join-Path $backup 'screen.txt'))
+    if ($was.Count -and $regScreen -in $screens) { $Screen = $regScreen }
+    elseif ($was.Count -and $was[0].Trim() -in $screens) { $Screen = $was[0].Trim() }
     else {
         $Screen = '2560x1440'
         if ($onWindows) {
@@ -83,22 +80,28 @@ if (-not $Size) {
 if ($Size -notin @('100', '115', '130')) { Write-Host "Unknown size '$Size' (use 100, 115 or 130)." -ForegroundColor Red; exit 1 }
 
 $src = Join-Path $GameDir "@EEP_DIR@\screen\$Screen\$Size"
-if (-not (Test-Path (Join-Path $src 'dbuicontrols.dat'))) {
+if (-not (Test-Path -LiteralPath (Join-Path $src 'dbuicontrols.dat'))) {
     Write-Host "Missing $src - run the installer again." -ForegroundColor Red; exit 1
 }
-$dst = Join-Path $GameDir 'Data\db'
-foreach ($f in Get-ChildItem $src -Filter 'dbui*.dat') { Copy-Item $f.FullName (Join-Path $dst $f.Name) -Force }
+foreach ($f in Get-ChildItem -LiteralPath $src -Filter 'dbui*.dat') {
+    $to = Get-SafePath $GameDir "Data\db\$($f.Name)"
+    if (-not $to) { Write-Host 'Data\db is a link to another place.' -ForegroundColor Red; exit 1 }
+    Copy-One $f.FullName $to
+}
 # NeoEE's own rules for the diplomacy window go back on the new menu file (the launcher does it, also on Linux/Wine)
 $launcherExe = Join-Path $GameDir '@EEP_LAUNCHER_EXE@'
-if ($onWindows -and (Test-Path $launcherExe) -and ((Get-GameKey (Join-Path $GameDir 'Empire Earth.exe')) -like '*\Neo\*')) {
+if ($onWindows -and (Test-Path -LiteralPath $launcherExe) -and ((Get-GameKey (Join-Path $GameDir 'Empire Earth.exe')) -like '*\Neo\*')) {
     try { Start-Process -FilePath $launcherExe -ArgumentList '--age-text' -WorkingDirectory $GameDir -Wait | Out-Null } catch { }
 }
-Set-Content -Path $saved -Value $Size
-Set-Content -Path (Join-Path $backup 'screen.txt') -Value $Screen
+foreach ($f in @($saved, $Size), @((Join-Path $backup 'screen.txt'), $Screen)) {
+    if (Test-Link $f[0]) { Write-Host "$($f[0]) is a link to another place." -ForegroundColor Red; exit 1 }
+    [IO.File]::WriteAllText((Get-FullPath $f[0]), "$($f[1])`r`n")          # in place: the launcher may write it too
+}
 if ($onWindows) {
-    if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+    if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
     $w, $h = $Screen -split 'x'
     Set-ItemProperty -Path $key -Name 'Game Window Width' -Value ([int]$w) -Type DWord
     Set-ItemProperty -Path $key -Name 'Game Window Height' -Value ([int]$h) -Type DWord
 }
 Say "Screen size: $Screen, HUD and text size: $Size%" Green
+exit 0

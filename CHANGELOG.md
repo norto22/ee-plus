@@ -1,5 +1,32 @@
 # Changelog
 
+## EE+ 3.11.0
+
+The first version with changes of its own: the findings of [docs/AUDIT.md](docs/AUDIT.md), worked through.
+
+**Looks different**
+- The game's brightness setting now works at every screen size. If you had changed it, the picture will be brighter or darker than before.
+- The picture is scaled smoothly in window mode.
+- No striped patches on unexplored water, and chat lines start after the player's name.
+
+**Safer**
+- A broken or hostile router reply can no longer crash the game while you host. Ports left open by a closed game are closed at the next start.
+- The problem report leaves out player names, chat and internet addresses.
+- Setup can be stopped and run again without losing your own files, and a failed uninstall can be tried again.
+- Setup starts the launcher, and so the game, without administrator rights. The launcher looks for a newer EE+ on GitHub and only starts an update that EE+ signed.
+
+**Fixed**
+- Changing the HUD size or hotkeys in the launcher no longer locks you out of online games until the next start.
+- A game mode ends with its match.
+- The picture comes back after the graphics card was reset.
+- Steam and GOG copies are kept apart, each with its own entry in Windows Settings > Apps.
+- An update keeps the screen size you chose in the launcher.
+- The Hotkeys page works: it reads the button list from your own game.
+- The next-age tooltip says READY only when enough buildings are built.
+
+**Smoother**
+- Much less waiting for the graphics card and the processor: walking the unit list, the minimap and the picture under the cursor. Shaders are built in, and none is made during a match.
+
 ## EE+ 3.10.0
 
 Built on Empire Earth Re-Vision 3.10.0. The game plays and looks the same; the names are new.

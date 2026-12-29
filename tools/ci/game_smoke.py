@@ -7,6 +7,7 @@ import glob
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -23,7 +24,26 @@ SECONDS = int(os.environ.get('EEP_SMOKE_SECONDS', '90'))
 KEY = r'HKCU\Software\SSSI\Empire Earth'
 OLD = product.load(os.path.join(ROOT, 'tests', 'legacy', 'product.h'))
 NEW = product.NAMES
+WATCHED = 'network: single player, host and join are watched'
 MILESTONES = ('Direct3D 11 backend ready', 'game resolution', 'swap chain', 'frames/s at')
+
+
+def old_programs():
+    """3.10.0's renderer and launcher, built with their own two Makefiles: the picture to compare with"""
+    old = os.path.join(ROOT, 'build', 'scratch', 'old')
+    shutil.rmtree(old, ignore_errors=True)
+    # the newest files are loose in that commit's root: put them where its Makefiles look
+    for part, makefile in (('renderer', 'Makefile (1)'), ('launcher', 'Makefile')):
+        shutil.copytree(os.path.join(BASE, 'src', part), os.path.join(old, part))
+        for f in os.listdir(BASE):
+            newer = os.path.join(BASE, f)
+            if os.path.isfile(newer) and (os.path.exists(os.path.join(old, part, f)) or f in ('computer.c', 'discord.c', 'gamemodes.c')):
+                shutil.copy(newer, os.path.join(old, part, f))
+        shutil.copy(os.path.join(BASE, makefile), os.path.join(old, part, 'Makefile'))
+        p = subprocess.run(['make', '-j4', '-C', os.path.join(old, part)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if p.returncode:
+            sys.exit(f'game-smoke: 3.10.0 does not build ({part}):\n{p.stdout[-3000:]}')
+    return [os.path.join(old, 'renderer', OLD['EEP_DLL']), os.path.join(old, 'launcher', OLD['EEP_LAUNCHER_EXE'])]
 
 
 def copy_game(to):
@@ -38,9 +58,9 @@ def copy_game(to):
             shutil.copytree(src, dst) if os.path.isdir(src) else shutil.copy(src, dst)
 
 
-def play(names, programs, ini, card):
+def play(names, programs, ini, card, tag=''):
     """one run, started from the launcher: (log text, colours in the picture, files the run added, still running)"""
-    label = names['EEP_ID'] + ('-card' if card else '')
+    label = names['EEP_ID'] + ('-card' if card else '') + tag
     with Box(os.path.join(ROOT, 'build', 'scratch', 'smoke', 'run-' + label), card=card) as box:
         folder = os.path.join(box.work, 'game')
         copy_game(folder)
@@ -53,14 +73,17 @@ def play(names, programs, ini, card):
         for name, value in (('Game Bit Depth', 32), ('Texture Bit Depth', 32), ('Game Window Width', 1024), ('Game Window Height', 768)):
             box.reg(KEY, name, value, 'REG_DWORD')
         box.start(names['EEP_LAUNCHER_EXE'], cwd=folder)
-        for _ in range(20):                                 # Enter is the launcher's Play
+        for _ in range(40):                                 # Enter is the launcher's Play
             time.sleep(3)
             box.key('Return')
             if box.running('Empire Earth.exe'):
                 break
         end = time.time() + SECONDS
+        latest = end + 180                                  # a busy server starts the game slowly
         while time.time() < end:
             time.sleep(5)
+            if time.time() > end - 10 and end < latest and MILESTONES[-1] not in read_log(folder, names):
+                end = min(end + 60, latest)
             if time.time() > end - 50:
                 box.key('Escape')                           # past the films, to the main menu; it does nothing there
         alive = box.running('Empire Earth.exe')
@@ -71,14 +94,20 @@ def play(names, programs, ini, card):
             colours = box.picture(png)
         box.kill()
         path = os.path.join(folder, names['EEP_LOG'])
-        log = ''
-        if os.path.exists(path):
+        log = read_log(folder, names)
+        if log:
             shutil.copy(path, os.path.join(OUT, f'game-{label}.log'))
-            with open(path, encoding='latin-1') as f:
-                log = f.read()
         with open(os.path.join(box.work, 'stderr.txt'), encoding='utf-8', errors='replace') as f:
             log += ''.join('DXVK ' + line for line in f if 'Found device: NVIDIA' in line)
         return log, colours, sorted(files(folder) - before), alive
+
+
+def read_log(folder, names):
+    path = os.path.join(folder, names['EEP_LOG'])
+    if not os.path.exists(path):
+        return ''
+    with open(path, encoding='latin-1') as f:
+        return f.read()
 
 
 def files(folder):
@@ -134,44 +163,63 @@ def launcher_in(box):
     return bad
 
 
-def main():
-    if not os.path.exists(os.path.join(GAME, 'Empire Earth.exe')):
-        sys.exit(f'game-smoke: no "Empire Earth.exe" in {GAME}')
-    shutil.rmtree(OUT, ignore_errors=True)
-    os.makedirs(OUT)
-    base = os.path.join(ROOT, 'build', 'scratch', 'identical', 'baseline')
-    old = [os.path.join(base, 'renderer', OLD['EEP_DLL']), os.path.join(base, 'launcher', OLD['EEP_LAUNCHER_EXE'])]
-    new = [os.path.join(ROOT, 'build', NEW['EEP_DLL']), os.path.join(ROOT, 'build', NEW['EEP_LAUNCHER_EXE'])]
-    if not all(os.path.exists(p) for p in old):
-        sys.exit('game-smoke: run make verify-identical first: it builds the 3.10.0 programs')
+def settings():
+    """the settings files of 3.10.0 and of this one, and this one's with the game modes off"""
     with open(os.path.join(BASE, 'ee2k_renderer.ini'), encoding='utf-8', newline='') as f:
-        old_ini = f.read()
-    new_ini = product.stamp(open(os.path.join(ROOT, 'src', 'renderer', 'eeplus_renderer.ini'), encoding='utf-8', newline='').read())
-    old_ini, new_ini = (re.sub(r'(?m)^TraceCalls=\d', 'TraceCalls=1', ini) for ini in (old_ini, new_ini))       # the log says the frame rate
-    if 'TraceCalls=1' not in old_ini or 'TraceCalls=1' not in new_ini:
+        old = f.read()
+    with open(os.path.join(ROOT, 'src', 'renderer', 'eeplus_renderer.ini'), encoding='utf-8', newline='') as f:
+        new = product.stamp(f.read())
+    old, new = (re.sub(r'(?m)^TraceCalls=\d', 'TraceCalls=1', ini) for ini in (old, new))       # the log says the frame rate
+    if 'TraceCalls=1' not in old or 'TraceCalls=1' not in new:
         sys.exit('game-smoke: the settings file has no TraceCalls line')
-    bad = []
-    ways = [False] + [True] * (os.environ.get('EEP_CARD') == '1')
-    if len(ways) == 1:
-        print('no NVIDIA card passed on: drawn in software only')
-    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+    modes_off = re.sub(r'(?ms)(^\[Modes\].*?^Enabled=)1', r'\g<1>0', new)
+    if modes_off == new:
+        sys.exit('game-smoke: the settings file has no [Modes] Enabled=1')
+    return old, new, modes_off
+
+
+def play_all(ways):
+    """every run at the same time: ({what: result of play}, what is wrong with the launcher)"""
+    old = old_programs()
+    new = [os.path.join(ROOT, 'build', NEW['EEP_DLL']), os.path.join(ROOT, 'build', NEW['EEP_LAUNCHER_EXE'])]
+    old_ini, new_ini, modes_off = settings()
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
         jobs = {}
         for card in ways:
             how = 'on the card' if card else 'in software'
             jobs[f'3.10.0 {how}'] = pool.submit(play, OLD, old, old_ini, card)
             jobs[f'EE+ {how}'] = pool.submit(play, NEW, new, new_ini, card)
+        jobs['EE+ with game modes off'] = pool.submit(play, NEW, new, modes_off, False, '-modes-off')
         window = pool.submit(launcher)
-        runs = {what: job.result() for what, job in jobs.items()}
-        bad += window.result()
-    for what, (log, colours, added, alive) in runs.items():
-        reached = [m for m in MILESTONES if m in log]
-        print(f'{what}: started from the launcher; running after {SECONDS} s: {alive}; reached: {", ".join(reached) or "nothing"}; {colours} colours; new files: {", ".join(added)}')
-        print('\n'.join('    ' + line for line in log.splitlines() if re.search('|'.join(MILESTONES + ('Found device',)), line))[:1700])
-        bad += [f'{what}: the game closed by itself'] * (not alive)
-        bad += [f'{what}: the log has no "{m}"' for m in MILESTONES if m not in log]
-        bad += [f'{what}: the picture is blank'] * (colours < 200)
-        bad += [f'{what}: not drawn by the NVIDIA card'] * ('on the card' in what and 'DXVK' not in log)
-        bad += [f'EE+ wrote {f}' for f in added if what.startswith('EE+') and 'ee2k' in f.lower()]
+        return {what: job.result() for what, job in jobs.items()}, window.result()
+
+
+def judge(what, log, colours, added, alive):
+    """prints what one run did; what is wrong with it"""
+    reached = [m for m in MILESTONES if m in log]
+    print(f'{what}: started from the launcher; running at the end: {alive}; reached: {", ".join(reached) or "nothing"}; {colours} colours; new files: {", ".join(added)}')
+    print('\n'.join('    ' + line for line in log.splitlines() if re.search('|'.join(MILESTONES + ('Found device',)), line))[:1700])
+    bad = [] if alive else ['the game closed by itself']
+    bad += [f'the log has no "{m}"' for m in MILESTONES if m not in log]
+    bad += ['the picture is blank'] * (colours < 200)
+    bad += ['not drawn by the NVIDIA card'] * ('on the card' in what and 'DXVK' not in log)
+    if what.startswith('EE+'):                              # which kind of match is played: features that change the game depend on it
+        bad += [f'the log has no "{WATCHED}"'] * (WATCHED not in log)
+        bad += [f'it wrote {f}' for f in added if 'ee2k' in f.lower()]
+    return [f'{what}: {b}' for b in bad]
+
+
+def main():
+    if not os.path.exists(os.path.join(GAME, 'Empire Earth.exe')):
+        sys.exit(f'game-smoke: no "Empire Earth.exe" in {GAME}')
+    shutil.rmtree(OUT, ignore_errors=True)
+    os.makedirs(OUT)
+    ways = [False] + [True] * (os.environ.get('EEP_CARD') == '1')
+    if len(ways) == 1:
+        print('no NVIDIA card passed on: drawn in software only')
+    runs, bad = play_all(ways)
+    for what, run in runs.items():
+        bad += judge(what, *run)
     for card in ways if not bad else []:
         differs = same_screen(OLD, NEW, card)
         print(f'the two pictures {"on the card" if card else "in software"} differ in {differs:.1%} of the screen')

@@ -1,6 +1,6 @@
 # Audit of EE+ 3.10.0
 
-All the source in this repository was read on 28 December 2026: about 22,000 lines. The code is that of Empire Earth Re-Vision 3.10.0 with new names, so these findings were there before EE+. **None of them is fixed yet**: the first task only moved, renamed and checked the code. Defects found in the parts that are new in EE+ (the stop on a Re-Vision install, the Steam search, the build and check scripts) were fixed at once and are not listed.
+All the source in this repository was read on 28 December 2026: about 22,000 lines. The code is that of Empire Earth Re-Vision 3.10.0 with new names, so these findings were there before EE+. **Version 3.11.0 worked through all of them**; [CHANGELOG.md](../CHANGELOG.md) says what changed. The texts and line numbers below are those of 3.10.0 and stay as they were written. Defects found in the parts that are new in EE+ (the stop on a Re-Vision install, the Steam search, the build and check scripts) were fixed at once and are not listed.
 
 **80 findings: 3 high, 32 medium, 45 low.** High: can crash, lose data or be attacked in normal use. "Confirmed by reading" means the path was followed in the code; "needs a run" means one link in it was not seen happening. Effort: S is up to half a day, M a few days, L more.
 
@@ -8,7 +8,7 @@ The Steam copy: its `Empire Earth.exe` holds the bytes the code expects at every
 
 ## What to do next
 
-Start at the top; each row can be done on its own.
+The order the work was planned in for 3.11.0.
 
 | # | Task | Findings | Why | Size |
 |---|---|---|---|---|

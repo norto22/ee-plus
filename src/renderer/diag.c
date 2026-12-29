@@ -13,44 +13,12 @@
 #include <string.h>
 #include "d3d11_backend.h"
 
-extern char g_dir[MAX_PATH];
-extern HWND g_panel_hwnd;
-void ee_log(const char *fmt, ...);
-double ee_now(void);
 
 /* counters kept by panel.c (the input hooks) */
-extern volatile LONG g_diag_mouse_reads, g_diag_key_reads, g_diag_clicks, g_diag_clicks_kept, g_diag_msg_clicks;
-int panel_diag_state(int *panel_open, int *report_open, int *paused);
 
 static DWORD s_main_tid;
 static HANDLE s_main;
 static volatile LONG s_started;
-
-static void mod_off(DWORD a, char *out, size_t n)
-{
-    HMODULE m = NULL;
-    char p[MAX_PATH] = "?";
-    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           (LPCSTR)(UINT_PTR)a, &m) && m) {
-        GetModuleFileNameA(m, p, sizeof p);
-        const char *b = strrchr(p, '\\');
-        snprintf(out, n, "%s+%lx", b ? b + 1 : p, (unsigned long)(a - (DWORD)(UINT_PTR)m));
-    } else snprintf(out, n, "%08lx", (unsigned long)a);
-}
-
-static int readable(const void *p, size_t n)
-{
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
-    return (const BYTE *)p + n <= (const BYTE *)mi.BaseAddress + mi.RegionSize;
-}
-
-static int is_code(DWORD a)
-{
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery((void *)(UINT_PTR)a, &mi, sizeof mi) || mi.State != MEM_COMMIT || mi.Type != MEM_IMAGE) return 0;
-    return (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
-}
 
 /* where the main thread is: its instruction and the code addresses on its stack */
 static void main_thread_where(void)
@@ -63,17 +31,17 @@ static void main_thread_where(void)
     int ok = GetThreadContext(s_main, &c);
     DWORD stack[96];
     int ns = 0;
-    if (ok && readable((void *)(UINT_PTR)c.Esp, 4))
-        for (; ns < 96 && readable((void *)(UINT_PTR)(c.Esp + ns * 4), 4); ns++) stack[ns] = ((DWORD *)(UINT_PTR)c.Esp)[ns];
+    if (ok && ee_readable((void *)(UINT_PTR)c.Esp, 4))
+        for (; ns < 96 && ee_readable((void *)(UINT_PTR)(c.Esp + ns * 4), 4); ns++) stack[ns] = ((DWORD *)(UINT_PTR)c.Esp)[ns];
     ResumeThread(s_main);
     if (!ok) { ee_log("freeze:   main thread: its state could not be read"); return; }
     char w[160];
-    mod_off(c.Eip, w, sizeof w);
+    ee_addr_name(c.Eip, w, sizeof w);
     ee_log("freeze:   main thread at %s", w);
     int shown = 0;
     for (int i = 0; i < ns && shown < 14; i++)
-        if (is_code(stack[i])) {
-            mod_off(stack[i], w, sizeof w);
+        if (ee_is_code(stack[i])) {
+            ee_addr_name(stack[i], w, sizeof w);
             ee_log("freeze:   stack +%03x: %s", i * 4, w);
             shown++;
         }
@@ -93,32 +61,12 @@ static void front_window(char *out, size_t n, int *ours)
         snprintf(out, n, "the game (%s%s)", fg == g_panel_hwnd ? "its main window" : "window class ", fg == g_panel_hwnd ? "" : cls);
         return;
     }
-    char p[MAX_PATH] = "?";
-    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (h) {
-        DWORD k = sizeof p;
-        if (!QueryFullProcessImageNameA(h, 0, p, &k)) strcpy(p, "?");
-        CloseHandle(h);
-    }
-    const char *b = strrchr(p, '\\');
-    snprintf(out, n, "another program: %s", b ? b + 1 : p);
+    snprintf(out, n, "another program");            /* not which one: the log goes into problem reports */
 }
 
-static void proc_name(DWORD pid, char *out, size_t n)
-{
-    char p[MAX_PATH] = "?";
-    if (pid == GetCurrentProcessId()) { snprintf(out, n, "the game"); return; }
-    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (h) {
-        DWORD k = sizeof p;
-        if (!QueryFullProcessImageNameA(h, 0, p, &k)) strcpy(p, "?");
-        CloseHandle(h);
-    }
-    const char *b = strrchr(p, '\\');
-    snprintf(out, n, "%s", b ? b + 1 : p);
-}
+static const char *whose(DWORD pid) { return pid == GetCurrentProcessId() ? "the game" : "another program"; }
 
-/* the visible windows above the game's window that overlap it (class, program, place, style) */
+/* the visible windows above the game's window that overlap it (class, place, style) */
 void diag_windows_above(HWND game)
 {
     RECT g;
@@ -127,12 +75,11 @@ void diag_windows_above(HWND game)
     for (HWND w = GetWindow(game, GW_HWNDPREV); w && n < 12; w = GetWindow(w, GW_HWNDPREV)) {
         RECT r, x;
         if (!IsWindowVisible(w) || IsIconic(w) || !GetWindowRect(w, &r) || !IntersectRect(&x, &r, &g)) continue;
-        char cls[64] = "", prog[MAX_PATH];
+        char cls[64] = "";
         DWORD pid = 0;
         GetClassNameA(w, cls, sizeof cls);
         GetWindowThreadProcessId(w, &pid);
-        proc_name(pid, prog, sizeof prog);
-        ee_log("  over the game: %s, window class %s, %ldx%ld at %ld,%ld, style %08lx/%08lx", prog, cls,
+        ee_log("  over the game: %s, window class %s, %ldx%ld at %ld,%ld, style %08lx/%08lx", whose(pid), cls,
                r.right - r.left, r.bottom - r.top, r.left, r.top,
                (unsigned long)GetWindowLongA(w, GWL_STYLE), (unsigned long)GetWindowLongA(w, GWL_EXSTYLE));
         n++;
@@ -140,7 +87,6 @@ void diag_windows_above(HWND game)
     if (!n) ee_log("  over the game: no other window");
 }
 
-extern volatile LONG g_occluded_presents;
 static DWORD WINAPI diag_thread(void *arg)
 {
     double t0 = ee_now(), last_line = 0, stall_from = 0;
@@ -172,7 +118,7 @@ static DWORD WINAPI diag_thread(void *arg)
                    (now - frame_t) / 1000.0, (unsigned long)f, po, ro, pa);
             main_thread_where();
             diag_windows_above(g_panel_hwnd);
-            { extern void ee_session_note(const char *); ee_session_note("no pictures"); }
+            ee_session_note("no pictures");
         }
         if (now - last_line >= 30000.0) {
             int po, ro, pa;
