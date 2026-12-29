@@ -45,7 +45,7 @@ Both run in that image on a build server: any machine with Docker that you reach
 | `src/paths.py` | The variables that say where the game and the tools' data are. |
 | `tests/` | The tests. `tests/fixtures/` is made-up data; nothing in it comes from the game. |
 | `tools/ci/` | The checks and the build image. |
-| `tools/release/` | `sign_setup.py`: the release key, and the signature an update needs. |
+| `tools/release/` | `sign_setup.py`: the release key, and the signature an update needs. `stage.sh`: `make release`. |
 | `src/third_party/` | `blast.c` from zlib (unpacks the game's archive). |
 | `tools/dev/` | Development helpers: a small disassembler, a NeoEE probe, a fake UPnP router. |
 | `docs/upstream/` | Release notes of Empire Earth Re-Vision, whose source is not here. |
@@ -72,7 +72,7 @@ export EEP_SR_MODELS=/path/to/models             # EDSR_x2.pb, EDSR_x4.pb, FSRCN
 
 ## Updates
 
-The launcher only starts a downloaded Setup that is signed with the release key. It looks at this repository's latest release without a login, so players only get updates while the repository is public. `tools/release/sign_setup.py key` makes the key in `~/.config/eeplus/`, outside this repository; keep a copy in a safe place, because no launcher that is out there takes an update signed with another key. For a release: `tools/release/sign_setup.py sign "build/EE Plus Setup.exe" <version>`, and put the Setup and its `.sig` file into the GitHub release. A release marked as a pre-release is not offered to players.
+The launcher only starts a downloaded Setup that is signed with the release key. It looks at this repository's latest release without a login, so players only get updates while the repository is public. `tools/release/sign_setup.py key` makes the key in `~/.config/eeplus/`, outside this repository; keep a copy in a safe place, because no launcher that is out there takes an update signed with another key. `make release` signs Setup and sends it (see Releases). A release marked as a pre-release is not offered to players.
 
 ## Changing the version or a name
 
@@ -84,9 +84,10 @@ Every pull request into `main` is a release:
 
 1. Set the new version in `src/version.h` and in the README's title.
 2. Open the pull request with the version as its title, `v` and three numbers and nothing else: `v1.0.0`. Its description is the release's description, so write it for players.
-3. Merge it. GitHub then makes the tag and the release from the title and the description.
+3. Commit, make Setup from that source, and run `make release` (`SETUP=<file>` when it is not `build/EE Plus Setup.exe`). It signs Setup and puts it into a draft release that players do not see. Run it again after every new Setup.
+4. Merge the pull request. GitHub then publishes the draft with the title and the description, and the launcher offers it to players.
 
-`tools/ci/release.sh` checks the title and the description while the pull request is open, and again before it releases. GitHub adds the source to a release; `EE Plus Setup.exe` and its `.sig` file (see Updates) have to be added by hand, because building it needs the game's own files. Until both are there, the launcher offers the new version but cannot install it.
+GitHub cannot make Setup itself, because that needs the game's own files. `tools/ci/release.sh` therefore checks while the pull request is open, and again before it releases, that the title and the description are right and that the draft holds a signed Setup made from the same `src/`. Without one the check fails and nothing is released: run `make release`, which also starts the failed check again.
 
 ## Testing with the game
 

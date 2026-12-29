@@ -1,7 +1,8 @@
 #!/bin/bash
 # release.sh check|publish - .github/workflows/release.yml runs this for a pull request into main.
-#   check    its title is a new version (v1.0.0) and equals src/version.h, and it has a description
-#   publish  the same, then the release: tag and title from the title, text from the description
+#   check    its title is a new version (v1.0.0) and equals src/version.h, it has a description, and the draft release
+#            that "make release" made (tools/release/stage.sh) holds a signed Setup of this very source
+#   publish  the same, then that draft goes out: tag and title from the title, text from the description
 # From the workflow: PR_TITLE, PR_BODY, MERGED_AS (the commit on main), GH_REPO, GH_TOKEN
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -20,6 +21,21 @@ fi
 [[ $PR_BODY =~ [^[:space:]] ]] || wrong "The description is empty. It becomes the release's description."
 [ $bad = 0 ] || exit 1
 
+# no release without its Setup: the launcher would find a new version and nothing to install
+setup=$(python3 src/product.py get EEP_SETUP_ASSET)
+made_from=$(gh release view "$PR_TITLE" --json body --jq .body 2>/dev/null || true)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+if [ -z "$made_from" ]; then
+  wrong "$PR_TITLE has no Setup yet. Run: make release"
+elif [ "$made_from" != "src=$(git rev-parse HEAD:src)" ]; then
+  wrong "The Setup of $PR_TITLE was made from other source than this. Make it again, then run: make release"
+elif ! gh release download "$PR_TITLE" --dir "$work" --pattern "$setup" --pattern "$setup.sig" ||
+     ! python3 tools/release/sign_setup.py verify "$work/$setup" "$version"; then
+  wrong "The Setup of $PR_TITLE is not whole or not signed for it. Run: make release"
+fi
+[ $bad = 0 ] || exit 1
+
 if [ "$1" = publish ]; then
-  printf '%s\n' "$PR_BODY" | gh release create "$PR_TITLE" --target "$MERGED_AS" --title "$PR_TITLE" --notes-file -
+  printf '%s\n' "$PR_BODY" | gh release edit "$PR_TITLE" --draft=false --latest --target "$MERGED_AS" --title "$PR_TITLE" --notes-file -
 fi

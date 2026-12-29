@@ -4,6 +4,7 @@
 #   make data          the interface data from your own game, into out/data (or DATA=<folder>)
 #   make package DATA=<folder>   the package, with the interface data made from your own game
 #   make setup         EE Plus Setup.exe from that package
+#   make release       signs that Setup and hands it to GitHub: merging the pull request then publishes it
 #   make check         every check but the one that needs the game (make game-smoke)
 #
 # On a PC without the tools, tools/ci/pierre.sh runs any of these in the build image, for example:
@@ -36,7 +37,7 @@ DLL        = $(BUILD)/$(call name,EEP_DLL)
 LAUNCHER   = $(BUILD)/$(call name,EEP_LAUNCHER_EXE)
 SETUP     ?= $(BUILD)/$(call name,EEP_FILE_NAME) Setup.exe
 
-.PHONY: all data package setup check clean tree-check paths-check names-check look-check docs-check \
+.PHONY: all data package setup release check clean tree-check paths-check names-check look-check docs-check \
 	package-test setup-check install-test test test-python test-c lint lint-baseline prove-checks game-smoke bench shader-check
 
 all: $(DLL) $(BUILD)/launcher.done
@@ -75,6 +76,9 @@ package: all
 PKG ?= $(BUILD)/pkg/$(call name,EEP_TOOLS_DIR)
 setup: $(GEN)/product.nsh
 	$(MAKENSIS) -V2 "-DGEN=$(abspath $(GEN))" "-DPKG=$(abspath $(PKG))" "-DOUT=$(CURDIR)/$(SETUP)" src/setup/setup.nsi
+
+release:
+	tools/release/stage.sh "$(SETUP)"
 
 clean:
 	rm -rf $(BUILD)

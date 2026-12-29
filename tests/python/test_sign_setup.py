@@ -71,3 +71,14 @@ def test_no_private_key_is_in_the_repository():
         if os.path.isfile(p) and os.path.getsize(p) < 1 << 20:
             with open(p, 'rb') as f:
                 assert b'PRIVATE ' + b'KEY-----' not in f.read(), n
+
+
+def test_verify_needs_no_private_key_and_wants_the_version(key, tmp_path):
+    exe = tmp_path / 'Setup.exe'
+    exe.write_bytes(b'MZ made up')
+    sign_setup.main(['sign', str(exe), '3.12.0'])
+    os.unlink(key)
+    assert sign_setup.main(['verify', str(exe), '3.12.0']) == 0
+    assert sign_setup.main(['verify', str(exe), '3.13.0']) == 1
+    exe.write_bytes(b'MZ made uq')
+    assert sign_setup.main(['verify', str(exe), '3.12.0']) == 1
