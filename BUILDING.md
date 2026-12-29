@@ -77,6 +77,16 @@ The launcher only starts a downloaded Setup that is signed with the release key.
 
 The version: `src/version.h` and the README's title (`make docs-check` compares them). A name: its value in `src/product.h`, and the files that carry it in their own name.
 
+## Releases
+
+Every pull request into `main` is a release:
+
+1. Set the new version in `src/version.h` and in the README's title.
+2. Open the pull request with the version as its title, `v` and three numbers and nothing else: `v1.0.0`. Its description is the release's description, so write it for players.
+3. Merge it. GitHub then makes the tag and the release from the title and the description.
+
+`tools/ci/release.sh` checks the title and the description while the pull request is open, and again before it releases. GitHub adds the source to a release; `EE Plus Setup.exe` and its `.sig` file (see Updates) have to be added by hand, because building it needs the game's own files. Until both are there, the launcher offers the new version but cannot install it.
+
 ## Testing with the game
 
 The renderer writes everything it does to `eeplus_renderer.log` next to the game. `tools/dev/fake_igd.py` is a small UPnP router for testing the automatic port opening without a real one.
