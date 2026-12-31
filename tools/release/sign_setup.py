@@ -3,6 +3,7 @@
 usage: sign_setup.py key                       make the key, unless there is one, and write src/launcher/update_key.h
        sign_setup.py sign <Setup.exe> <version>   writes <Setup.exe>.sig; put both files into the GitHub release
        sign_setup.py check <Setup.exe>         is <Setup.exe>.sig right for it?
+       sign_setup.py verify <Setup.exe> <version>  the same for this version, with only the key in update_key.h
 
 The key is ECDSA P-256 in ~/.config/eeplus/update-key.pem (or EEP_UPDATE_KEY), readable for its owner only. It never
 goes into the repository: whoever has it can give every player an update. Lose it and no launcher that is out there
@@ -97,13 +98,24 @@ def signature(path, key, version):
     return f'version={version}\nsha256={sha}\nsignature={raw.hex()}\n'
 
 
-def check(path, text, key):
+def header_key():
+    """the public key the launcher has, as a DER file's bytes"""
+    with open(HEADER, encoding='utf-8') as f:
+        raw = bytes(int(x, 16) for x in re.findall(r'0x([0-9a-f]{2})', f.read()))
+    return bytes.fromhex('3059301306072a8648ce3d020106082a8648ce3d03010703420004') + raw
+
+
+def check(path, text, key=None):
+    """without a key: with the public one in update_key.h"""
     m = re.fullmatch(r'version=([0-9.]+)\nsha256=([0-9a-f]{64})\nsignature=([0-9a-f]{128})\n', text)
     if not m or m[2] != file_sha(path):
         return False
     with tempfile.TemporaryDirectory() as d:
         pub, sig = os.path.join(d, 'pub.pem'), os.path.join(d, 'sig.der')
-        openssl('pkey', '-in', key, '-pubout', '-out', pub)
+        if key:
+            openssl('pkey', '-in', key, '-pubout', '-out', pub)
+        else:
+            openssl('pkey', '-pubin', '-inform', 'DER', '-out', pub, data=header_key())
         with open(sig, 'wb') as f:
             f.write(raw_to_der(bytes.fromhex(m[3])))
         r = subprocess.run(['openssl', 'dgst', '-sha256', '-verify', pub, '-signature', sig], input=message(m[1], m[2]), capture_output=True, check=False)
@@ -132,8 +144,14 @@ def main(args):
             good = check(args[1], f.read(), key)
         print('the signature is right' if good else 'WRONG signature')
         return 0 if good else 1
+    elif len(args) == 3 and args[0] == 'verify':
+        with open(args[1] + '.sig', encoding='ascii') as f:
+            text = f.read()
+        good = text.startswith(f'version={args[2]}\n') and check(args[1], text)
+        print('the signature is right' if good else 'WRONG signature')
+        return 0 if good else 1
     else:
-        raise SystemExit('\n'.join(__doc__.splitlines()[2:5]))
+        raise SystemExit('\n'.join(__doc__.splitlines()[2:6]))
     return 0
 
 

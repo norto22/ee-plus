@@ -1,5 +1,6 @@
 /* EE+ Renderer - the minimap, larger and sharper than the game makes it. */
 #include "d3d11_backend.h"
+#include "build.h"
 
 /* 3.9: the minimap. The game draws its map into a 128 x 128 texture and shows it about 410 pixels wide at
    2560 x 1440 (more at 4K): blurry. Its texture here is 4x as large, made with a Catmull-Rom filter (sharp
@@ -78,16 +79,21 @@ int minimap_upload(Surf *r)
     return 1;
 }
 
-/* the game's code that makes its minimap (RTSMiniMap) */
-#define EE_MINIMAP     0x5197dd
-#define EE_MINIMAP_END 0x519b42
+/* the game's code that makes its minimap (RTSMiniMap); AT() gives the running program's */
+#define EE_MINIMAP     AT(0x5197dd)
+#define EE_MINIMAP_END AT(0x519b42)
+/* The Art of Conquest: is that function where it was found? (its start, and the start of the one after it) */
+static int minimap_code_ok(void)
+{
+    return !ON_AOC || (*(const DWORD *)EE_MINIMAP == 0x83ec8b55 && *(const DWORD *)EE_MINIMAP_END == 0xe8f18b56);
+}
 
 /* is a function with this stack frame called from there? */
 int minimap_is_games(void *frame)
 {
     const DWORD *sp = frame;
     const BYTE *from, *to;
-    if (!ee_memory(sp, 4, &from, &to)) return 0;
+    if (!minimap_code_ok() || !ee_memory(sp, 4, &from, &to)) return 0;
     for (int i = 0; i < 1024 && (const BYTE *)(sp + i + 1) <= to; i++) if (sp[i] >= EE_MINIMAP && sp[i] < EE_MINIMAP_END) return 1;
     return 0;
 }

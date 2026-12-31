@@ -88,7 +88,7 @@ def draw_test(renderer):
     exe = os.path.join(ROOT, 'build', 'tests', 'test_graphics_draw.exe')
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     subprocess.run([*CC, '-Wno-unused-function', '-Ibuild/gen', '-Isrc', '-o', exe, 'tests/c/test_graphics_draw.c', *(f for f in renderer if not f.endswith('/dd_main.c')), '-ld3d11', '-ldxguid',
-                    '-lgdi32', '-luser32', '-lwinmm', '-lws2_32'], cwd=ROOT, check=True)
+                    '-lgdi32', '-luser32', '-lwinmm', '-lws2_32', '-lole32'], cwd=ROOT, check=True)
     with Box(os.path.join(ROOT, 'build', 'scratch', 'shaders'), '800x600') as box:
         r = subprocess.run(['wine', exe], cwd=ROOT, env=box.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=600)
     lines = [x.rstrip() for x in r.stdout.splitlines()]

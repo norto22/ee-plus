@@ -36,6 +36,15 @@ int main(void)
     CHECK("a file that cannot be read is not replaced", !stored && strstr(text(p), "x=10") && strstr(text(p), "z=3"));
     DeleteFileA(p);
 
+    BYTE k[256] = { 0 };
+    k[DIK_RETURN] = k[DIK_LSHIFT] = 0x80; held_keys(k, 1);
+    CHECK("keys pressed while a page is up are not the game's", !k[DIK_RETURN] && !k[DIK_LSHIFT]);
+    k[DIK_RETURN] = k[DIK_A] = 0x80; held_keys(k, 0);
+    CHECK("  nor the Enter that closed it, while it is held", !k[DIK_RETURN] && k[DIK_A]);
+    k[DIK_RETURN] = 0; held_keys(k, 0);
+    k[DIK_RETURN] = 0x80; held_keys(k, 0);
+    CHECK("  pressed anew it is the game's", k[DIK_RETURN]);
+
     cfg.shadows = 1; cfg.shadow_map = 3072; cfg.shadow_soft = 0; cfg.post = 1;
     sync_from_cfg();
     s_sel[P_COUNTER] ^= 1;
@@ -44,6 +53,15 @@ int main(void)
     s_sel[P_SHADOWS] = 2;
     apply_to_cfg();
     CHECK("another shadow choice sets them", cfg.shadow_map == 4096 && cfg.shadow_soft == 2);
+
+    eeplus_cfg_t was;
+    cfg.vsync = -1; cfg.fps_limit = 77; cfg.shadow_map = 3072; cfg.bloom = 0.123f; cfg.epoch_look = 0; cfg.pixel_light = 1; cfg.haze = 0.7f;
+    memcpy(&was, &cfg, sizeof cfg);
+    panel_settings_open();
+    for (int r = 0; r < P_ROWS; r++) panel_option_choose(r, 0);
+    panel_settings_default();
+    panel_settings_drop();
+    CHECK("Cancel puts every setting back as it was, VSync=game and the player's own numbers too", !memcmp(&was, &cfg, sizeof cfg));
 
     static WORD blk[40000];
     const wchar_t *s = L"Epoch Bronze";

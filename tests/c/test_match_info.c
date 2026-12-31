@@ -21,6 +21,41 @@ static void age(int buildings, int enough, int its_age, int ending)
     age_update(60000);
 }
 
+static void army_of_400(void)
+{
+    /* 400 units: citizens (every second one idle), swordsmen, one Town Center that researches */
+    int soldier = 0;
+    for (int i = 0; i <= ARMY_MAXID; i++) if (army_cat[i] == 1) { soldier = i; break; }
+    *(int *)(t_type[0] + 0x4b4) = 6;
+    *(int *)(t_type[1] + 0x4b4) = 1; *(int *)(t_type[1] + 0x4b8) = soldier;
+    *(int *)(t_type[2] + 0x4b4) = 2; *(int *)(t_type[2] + 0x4b8) = 35;
+    *(int *)(t_behave + 0x24) = 0x1388;
+    for (int i = 0; i < 400; i++) {
+        BYTE *e = t_list[i];
+        *(BYTE **)(e + 0x0c) = i < 399 ? t_list[i + 1] : NULL;
+        *(DWORD *)(e + 0x14) = 1; *(int *)(e + 0x3c) = 50;
+        *(BYTE **)(e + 0x2c) = t_type[i == 399 ? 2 : i % 2];
+        *(BYTE **)(e + 0x30) = t_unit[i];
+        if (i % 4 == 0) *(BYTE **)(t_unit[i] + 0x1e8) = t_behave;
+        static BYTE moves[0xb0], stays[0xb0];               /* 3.13.0: every second swordsman stands and can move */
+        *(float *)(moves + 0xac) = 1;
+        if (i % 4 == 1 || i == 399) { *(BYTE **)(t_unit[i] + 0x1e8) = t_behave; *(BYTE **)(e + 0x34) = i == 399 ? stays : moves; }
+    }
+}
+static void match_time(void)
+{
+    static BYTE w1[0x100], w2[0x100];
+    double t = 1e6;
+    s_in_match = 0; s_prev_ms = 0; s_ms_moved = 0;
+    CHECK("a running clock is a match", (s_in_match = match_goes_on(w1, 60000, t)));
+    for (int i = 0; i < 600; i++) s_in_match = match_goes_on(w1, 60000, t += 100);
+    CHECK("paused for a minute it is still one", s_in_match);
+    s_in_match = match_goes_on(w1, 60000, t += 300000);
+    CHECK("minimized for five minutes too", s_in_match);
+    s_in_match = match_goes_on(w2, 60000, t += 100);
+    for (int i = 0; i < 150; i++) s_in_match = match_goes_on(w2, 60000, t += 100);
+    CHECK("another world whose clock stands is none", !s_in_match);
+}
 int main(void)
 {
     wchar_t m[160];
@@ -64,27 +99,14 @@ int main(void)
     age(0, 0, 4, 14);
     CHECK("another kind of node: the price alone decides", s_age.ready && !s_age.bld_need);
 
-    /* 400 units: citizens (every second one idle), swordsmen, one Town Center that researches */
-    int soldier = 0;
-    for (int i = 0; i <= ARMY_MAXID; i++) if (army_cat[i] == 1) { soldier = i; break; }
-    *(int *)(t_type[0] + 0x4b4) = 6;
-    *(int *)(t_type[1] + 0x4b4) = 1; *(int *)(t_type[1] + 0x4b8) = soldier;
-    *(int *)(t_type[2] + 0x4b4) = 2; *(int *)(t_type[2] + 0x4b8) = 35;
-    *(int *)(t_behave + 0x24) = 0x1388;
-    for (int i = 0; i < 400; i++) {
-        BYTE *e = t_list[i];
-        *(BYTE **)(e + 0x0c) = i < 399 ? t_list[i + 1] : NULL;
-        *(DWORD *)(e + 0x14) = 1; *(int *)(e + 0x3c) = 50;
-        *(BYTE **)(e + 0x2c) = t_type[i == 399 ? 2 : i % 2];
-        *(BYTE **)(e + 0x30) = t_unit[i];
-        if (i % 4 == 0) *(BYTE **)(t_unit[i] + 0x1e8) = t_behave;
-    }
+    army_of_400();
     *(int *)(t_unit[399] + 0x27c) = 45000;
     *(BYTE **)(t_player + 0x450) = t_list[0];
     readable_forget();
     s_rd_asked = 0;
     unit_scan();
     CHECK("one walk counts the idle citizens", s_scan.idle == 100);
+    CHECK("  and the idle army, without the Town Center", s_scan.idle_army == 100);
     CHECK("  the army", s_scan.total == 199 && s_scan.army[1] == 199);
     CHECK("  and the research time", s_scan.research == 45000);
     printf("      (Windows was asked %u times for 400 units)\n", s_rd_asked);
@@ -113,5 +135,16 @@ int main(void)
     CHECK("the match time does not come from the game's memory", mi_match_seconds() == -1);
     set_match_seconds(83.4);
     CHECK("  but from what the game's thread noted", mi_match_seconds() == 83);
+
+    G.rt_w = 3440; G.rt_h = 1440; s_hud = 1; s_ok = 1;
+    RECT unit = { 0, 1038, 648, 1356 };
+    CHECK("the block is in the unit panel", place_block(&unit, 322) > 0 && s_area.left >= 0 && s_area.right <= 322 && s_area.top > 1038 && s_area.bottom < 1356);
+    g_cursor_x = (s_btn[1].left + s_btn[1].right) / 2; g_cursor_y = (s_btn[1].top + s_btn[1].bottom) / 2;
+    CHECK("  a click on 2x is taken", mi_click() && s_want == 1);
+    CHECK("no unit panel: no block", place_block(NULL, 322) == 0);
+    s_want = -1;
+    CHECK("  and the click where it was goes to the ground", !mi_click() && s_want == -1);
+
+    match_time();
     return g_failed;
 }

@@ -10,6 +10,7 @@ static void note_caster(const BYTE *v, int stride, const D3DMATRIX *wv, const D3
 #define shadow_caster note_caster
 #include "../../src/renderer/d3d_device.c"
 #include "../../src/renderer/hud.c"
+#include "../../src/renderer/rings.c"
 #undef shadow_caster
 #include "check.h"
 
@@ -183,6 +184,114 @@ static void panels(DDraw *dd)
     CHECK("nothing without the interface's tables", !hud_protect_clear(&unit, &a));
     backend_set_mode(dd, 1280, 720);
 }
+/* the places of build_mod.py for every screen at 100, 115 and 130 %; the ground of the unit panel is laid in rows of its height / 3.7857 */
+static const struct { int w, h; HudLayout l; } LAYOUTS[] = {
+#define WIDE(w, h) \
+    { w, h, { 0.720833f, 0.941667f, 0.253281f, 0.125781f, 0.715000f, 0.870609f, 0.87f, 1, 0.359375f, 0.640625f, 0.028333f, 0.094687f, 0.904167f, 0.257031f } }, \
+    { w, h, { 0.678958f, 0.932917f, 0.291273f, 0.144648f, 0.706255f, 0.870609f, 0.87f, 1, 0.338281f, 0.661719f, 0.032583f, 0.108891f, 0.889792f, 0.295586f } }, \
+    { w, h, { 0.637083f, 0.924167f, 0.165750f, 0.000000f, 0.697510f, 0.870609f, 0.87f, 1, 0.317187f, 0.682813f, 0.036833f, 0.123094f, 0.875417f, 0.170625f } }
+    WIDE(1920, 1080), WIDE(2560, 1440), WIDE(3840, 2160),
+    { 3440, 1440, { 0.720833f, 0.941667f, 0.188488f, 0.093605f, 0.715000f, 0.903709f, 0.9f, 1, 0.395349f, 0.604651f, 0.028333f, 0.070465f, 0.904167f, 0.191279f } },
+    { 3440, 1440, { 0.678958f, 0.932917f, 0.216762f, 0.107645f, 0.706255f, 0.903709f, 0.9f, 1, 0.379651f, 0.620349f, 0.032583f, 0.081035f, 0.889792f, 0.219971f } },
+    { 3440, 1440, { 0.637083f, 0.924167f, 0.245035f, 0.121686f, 0.697510f, 0.903709f, 0.9f, 1, 0.363954f, 0.636047f, 0.036833f, 0.091605f, 0.875417f, 0.248663f } } };
+static void lay(float x0, float y0, float x1, float y1)       /* one tile, shares of the screen */
+{
+    RECT r = { px(x0, G.rt_w), px(y0, G.rt_h), px(x1, G.rt_w), px(y1, G.rt_h) };
+    panel_note(&r);
+}
+static void lay_unit(const HudLayout *l)                      /* the ground, and what lies on it */
+{
+    float row = (l->unit_bottom - l->unit_top) / 3.7857f, col = l->unit_right / 3.1f;
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) lay(x * col, l->unit_top + y * row, min((x + 1) * col, l->unit_right), min(l->unit_top + (y + 1) * row, l->unit_bottom));
+    lay(0, l->unit_top - 0.006f, l->unit_right * 0.9f, l->unit_top + 0.002f);
+    lay(l->unit_right, l->idle_top, l->map_left, l->unit_bottom);
+}
+static void lay_idle(const HudLayout *l) { lay(0, l->idle_top, l->idle_right, l->unit_bottom); }
+static void unit_panel_state(DDraw *dd)
+{
+    int up = 1, kept = 1, down = 1, again = 1, bar = 1, covered = 1, film = 1;
+    for (size_t i = 0; i < sizeof LAYOUTS / sizeof LAYOUTS[0]; i++) {
+        const HudLayout *l = &LAYOUTS[i].l;
+        s_layout = *l; s_layout_read = 1;
+        backend_set_mode(dd, LAYOUTS[i].w, LAYOUTS[i].h);
+        lay_idle(l);
+        down &= !hud_unit_panel();
+        lay_unit(l);
+        const RECT *r = hud_unit_panel();
+        up &= r && r->right == px(l->unit_right, G.rt_w) && r->top == px(l->unit_top, G.rt_h);
+        lay(0, 0, 1, l->bar_bottom); lay(0, l->unit_bottom, 0.1f, 1); lay(l->unit_right, l->idle_top, l->map_left, l->unit_bottom);
+        kept &= hud_unit_panel() != NULL;                      /* the game goes on without painting the panel again */
+        lay_unit(l); lay_unit(l);
+        again &= hud_unit_panel() != NULL;
+        hud_note_title();
+        lay(0, 0, 1, l->bar_bottom);
+        bar &= hud_top_bar();
+        lay_idle(l);
+        down &= !hud_unit_panel() && hud_top_bar();
+        lay_unit(l);
+        g_sel_vy = 0.217f * (float)G.rt_h;                     /* a film scene: black strips, and nothing laid over the bars */
+        film &= !hud_unit_panel() && !hud_top_bar();
+        g_sel_vy = l->bar_bottom * (float)G.rt_h;
+        film &= hud_unit_panel() && hud_top_bar();
+        g_sel_vy = 0;
+        lay(0, 0, 1, 1);
+        covered &= !hud_unit_panel() && !hud_top_bar();
+        lay_unit(l); hud_note_title();
+        for (int y = 0; y < 5; y++) for (int x = 0; x < 9; x++) lay(x / 9.0f, y / 5.0f, (x + 1) / 9.0f, (y + 1) / 5.0f);
+        covered &= !hud_unit_panel() && !hud_top_bar();        /* laid in small tiles, as on a wide screen */
+    }
+    CHECK("the unit panel is up once its ground is laid, at every screen and interface size", up);
+    CHECK("  and stays so while the game does not paint it again", kept);
+    CHECK("  painted twice in a picture it is still up", again);
+    CHECK("nothing selected: it is gone, the top bar is not", down && bar);
+    CHECK("another page over the match: both are gone", covered);
+    CHECK("a mission's film scene: both are gone, and back after it", film);
+}
+/* what a match's bars cover, and the ground beside them, with the unit panel or without it */
+typedef struct { RECT covered[4], ground[3]; float at[6][2]; } Bars;
+static Bars bars_of(DDraw *dd, size_t which, int with)
+{
+    const HudLayout *l = &LAYOUTS[which].l;
+    s_layout = *l; s_layout_read = 1;
+    backend_set_mode(dd, LAYOUTS[which].w, LAYOUTS[which].h);
+    float W = (float)G.rt_w, H = (float)G.rt_h, left = with ? l->unit_right : l->idle_right, high = with ? l->unit_top : l->idle_top;
+    g_sel_vx = g_sel_vy = 0; g_sel_vw = W; g_sel_vh = l->unit_bottom * H;
+    if (with) lay_unit(l); else lay_idle(l);
+    Bars b = { { { 0, 0, G.rt_w, px(l->bar_bottom, G.rt_h) }, { 0, px(high, G.rt_h), px(left, G.rt_w), G.rt_h },
+                 { px(l->map_left, G.rt_w), px(l->map_top, G.rt_h), G.rt_w, G.rt_h }, { 0, px(l->unit_bottom, G.rt_h), G.rt_w, G.rt_h } }, { { 0 } },
+               { { W / 2, l->bar_bottom * H }, { left * W / 2, high * H }, { left * W, high * H + 5 }, { l->map_left * W, l->map_top * H }, { W / 2, l->unit_bottom * H }, { W / 2, H / 2 } } };
+    ground_parts(b.ground);
+    return b;
+}
+static int inside(const RingVert *v, const RECT *r)
+{
+    return v->x > (float)r->left + 0.01f && v->x < (float)r->right - 0.01f && v->y > (float)r->top + 0.01f && v->y < (float)r->bottom - 0.01f;
+}
+/* a ring around c, cut to the ground: how much is left (0 none, 1 a part, 2 all of it), or -1 when some is over a bar */
+static int ring_left(const Bars *b, const float *c)
+{
+    float sp[SEG + 1][2], u[5] = { 0 }, mid[2] = { c[0], c[1] };
+    RingVert q[SEG * 12], out[SEG * 60];
+    for (int s = 0; s <= SEG; s++) { sp[s][0] = c[0] + 40 * cosf(6.2831853f * s / SEG); sp[s][1] = c[1] + 30 * sinf(6.2831853f * s / SEG); }
+    int n = ring_bands(u, sp, mid, 1, q), m = 0;
+    for (int p = 0; p < 3; p++) m += clip_ring(q, n, &b->ground[p], out + m, SEG * 60 - m);
+    for (int v = 0; v < m * 4; v++) if (inside(&out[v / 4], &b->covered[v % 4])) return -1;
+    if (!m) return 0;
+    return m == n && !memcmp(out, q, (size_t)n * sizeof *q) ? 2 : 1;
+}
+static void rings(DDraw *dd)
+{
+    int some = 1, whole = 1;
+    for (size_t i = 0; i < 2 * sizeof LAYOUTS / sizeof LAYOUTS[0]; i++) {
+        Bars b = bars_of(dd, i / 2, i % 2);
+        for (int k = 0; k < 6; k++) some &= ring_left(&b, b.at[k]) > 0;
+        whole &= ring_left(&b, b.at[5]) == 2;
+    }
+    CHECK("a ring on the edge of a bar, of the unit panel or of the minimap stops there", some);
+    CHECK("  and one on the open ground is whole", whole);
+    backend_set_mode(dd, 1280, 720);
+}
 static void popups(void)
 {
     CVert v[4];
@@ -254,6 +363,8 @@ int main(void)
     shadows(dd);
     state_blocks(dd);
     panels(dd);
+    unit_panel_state(dd);
+    rings(dd);
     popups();
     without_targets(dd);
     fflush(stdout);

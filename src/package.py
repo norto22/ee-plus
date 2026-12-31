@@ -10,9 +10,12 @@ from your own copy of the game (BUILDING.md has the commands):
   buttons/                                gen_hdicons.py: the sharp button pictures
   rules/dbtechtree.dat                    rules_mod.py
   modes/<FastStart|Nomad|Regicide>/       make_modes.py
+  wiki/                                   gen_wiki.py
+  aoc/screen/..., aoc/art/, aoc/wiki/     the same for The Art of Conquest (make data with EEP_AOC)
 Files of the game itself (its exe, its unchanged data) never go in: the installer patches the player's own."""
 import argparse
 import fnmatch
+import itertools
 import os
 import shutil
 import sys
@@ -26,6 +29,8 @@ HUDS = ('100', '115', '130')
 DB = ('dbuiback.dat', 'dbuicontrols.dat', 'dbuifonts.dat', 'dbuiforms.dat')
 MODES = ('FastStart', 'Nomad', 'Regicide')
 MODE_FILES = ('Common Initial Units.rmv', 'Tourney Common Initial Units.rmv')
+WIKI = ('wiki.txt', 'pictures.dat')
+SAME_PLACE = [f'modes/{m}/{f}' for m in MODES for f in MODE_FILES] + [f'wiki/{f}' for f in WIKI]
 MAIN = 'screen/2560x1440/100'
 CIV = NAMES['EEP_TEX_PREFIX'] + 'civbuilder_back_'
 
@@ -51,6 +56,30 @@ class Package:
                 self.copy(os.path.join(folder, n), f'{dst}/{n}')
 
 
+def menu_tables(p, data, to, mod):
+    """menus and HUD: one set of tables for each size, and the main one in place"""
+    for sc, hud, f in itertools.product(SCREENS, HUDS, DB):
+        p.copy(f'{data}/screen/{sc}/{hud}/Data/db/{f}', f'{to}/{mod}/screen/{sc}/{hud}/{f}')
+    for f in DB:
+        p.copy(f'{data}/{MAIN}/Data/db/{f}', f'{to}/Data/db/{f}')
+
+
+def conquest(p, data, mod):
+    """The Art of Conquest's own menus, HUD, pictures and wiki, in files-aoc: only when make data had your copy of it"""
+    if not os.path.isdir(data):
+        return
+    menu_tables(p, data, 'files-aoc', mod)
+    tex = 'files-aoc/Data/Textures'
+    p.copy_all(f'{data}/{MAIN}/Data/Textures', '*.sst', tex)
+    p.copy_all(f'{data}/screen/3440x1440/100/Data/Textures', NAMES['EEP_TEX_WIDE_PREFIX'] + '*.sst', tex)
+    p.copy_all(f'{data}/art', '*.sst', tex)
+    p.copy_all(f'{data}/art', '*.tga', tex)                  # the HUD's skins, which that game reads as .tga
+    p.copy_all(f'{data}/hd', '*.tga', 'files-aoc-hd/Data/Textures', unless=tex)     # its own sharper textures
+    p.copy(f'{data}/own.txt', 'files-aoc-hd/own.txt')        # Empire Earth's sharper ones of these names are not for it
+    for f in WIKI:
+        p.copy(f'{data}/wiki/{f}', f'files-aoc/{mod}/wiki/{f}')
+
+
 def assemble(build, data, out):
     if os.path.isdir(out) and os.listdir(out):
         raise SystemExit(f'package.py: {out} is not empty: a package starts from nothing')
@@ -74,13 +103,8 @@ def assemble(build, data, out):
         with open(path, 'wb') as f:
             f.write(text)
 
-    # menus and HUD: one set of tables for each size; the pictures are shared (ultrawide has its own backgrounds)
-    for sc in SCREENS:
-        for hud in HUDS:
-            for f in DB:
-                p.copy(f'{data}/screen/{sc}/{hud}/Data/db/{f}', f'{mod}/screen/{sc}/{hud}/{f}')
-    for f in DB:
-        p.copy(f'{data}/{MAIN}/Data/db/{f}', f'files/Data/db/{f}')
+    # menus and HUD; the pictures are shared (ultrawide has its own backgrounds)
+    menu_tables(p, data, 'files', NAMES['EEP_DIR'])
     p.copy_all(f'{data}/{MAIN}/Data/Textures', '*.sst', 'files/Data/Textures')
     p.copy_all(f'{data}/screen/3440x1440/100/Data/Textures', NAMES['EEP_TEX_WIDE_PREFIX'] + '*.sst', 'files/Data/Textures')
     p.copy_all(f'{data}/art', '*.sst', 'files/Data/Textures')
@@ -88,11 +112,10 @@ def assemble(build, data, out):
 
     p.copy_all(f'{data}/hd', '*.sst', 'files-hd/Data/Textures', unless='files/Data/Textures')
     p.copy_all(f'{data}/buttons', '*' + NAMES['EEP_HD_EXT'], f'{mod}/hd')
-    for d in (f'{mod}/rules', 'files/Data/db'):              # the launcher's Engineer switch copies one over the other
-        p.copy(f'{data}/rules/dbtechtree.dat', f'{d}/dbtechtree.dat')
-    for m in MODES:
-        for f in MODE_FILES:
-            p.copy(f'{data}/modes/{m}/{f}', f'{mod}/modes/{m}/{f}')
+    conquest(p, f'{data}/aoc', NAMES['EEP_DIR'])
+    p.copy(f'{data}/rules/dbtechtree.dat', f'{mod}/rules/dbtechtree.dat')    # to know an earlier version's copy in Data/db
+    for f in SAME_PLACE:
+        p.copy(f'{data}/{f}', f'{mod}/{f}')
     if p.missing:
         raise SystemExit('package.py: missing:\n  ' + '\n  '.join(p.missing))
 

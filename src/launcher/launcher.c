@@ -54,7 +54,7 @@
 enum { IDI_APP = 1 };
 
 /* ------------------------------------------------------------------ settings rows */
-enum { R_SCREEN, R_HUD, R_FPS, R_VSYNC, R_COUNTER, R_RENDERER, R_START, R_DISPLAY, R_PRESET, R_AA, R_SHADOWS, R_AO, R_WORLD, R_WATER, R_WEATHER, R_ENGINEER, NROWS };
+enum { R_SCREEN, R_HUD, R_FPS, R_VSYNC, R_COUNTER, R_RENDERER, R_START, R_DISPLAY, R_PRESET, R_AA, R_SHADOWS, R_AO, R_WORLD, R_WATER, R_WEATHER, R_LIMITS, NROWS };
 typedef struct {
     const wchar_t *label, *hint;
     int n;
@@ -96,9 +96,8 @@ static Row rows[NROWS] = {
       2, { L"Classic", L"Enhanced" }, 1, 1, 0, 1, 5 },
     { L"Weather", L"Auto: snow on winter maps and a rain shower now and then on grass maps. Snow or Rain: always, on every map.",
       4, { L"Off", L"Auto", L"Snow", L"Rain" }, 1, 1, 0, 1, 6 },
-    { L"Engineer unit (World War I and later)", L"The German campaign's Engineer, trained at the Barracks from World War I: it builds "
-      L"Barbed Wire and Pillboxes. Changes the rules: in multiplayer, all players need the same setting.",
-      2, { L"Off", L"On" }, 1, 1, 0, 1, 7 },
+    { L"Larger limits", L"2000 units instead of 1200 and 10 citizens on a resource instead of 6. Online you only play with "
+      L"others who have it on.", 2, { L"Off", L"On" }, 0, 0, 0, 1, 7 },
 };
 static const int fps_vals[6] = { 60, 120, 144, 165, 240, 0 };
 static const int hud_vals[3] = { 100, 115, 130 };
@@ -125,7 +124,7 @@ static Chip chips[NCHIP] = {
 static int game_is_neoee(void);
 /* 3.9.9: one launcher for every copy of the game: Empire Earth (GOG / Gold), its The Art of Conquest, and NeoEE's two */
 /* 3.11: Steam's copies have their own place beside the GOG and CD ones */
-enum { K_EE, K_STEAM, K_AOC, K_STEAMAOC, K_NEO, K_NEOAOC, NK };
+enum { K_EE, K_STEAM, K_AOC, K_STEAMAOC, K_NEO, K_NEOAOC, K_ONE, NK };
 static int g_aoc;                /* this folder is The Art of Conquest (EE-AOC.exe): the renderer's settings only */
 static int g_kind;               /* this copy */
 static int row_hidden(int r);
@@ -135,7 +134,6 @@ static void hk_check(void);
 static void copies_hint(int k, wchar_t *h, int n);
 static const wchar_t *gkey(void);
 static void neoee_ui_rules(void);
-/* 3.5: the Engineer rules (EEPlus\rules\dbtechtree.dat, active as Data\db\dbtechtree.dat) */
 static int same_file(const wchar_t *a, const wchar_t *b)
 {
     FILE *fa = _wfopen(a, L"rb"), *fb = _wfopen(b, L"rb");
@@ -152,6 +150,7 @@ static int same_file(const wchar_t *a, const wchar_t *b)
 }
 static int g_keep_fps = -1;     /* a limit from the ini that is not one of the buttons */
 static int g_keep_weather;      /* "snow" / "rain" forced in the ini */
+static wchar_t g_limits_off[80];  /* 3.13.0: why larger limits had no effect in the last game, or "" */
 static int g_renderer_other;    /* one of the game's own renderers is set: leave it */
 static int g_renderer_safe;     /* ... and it is the one Safe Renderer.bat sets, so the player chose it */
 static int g_from_game;         /* opened by the game itself (--from-game): Play = let it go on */
@@ -169,7 +168,7 @@ static HDC g_fdc;
 static HBITMAP g_fbm;
 static DWORD *g_px;             /* frame pixels */
 static DWORD *g_bg;             /* the stone behind everything, at frame size */
-static HFONT f_title, f_sub, f_label, f_pill, f_pillb, f_hint, f_hint2, f_btn, f_small, f_mark;
+static HFONT f_title, f_sub, f_label, f_pill, f_pillb, f_hint, f_hint2, f_btn, f_small, f_mark, f_tight;
 static int g_preset_base = -1;  /* the last preset chosen: shown as "High, changed" after a single setting is changed */
 static const wchar_t *preset_names[4] = { L"Low", L"Medium", L"High", L"Ultra" };
 static int g_hover_row = -1, g_hover_opt = -1, g_hover_btn = 0;   /* buttons: 1 play, 2 exit, 3 close, 4 settings file */
@@ -183,6 +182,7 @@ static int g_update_click(void);        /* 3.9: a newer version can be fetched (
 static int g_hk_there;                  /* 3.11: the game's button list can be read (else no Hotkeys link) */
 static int g_page;                      /* 3.9.3: 1 = the hotkeys page (hotkeys.inc) */
 static void hk_paint(void);
+static void up_paint(void);
 
 /* ------------------------------------------------------------------ small helpers */
 /* text into a buffer of n characters: cut off when it does not fit, and always ended (_snwprintf leaves the end out) */
@@ -365,11 +365,19 @@ static void text(HFONT f, DWORD c, float x, float y, float w, float h, UINT fmt,
     SetBkMode(g_fdc, TRANSPARENT);
     DrawTextW(g_fdc, s, -1, &r, fmt | DT_NOPREFIX);
 }
+/* how wide a line is, in layout units: the fonts are not the same on every Windows */
+static float text_width(HFONT f, const wchar_t *s)
+{
+    SIZE z = { 0, 0 };
+    SelectObject(g_fdc, f);
+    GetTextExtentPoint32W(g_fdc, s, (int)wcslen(s), &z);
+    return z.cx / (float)(g_scale * SS);
+}
 static void make_fonts(void)
 {
     static const struct { HFONT *f; float size; int bold, title; } all[] = {
         { &f_title, 54, 1, 1 }, { &f_sub, 21, 1, 1 }, { &f_label, 14.5f, 0, 0 }, { &f_pill, 14, 0, 0 }, { &f_pillb, 14, 1, 0 }, { &f_hint, 14, 0, 0 },
-        { &f_hint2, 12.5f, 0, 0 }, { &f_btn, 21, 1, 0 }, { &f_small, 13, 0, 0 }, { &f_mark, 15, 0, 0 } };
+        { &f_hint2, 12.5f, 0, 0 }, { &f_btn, 21, 1, 0 }, { &f_small, 13, 0, 0 }, { &f_mark, 15, 0, 0 }, { &f_tight, 12, 1, 0 } };
     for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
         if (*all[i].f) DeleteObject(*all[i].f);
         *all[i].f = look_font((float)L2F(all[i].size), all[i].bold, all[i].title);
@@ -389,7 +397,9 @@ static void stone_button(HFONT f, Place p, int state, const wchar_t *s)
 {
     Look l = frame();
     DWORD ink = look_button(&l, p, state);
-    text(state == LOOK_ON ? f_pillb : f, ink, p.x, p.y, p.w, p.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, s);
+    if (state == LOOK_ON) f = f_pillb;
+    if (text_width(f, s) > p.w - 10) f = state == LOOK_ON ? f_tight : f_hint2;                          /* it keeps clear of the edges */
+    text(f, ink, p.x, p.y, p.w, p.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE, s);
 }
 static void oval_button(HFONT f, Place p, int hover, const wchar_t *s)
 {
@@ -417,7 +427,7 @@ static float strip(int i, int n, float gap, float *w)
 static int btn_there(int b)
 {
     switch (b) {
-    case 6: return g_repair && g_update_click();
+    case 6: return !g_from_game;                               /* check for updates */
     case 8: return g_repair || g_update_click();
     case 9: return !g_aoc && g_hk_there;
     default: return 1;
@@ -432,7 +442,7 @@ static void btn_rect(int b, float *x, float *y, float *w, float *h)
         { LW - 48, 14, 30, 30 },                                         /* 3: the cross */
         { 28, LH - 46, 150, 22 },                                        /* 4: the settings file */
         { 190, LH - 46, 120, 22 },                                       /* 5: restore defaults */
-        { 322, LH - 46, 210, 22 },                                       /* 6: the update, while button 8 is for a repair (3.11) */
+        { 322, LH - 46, 210, 22 },                                       /* 6: check for updates, or the one found */
         { LW - 60 - 148, 14, 148, 30 },                                  /* 7: report a problem (3.6) */
         { 28, LH - 74, 520, 22 },                                        /* 8: the status line, when a repair is needed (3.7) */
         { LW - 60 - 148 - 8 - 84, 14, 84, 30 },                                            /* 9: hotkeys (3.9.3) */
@@ -486,6 +496,38 @@ static void detect_preset(void)
 }
 
 /* ------------------------------------------------------------------ paint */
+/* 3.13.0: the renderer leaves one line in this file while the switch is on and has no effect */
+static void limits_load(void)
+{
+    wchar_t p[MAX_PATH];
+    char line[80] = "";
+    path(p, EEP_W(EEP_DIR) L"\\limits_off.txt");
+    rows[R_LIMITS].sel = ini_int(L"Rules", L"LargerLimits", 0) ? 1 : 0;
+    FILE *f = _wfopen(p, L"rb");
+    g_limits_off[0] = 0;
+    if (!f) return;
+    if (fgets(line, sizeof line, f)) line[strcspn(line, "\r\n")] = 0;
+    fclose(f);
+    if (!MultiByteToWideChar(CP_UTF8, 0, line, -1, g_limits_off, 80)) g_limits_off[0] = 0;
+}
+/* before 3.13.0 the launcher's Engineer switch put its rules file in the game's data. The Engineer is chosen for each
+   match now: that file goes, and another mod's that was there before it comes back */
+static void old_rules_out(void)
+{
+    wchar_t rules[MAX_PATH], act[MAX_PATH], before[MAX_PATH];
+    path(rules, EEP_W(EEP_DIR) L"\\rules\\dbtechtree.dat");
+    path(act, L"Data\\db\\dbtechtree.dat");
+    path(before, EEP_W(EEP_BACKUP_DIR) L"\\files\\Data\\db\\dbtechtree.dat");
+    if (!exists(act) || !same_file(rules, act)) return;
+    if (!exists(before) || same_file(rules, before) || !CopyFileW(before, act, FALSE)) DeleteFileW(act);
+}
+static void limits_save(void) { ini_seti(L"Rules", L"LargerLimits", rows[R_LIMITS].sel == 1); }
+static int limits_had_no_effect(void) { return rows[R_LIMITS].sel == 1 && g_limits_off[0]; }
+static void row_help(int r, wchar_t *help, size_t n)
+{
+    if (r == R_LIMITS && limits_had_no_effect()) wfmt(help, n, L"%s No effect in the last game: %s.", rows[r].hint, g_limits_off);
+    else wfmt(help, n, L"%s", rows[r].hint);
+}
 static void row_label(int r, wchar_t *lab, int n)
 {
     const Row *R = &rows[r];
@@ -493,6 +535,7 @@ static void row_label(int r, wchar_t *lab, int n)
     else if (R->sel < 0 && r == R_PRESET) wfmt(lab, n, L"%s: your own", R->label);
     else if (R->sel < 0 && r == R_FPS && g_keep_fps > 0) wfmt(lab, n, L"%s: %d (from the settings file)", R->label, g_keep_fps);
     else if (R->sel < 0 && r == R_SCREEN) wfmt(lab, n, L"%s: %d \x00d7 %d (chosen in the game)", R->label, g_scr_w, g_scr_h);
+    else if (r == R_LIMITS && limits_had_no_effect()) wfmt(lab, n, L"%s: no effect in the last game", R->label);
     else wfmt(lab, n, L"%s", R->label);
 }
 static int option_state(int r, int i)
@@ -520,6 +563,46 @@ static void paint_row(int r)
         if (monitors_own(r, i)) look_fill(&l, (Place){ p.x + p.w / 2 - 10, p.y + p.h - 6, 20, 2 }, LOOK_RED, 0);
     }
 }
+static void update_hint(wchar_t *help, size_t n)
+{
+    wfmt(help, n, L"%s", g_update_click() ?
+         L"A newer " EEP_W(EEP_NAME) L" is on GitHub. A click shows what is new; from there its Setup updates every copy of the game "
+         L"and keeps your settings." :
+         L"Asks GitHub whether a newer " EEP_W(EEP_NAME) L" is out. Nothing else is sent.");
+}
+static void paint_footer(void)
+{
+    float x, y, w, h;
+    wchar_t info[160];
+    wfmt(info, 160, L"Monitor %d \x00d7 %d   \x00b7   %d Hz", g_mon_w, g_mon_h, g_refresh);
+    text(f_small, g_hover_btn == 8 ? 0xffffff : (g_repair || g_last_bad || g_update_click()) ? LOOK_TITLE : LOOK_SOFT, 28, LH - 72, 520, 20,
+         DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, g_status[0] ? g_status : info);
+    btn_rect(4, &x, &y, &w, &h);
+    link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 4, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE, L"Open the settings file");
+    btn_rect(5, &x, &y, &w, &h);
+    link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 5, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE, g_restore ? L"Defaults restored" : L"Restore defaults");
+    btn_rect(6, &x, &y, &w, &h);
+    if (w > 0) link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 6, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
+                         g_update_click() ? L"A newer " EEP_W(EEP_NAME) L" is out: update" : L"Check for updates");
+    btn_rect(2, &x, &y, &w, &h);
+    oval_button(f_btn, (Place){ x, y, w, h }, g_hover_btn == 2, L"Exit");
+    btn_rect(1, &x, &y, &w, &h);
+    oval_button(f_btn, (Place){ x, y, w, h }, g_hover_btn == 1, L"Play");
+}
+static void paint_page(void)                  /* a page over the settings */
+{
+    if (g_page == 1) hk_paint();              /* 3.9.3: the hotkeys */
+    if (g_page == 2) up_paint();              /* 3.13.0: the update */
+}
+static void aoc_note(void)   /* The Art of Conquest without EE+'s menus (an older install): it stands where the two sizes would be */
+{
+    int one = g_kind == K_ONE;
+    text(f_pillb, LOOK_TITLE, COLX(0), ROWY(0) - 2, COLW, 22, DT_LEFT | DT_SINGLELINE, one ? L"The one game: all eight campaigns" : L"The Art of Conquest");
+    text(f_hint2, LOOK_SOFT, COLX(0), ROWY(0) + 22, COLW, 80, DT_LEFT | DT_WORDBREAK, one ?
+         L"Empire Earth's campaigns are in the game under Campaigns. Its screen size is set in the game's own options." :
+         EEP_W(EEP_NAME) L" gives The Art of Conquest the new graphics: the settings here are for its own copy. "
+         L"Its screen size is set in the game's own options.");
+}
 static void paint(HDC wdc)
 {
     memcpy(g_px, g_bg, (size_t)g_fw * g_fh * 4);
@@ -527,7 +610,8 @@ static void paint(HDC wdc)
     float x, y, w, h;
     /* header */
     text(f_title, LOOK_INK, 28, 12, 420, 70, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"Empire Earth");
-    text(f_mark, LOOK_INK, 372, 46, 300, 24, DT_LEFT | DT_SINGLELINE, EEP_W(EEP_NAME) L" " VERSION);
+    x = fmaxf(372, 28 + text_width(f_title, L"Empire Earth") + 18);
+    text(f_mark, LOOK_INK, x, 46, 300, 24, DT_LEFT | DT_SINGLELINE, EEP_W(EEP_NAME) L" " VERSION);
     btn_rect(9, &x, &y, &w, &h);                     /* 3.9.3 */
     if (w > 0) stone_button(f_pill, (Place){ x, y, w, h }, g_hover_btn == 9 ? LOOK_HOVER : LOOK_NORMAL, L"Hotkeys");
     btn_rect(7, &x, &y, &w, &h);                     /* 3.6 */
@@ -541,12 +625,7 @@ static void paint(HDC wdc)
         text(f_sub, LOOK_TITLE, COLX(c), 132 + TOPB, COLW, 28, DT_LEFT | DT_SINGLELINE | DT_VCENTER, heads[c]);
     }
     copies_paint();                                                       /* 3.9.9 */
-    if (g_aoc) {   /* The Art of Conquest: no EE+ menus or HUD there, so no screen or HUD size */
-        text(f_pillb, LOOK_TITLE, COLX(0), ROWY(0) - 2, COLW, 22, DT_LEFT | DT_SINGLELINE, L"The Art of Conquest");
-        text(f_hint2, LOOK_SOFT, COLX(0), ROWY(0) + 22, COLW, 80, DT_LEFT | DT_WORDBREAK,
-             EEP_W(EEP_NAME) L" gives The Art of Conquest the new graphics: the settings here are for its own copy. "
-             L"Its screen size is set in the game's own options.");
-    }
+    if (row_hidden(R_SCREEN)) aoc_note();
     for (int r = 0; r < NROWS; r++) if (!row_hidden(r)) paint_row(r);
     /* 3.3: the living world */
     look_sunk(&l, (Place){ 28, 742 + TOPB, LW - 56, 86 }, LOOK_SUNK, 14);
@@ -570,16 +649,11 @@ static void paint(HDC wdc)
         else if (r == R_START && g_aoc)
             wfmt(help, 512, L"On: starting \"EE-AOC.exe\" directly (GOG Galaxy, the game's own shortcut) opens this "
                        L"launcher first. Off: the game starts with the last settings.");
-        else if (r == R_ENGINEER && game_is_neoee())
-            wfmt(help, 512, L"The German campaign's Engineer, trained at the Barracks from World War I: it builds Barbed Wire and "
-                       L"Pillboxes. Changes the rules: online, every player needs the same setting - keep it Off to play with "
-                       L"NeoEE players who don't have " EEP_W(EEP_NAME) L".");
-        else if (r >= 0) wfmt(help, 512, L"%s", rows[r].hint);
+        else if (r >= 0) row_help(r, help, 512);
         else if (g_hover_btn >= 20) copies_hint(g_hover_btn - 20, help, 512);
         else if (g_hover_btn >= 10) wfmt(help, 512, L"%s  %s", chips[g_hover_btn - 10].hint,
                                                chips[g_hover_btn - 10].on ? L"(On: click to turn off.)" : L"(Off: click to turn on.)");
-        else if (g_hover_btn == 6 || (g_hover_btn == 8 && !g_repair)) wfmt(help, 512, L"A newer " EEP_W(EEP_NAME) L" is on GitHub. A click downloads its Setup and "
-                                         L"starts it: it updates every copy of the game, keeps your settings and opens the launcher again.");
+        else if (g_hover_btn == 6 || (g_hover_btn == 8 && !g_repair)) update_hint(help, 512);
         else if (g_hover_btn == 8) wfmt(help, 512, L"Something changed " EEP_W(EEP_NAME) L"'s files (NeoEE's updater does that). A click "
                                          L"repairs the game's exe, the renderer, the menus and HUD. Windows may ask for permission once.");
         else if (g_hover_btn == 9) wfmt(help, 512, L"Change the letters of the unit commands: Stop, Attack Ground, Patrol, "
@@ -602,24 +676,8 @@ static void paint(HDC wdc)
         }
         text(hf, LOOK_LIGHT, x, y, w - 8, 68, DT_LEFT | DT_WORDBREAK, help);
     }
-    /* footer */
-    {
-        wchar_t info[160];
-        wfmt(info, 160, L"Monitor %d \x00d7 %d   \x00b7   %d Hz", g_mon_w, g_mon_h, g_refresh);
-        text(f_small, g_hover_btn == 8 ? 0xffffff : (g_repair || g_last_bad || g_update_click()) ? LOOK_TITLE : LOOK_SOFT, 28, LH - 72, 520, 20,
-             DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, g_status[0] ? g_status : info);
-        btn_rect(4, &x, &y, &w, &h);
-        link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 4, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE, L"Open the settings file");
-        btn_rect(5, &x, &y, &w, &h);
-        link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 5, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE, g_restore ? L"Defaults restored" : L"Restore defaults");
-        btn_rect(6, &x, &y, &w, &h);
-        if (w > 0) link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 6, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, L"A newer " EEP_W(EEP_NAME) L" is out: update");
-        btn_rect(2, &x, &y, &w, &h);
-        oval_button(f_btn, (Place){ x, y, w, h }, g_hover_btn == 2, L"Exit");
-        btn_rect(1, &x, &y, &w, &h);
-        oval_button(f_btn, (Place){ x, y, w, h }, g_hover_btn == 1, L"Play");
-    }
-    if (g_page) hk_paint();                    /* 3.9.3: the hotkeys page over the settings */
+    paint_footer();
+    paint_page();
     GdiFlush();
     SetStretchBltMode(wdc, HALFTONE);
     SetBrushOrgEx(wdc, 0, 0, NULL);
@@ -704,9 +762,9 @@ static int reg_dword(HKEY k, const wchar_t *name)
     return !RegQueryValueExW(k, name, NULL, &t, (BYTE *)&v, &n) && t == REG_DWORD ? (int)v : 0;
 }
 static void reg_set_dword(HKEY k, const wchar_t *name, DWORD v) { RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE *)&v, sizeof v); }
-static void reg_set_str(HKEY k, const wchar_t *name, const wchar_t *v)
+static int reg_set_str(HKEY k, const wchar_t *name, const wchar_t *v)       /* 1: it was written */
 {
-    RegSetValueExW(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
+    return !RegSetValueExW(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
 }
 static int twin_settings(void);
 
@@ -787,14 +845,8 @@ static void read_state(void)
     if (!_wcsicmp(b, L"snow")) rows[R_WEATHER].sel = world ? 2 : 0;
     else if (!_wcsicmp(b, L"rain")) rows[R_WEATHER].sel = world ? 3 : 0;
     else rows[R_WEATHER].sel = world && _wcsicmp(b, L"off") && wcscmp(b, L"0") ? 1 : 0;
-    {
-        wchar_t rules[MAX_PATH], act[MAX_PATH];
-        path(rules, EEP_W(EEP_DIR) L"\\rules\\dbtechtree.dat");
-        path(act, L"Data\\db\\dbtechtree.dat");
-        if (!exists(rules)) { rows[R_ENGINEER].sel = 0; rows[R_ENGINEER].disabled_mask = 2; }
-        else rows[R_ENGINEER].sel = exists(act) && same_file(rules, act) ? 1 : 0;
-        rows[R_ENGINEER].initial = rows[R_ENGINEER].sel;
-    }
+    old_rules_out();
+    limits_load();
     for (int k = 0; k < NCHIP; k++) chips[k].on = world && ini_float(L"World", chips[k].key, 1.0f) > 0.001f;
     detect_preset();
     {   /* the preset chosen last time (shown as "High, changed" when one setting differs) */
@@ -946,7 +998,7 @@ static int save_state(void)
     if (rows[R_PRESET].sel >= 0) g_preset_base = rows[R_PRESET].sel;
     ini_set(L"Launcher", L"Preset", g_preset_base >= 0 ? preset_names[g_preset_base] : L"custom");
     /* screen size (3.1): the game's resolution, and the interface data made for it */
-    int scr = row_hidden(R_SCREEN) ? -1 : rows[R_SCREEN].sel;     /* The Art of Conquest: its own options set the size */
+    int scr = row_hidden(R_SCREEN) ? -1 : rows[R_SCREEN].sel;     /* without its menus: the game's own options set the size */
     if (scr >= 0) {
         HKEY k;
         if (!RegCreateKeyExW(HKEY_CURRENT_USER, gkey(), 0, NULL, 0, KEY_WRITE, NULL, &k, NULL)) {
@@ -1015,15 +1067,7 @@ static int save_state(void)
         if (ps == 0) ini_seti(L"Textures", L"Anisotropy", 4);
         else if (ps >= 1) ini_seti(L"Textures", L"Anisotropy", ps == 1 ? 8 : 16);
     }
-    {   /* 3.5: the Engineer rules */
-        wchar_t rules[MAX_PATH], act[MAX_PATH];
-        path(rules, EEP_W(EEP_DIR) L"\\rules\\dbtechtree.dat");
-        path(act, L"Data\\db\\dbtechtree.dat");
-        if (exists(rules)) {
-            if (rows[R_ENGINEER].sel == 1) { if (!exists(act) || !same_file(rules, act)) CopyFileW(rules, act, FALSE); }
-            else if (exists(act) && same_file(rules, act)) DeleteFileW(act);
-        }
-    }
+    limits_save();
     /* renderer */
     if (rows[R_RENDERER].sel >= 0) {
         int classic = rows[R_RENDERER].sel == 1;
@@ -1047,42 +1091,56 @@ static int save_state(void)
 /* ------------------------------------------------------------------ 3.4: NeoEE */
 /* 3.5: NeoEE is its own copy of the game (its Setup installs Empire Earth again, in "Neo Empire Earth").
    Its Empire Earth.exe is the same game with the code at the same addresses; it keeps its settings
-   under Software\Neo\Empire Earth (the text at 0x8a9da0) and brings its own changes to the menus'
-   files. g_game_neo: the game in this folder is NeoEE's. */
+   under Software\Neo\Empire Earth and brings its own changes to the menus' files. g_game_neo: the game in this folder is NeoEE's. */
 #include "neoee_ui.h"
 static int g_game_neo = -1;
+/* Each edition's program names the key its settings are under (NeoEE's; Steam's The Art of Conquest has Mad Doc's), so
+   it is read out of the program file, never guessed from the folder. Steam's The Art of Conquest also names Empire
+   Earth's key, to find Empire Earth: its own comes first. */
+static const wchar_t *key_in(const wchar_t *exe, int aoc)
+{
+    static const char *const ee[] = { "Software\\Neo\\Empire Earth", "Software\\SSSI\\Empire Earth", NULL };
+    static const char *const add_on[] = { "Software\\Neo\\Art of Conquest", "Software\\Mad Doc Software\\EE-AOC",
+                                          "Software\\SSSI\\Art of Conquest", NULL };
+    static wchar_t found[64];
+    const char *const *known = aoc ? add_on : ee;
+    FILE *f = _wfopen(exe, L"rb");
+    if (!f) return NULL;
+    long n = !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
+    char *b = n > 0 && n < (32 << 20) && !fseek(f, 0, SEEK_SET) ? malloc((size_t)n) : NULL;
+    if (b && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
+    fclose(f);
+    int got = 0;
+    for (; b && *known && !got; known++) {
+        size_t l = strlen(*known) + 1;                     /* with its end: not the start of a longer key */
+        for (const char *p = b; (size_t)(b + n - p) >= l && (p = memchr(p, 'S', (size_t)(b + n - p) - l + 1)) != NULL; p++)
+            if (!memcmp(p, *known, l)) { widen(CP_ACP, *known, found, 64); got = 1; break; }
+    }
+    free(b);
+    return got ? found : NULL;
+}
 static int game_is_neoee(void)
 {
-    if (g_game_neo >= 0) return g_game_neo;
-    g_game_neo = 0;
-    wchar_t p[MAX_PATH];
-    path(p, L"Empire Earth.exe");
-    HANDLE f = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return 0;
-    BYTE hdr[4096];
-    DWORD got = 0;
-    if (ReadFile(f, hdr, sizeof hdr, &got, NULL) && got == sizeof hdr && hdr[0] == 'M' && hdr[1] == 'Z') {
-        DWORD pe = *(DWORD *)(hdr + 0x3c);
-        if (pe < sizeof hdr - 0x200 && !memcmp(hdr + pe, "PE\0\0", 4)) {
-            IMAGE_FILE_HEADER *fh = (IMAGE_FILE_HEADER *)(hdr + pe + 4);
-            IMAGE_SECTION_HEADER *sec = (IMAGE_SECTION_HEADER *)(hdr + pe + 24 + fh->SizeOfOptionalHeader);
-            DWORD rva = 0x8a9da0 - 0x400000;
-            for (int i = 0; i < fh->NumberOfSections && (BYTE *)(sec + i + 1) <= hdr + sizeof hdr; i++)
-                if (rva >= sec[i].VirtualAddress && rva + 32 <= sec[i].VirtualAddress + sec[i].SizeOfRawData) {
-                    char t[32] = "";
-                    SetFilePointer(f, (LONG)(sec[i].PointerToRawData + rva - sec[i].VirtualAddress), NULL, FILE_BEGIN);
-                    if (ReadFile(f, t, 31, &got, NULL) && !strcmp(t, "Software\\Neo\\Empire Earth")) g_game_neo = 1;
-                    break;
-                }
-        }
+    if (g_game_neo < 0) {
+        wchar_t exe[MAX_PATH];
+        path(exe, L"Empire Earth.exe");
+        const wchar_t *found = key_in(exe, 0);
+        g_game_neo = found && wcsstr(found, L"\\Neo\\") != NULL;
     }
-    CloseHandle(f);
     return g_game_neo;
 }
-static const wchar_t *gkey(void)
+/* the name EE+ used until 3.12.0, and still does for a program that names no known one */
+static const wchar_t *usual_key(void)
 {
     if (g_aoc) return g_kind == K_NEOAOC ? L"Software\\Neo\\Art of Conquest" : L"Software\\SSSI\\Art of Conquest";
     return game_is_neoee() ? L"Software\\Neo\\Empire Earth" : L"Software\\SSSI\\Empire Earth";
+}
+static const wchar_t *gkey(void)
+{
+    wchar_t exe[MAX_PATH];
+    path(exe, g_aoc ? L"EE-AOC.exe" : L"Empire Earth.exe");
+    const wchar_t *found = key_in(exe, g_aoc);
+    return found ? found : usual_key();
 }
 /* NeoEE's rules for the diplomacy window (no tributes, no custom chat targets) on EE+'s menu file */
 static void neoee_ui_rules(void)
@@ -1109,269 +1167,7 @@ static void neoee_ui_rules(void)
 }
 
 
-/* ------------------------------------------------------------------ 3.9.9: the game picker */
-/* Every copy has its own launcher next to its game (Setup and eeplus_aoc.ps1 put it there) and its own settings.
-   Each launcher writes its folder to HKCU\Software\EE Plus\Copies (one value for each kind_key); the picker reads
-   them, with the copies Setup registered in Windows' Apps list and the folders next to them (The Art of Conquest
-   sits beside Empire Earth). Picking another copy saves these settings and opens that copy's launcher in the
-   same place; HKCU\Software\EE Plus "Last" is the copy picked last, which the shortcut opens next time. */
-#define COPIES_KEY EEP_W(EEP_REG_KEY)
-#define LAUNCHER_EXE EEP_W(EEP_LAUNCHER_EXE)
-static const wchar_t *const kind_key[NK] = { L"EE", L"Steam", L"AoC", L"SteamAoC", L"NeoEE", L"NeoAoC" };
-static const wchar_t *const kind_name[NK] = { L"Empire Earth", L"Empire Earth", L"The Art of Conquest", L"The Art of Conquest", L"Empire Earth", L"The Art of Conquest" };
-static const wchar_t *const kind_src[NK] = { EEP_W(EEP_EDITION_GOG), EEP_W(EEP_EDITION_STEAM), EEP_W(EEP_EDITION_GOG), EEP_W(EEP_EDITION_STEAM), L"NeoEE \x00b7 online", L"NeoEE" };
-static int is_aoc(int k) { return k == K_AOC || k == K_STEAMAOC || k == K_NEOAOC; }
-static wchar_t g_cp[NK][MAX_PATH];  /* the folder of each copy found, or "" */
-static int g_cp_ours[NK];             /* its launcher is there (EE+ installed) */
-static int row_hidden(int r) { return g_aoc && (r == R_SCREEN || r == R_HUD || r == R_ENGINEER); }
-static void reg_str(HKEY root, const wchar_t *key, const wchar_t *name, wchar_t *out, DWORD n, REGSAM extra)
-{
-    HKEY k;
-    out[0] = 0;
-    if (RegOpenKeyExW(root, key, 0, KEY_READ | extra, &k)) return;
-    DWORD t = 0, sz = (n - 1) * sizeof(wchar_t);
-    if (RegQueryValueExW(k, name, NULL, &t, (BYTE *)out, &sz) || (t != REG_SZ && t != REG_EXPAND_SZ)) out[0] = 0;
-    else out[sz / sizeof(wchar_t) < n ? sz / sizeof(wchar_t) : n - 1] = 0;
-    RegCloseKey(k);
-}
-/* Setup, its scripts and the launcher tell the copies apart in the same way: neoee.dll in the folder is NeoEE's, a
-   folder below one named steamapps is Steam's, any other is GOG's or from a CD */
-static int in_steam(const wchar_t *d)
-{
-    wchar_t t[MAX_PATH + 1];
-    wfmt(t, MAX_PATH + 1, L"%s\\", d);
-    for (wchar_t *c = t; *c; c++) *c = *c == L'/' ? L'\\' : towlower(*c);
-    return wcsstr(t, L"\\steamapps\\") != NULL;
-}
-static int edition(int aoc, int neo, const wchar_t *d)
-{
-    if (neo) return aoc ? K_NEOAOC : K_NEO;
-    if (in_steam(d)) return aoc ? K_STEAMAOC : K_STEAM;
-    return aoc ? K_AOC : K_EE;
-}
-static int folder_kind(const wchar_t *d)
-{
-    wchar_t p[MAX_PATH];
-    if (!d || !d[0]) return -1;
-    wfmt(p, MAX_PATH, L"%s\\neoee.dll", d);
-    int neo = exists(p);
-    wfmt(p, MAX_PATH, L"%s\\Empire Earth.exe", d);
-    if (exists(p)) return edition(0, neo, d);
-    wfmt(p, MAX_PATH, L"%s\\EE-AOC.exe", d);
-    return exists(p) ? edition(1, neo, d) : -1;
-}
-/* the cards of the picker: the copies found, and one for each game that was not. The place of copy k among the n
-   cards, or -1 */
-static int copies_slot(int k, int *n)
-{
-    int at = -1;
-    *n = 0;
-    for (int i = 0; i < NK; i++) {
-        if (!g_cp[i][0] && ((i == K_EE && g_cp[K_STEAM][0]) || (i == K_AOC && g_cp[K_STEAMAOC][0]) || i == K_STEAM || i == K_STEAMAOC)) continue;
-        if (i == k) at = *n;
-        ++*n;
-    }
-    return at;
-}
-/* Steam's and the GOG or CD copy keep their settings under the same registry key (the game's own). "Settings" is the
-   copy that wrote them last: 1 when that was the other one, and this copy's size comes from its own screen.txt */
-static int twin_settings(void)
-{
-    wchar_t v[32];
-    if (g_kind != K_EE && g_kind != K_STEAM) return 0;
-    reg_str(HKEY_CURRENT_USER, COPIES_KEY, L"Settings", v, 32, 0);
-    return !_wcsicmp(v, kind_key[g_kind == K_EE ? K_STEAM : K_EE]);
-}
-static void twin_mine(void)
-{
-    HKEY k;
-    if ((g_kind != K_EE && g_kind != K_STEAM) || RegCreateKeyExW(HKEY_CURRENT_USER, COPIES_KEY, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL)) return;
-    reg_set_str(k, L"Settings", kind_key[g_kind]);
-    RegCloseKey(k);
-}
-static void cp_offer(const wchar_t *d)
-{
-    int k = folder_kind(d);
-    if (k < 0 || g_cp[k][0]) return;
-    wcsncpy(g_cp[k], d, MAX_PATH - 1); g_cp[k][MAX_PATH - 1] = 0;
-    size_t n = wcslen(g_cp[k]);
-    while (n > 3 && g_cp[k][n - 1] == L'\\') g_cp[k][--n] = 0;
-}
-static void cp_neighbours(const wchar_t *d)
-{
-    static const wchar_t *const next[3] = { L"Empire Earth - The Art of Conquest", L"The Art of Conquest", L"Empire Earth" };
-    wchar_t up[MAX_PATH], q[MAX_PATH];
-    wcsncpy(up, d, MAX_PATH - 1); up[MAX_PATH - 1] = 0;
-    wchar_t *s = wcsrchr(up, L'\\');
-    if (!s || s == up) return;
-    *s = 0;
-    for (int i = 0; i < 3; i++) { wfmt(q, MAX_PATH, L"%s\\%s", up, next[i]); cp_offer(q); }
-}
-/* the list the launchers keep */
-static void copies_saved(void)
-{
-    wchar_t v[MAX_PATH];
-    HKEY k;
-    for (int i = 0; i < NK; i++) {
-        reg_str(HKEY_CURRENT_USER, COPIES_KEY L"\\Copies", kind_key[i], v, MAX_PATH, 0);
-        cp_offer(v);                             /* (before 3.11 a Steam copy was listed as EE) */
-    }
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, COPIES_KEY L"\\Copies", 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &k, NULL)) return;
-    for (int i = 0; i < NK; i++) {                    /* each under its own name now */
-        if (g_cp[i][0]) { reg_set_str(k, kind_key[i], g_cp[i]); continue; }
-        reg_str(HKEY_CURRENT_USER, COPIES_KEY L"\\Copies", kind_key[i], v, MAX_PATH, 0);
-        if (folder_kind(v) >= 0) RegDeleteValueW(k, kind_key[i]);
-    }
-    RegCloseKey(k);
-}
-/* the copies Setup installed into (Windows Settings > Apps): EEPlus, EEPlusSteam, EEPlusNeoEE, EEPlusAoC, EEPlusAoCSteam, EEPlusAoCNeoEE */
-static void copies_installed(void)
-{
-    static const wchar_t uninstall[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
-    static const wchar_t ours[] = EEP_W(EEP_UNINSTALL_ID);
-    wchar_t v[MAX_PATH], id[64], key[160];
-    HKEY k;
-    LONG e = 0;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, uninstall, 0, KEY_READ | KEY_WOW64_32KEY, &k)) return;
-    for (DWORD i = 0; !e || e == ERROR_MORE_DATA; i++) {
-        DWORD n = 64;
-        e = RegEnumKeyExW(k, i, id, &n, NULL, NULL, NULL, NULL);
-        if (e || _wcsnicmp(id, ours, wcslen(ours))) continue;
-        wfmt(key, 160, L"%s\\%s", uninstall, id);
-        reg_str(HKEY_LOCAL_MACHINE, key, L"InstallLocation", v, MAX_PATH, KEY_WOW64_32KEY);
-        cp_offer(v);
-    }
-    RegCloseKey(k);
-}
-/* NeoEE's usual folders */
-static void copies_neo(void)
-{
-    static const wchar_t *const neo[4] = { L"%ProgramFiles(x86)%\\Neo Empire Earth\\Empire Earth", L"%ProgramFiles%\\Neo Empire Earth\\Empire Earth",
-                                           L"C:\\Neo Empire Earth\\Empire Earth", L"D:\\Neo Empire Earth\\Empire Earth" };
-    wchar_t v[MAX_PATH];
-    for (int i = 0; i < 4 && !g_cp[K_NEO][0]; i++)
-        if (ExpandEnvironmentStringsW(neo[i], v, MAX_PATH) && !wcschr(v, L'%')) cp_offer(v);
-}
-static void copies_scan(void)
-{
-    wchar_t v[MAX_PATH];
-    memset(g_cp, 0, sizeof g_cp);
-    wcsncpy(g_cp[g_kind], g_dir, MAX_PATH - 1);
-    copies_saved();
-    copies_installed();
-    copies_neo();
-    /* The Art of Conquest next to Empire Earth (and the other way round) */
-    for (int i = 0; i < 2 * NK; i++) if (g_cp[i % NK][0]) cp_neighbours(g_cp[i % NK]);
-    for (int i = 0; i < NK; i++) {
-        wfmt(v, MAX_PATH, L"%s\\" LAUNCHER_EXE, g_cp[i]);
-        g_cp_ours[i] = g_cp[i][0] && exists(v);
-    }
-    g_cp_ours[g_kind] = 1;
-}
-static void last_set(int kind)
-{
-    HKEY k;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, COPIES_KEY, 0, NULL, 0, KEY_WRITE, NULL, &k, NULL)) return;
-    RegSetValueExW(k, L"Last", 0, REG_SZ, (const BYTE *)kind_key[kind], (DWORD)((wcslen(kind_key[kind]) + 1) * sizeof(wchar_t)));
-    RegCloseKey(k);
-}
-static int last_get(void)
-{
-    wchar_t v[32];
-    reg_str(HKEY_CURRENT_USER, COPIES_KEY, L"Last", v, 32, 0);
-    for (int i = 0; i < NK; i++) if (!_wcsicmp(v, kind_key[i])) return i;
-    return -1;
-}
-/* start the launcher of copy k (at x, y: where this window is), 1 when it started */
-static int copies_open(int k, int at, int x, int y)
-{
-    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 64];
-    wfmt(exe, MAX_PATH, L"%s\\" LAUNCHER_EXE, g_cp[k]);
-    if (at) wfmt(cmd, MAX_PATH + 64, L"\"%s\" --here --at %d %d", exe, x, y);
-    else wfmt(cmd, MAX_PATH + 64, L"\"%s\" --here", exe);
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    AllowSetForegroundWindow(ASFW_ANY);
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, g_cp[k], &si, &pi)) return 0;
-    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-    return 1;
-}
-static void copies_click(int k)
-{
-    if (k < 0 || k >= NK || k == g_kind || g_from_game) return;
-    if (!g_cp[k][0]) {
-        if (k == K_NEO) ShellExecuteW(g_wnd, L"open", L"https://www.neoee.net/", NULL, NULL, SW_SHOWNORMAL);
-        return;
-    }
-    if (!g_cp_ours[k]) {
-        wfmt(g_status, 256, EEP_W(EEP_NAME) L" is not installed in that copy yet: run " EEP_W(EEP_NAME) L" Setup, it installs into every copy.");
-        InvalidateRect(g_wnd, NULL, FALSE);
-        return;
-    }
-    if (!save_state()) return;                  /* this copy's settings are kept */
-    RECT r;
-    GetWindowRect(g_wnd, &r);
-    if (!copies_open(k, 1, r.left, r.top)) {
-        wfmt(g_status, 256, L"Could not open the launcher of that copy (error %lu).", GetLastError());
-        InvalidateRect(g_wnd, NULL, FALSE);
-        return;
-    }
-    last_set(k);
-    DestroyWindow(g_wnd);
-}
-static const wchar_t *card_status(int k, int ours)
-{
-    if (!g_cp[k][0]) return L"not found";
-    return !ours ? L"no " EEP_W(EEP_NAME) : is_aoc(k) ? L"graphics" : EEP_W(EEP_NAME);
-}
-static void card_paint(int k, int narrow_card)
-{
-    float x, y, w, h;
-    btn_rect(20 + k, &x, &y, &w, &h);
-    int ours = g_cp[k][0] && g_cp_ours[k];
-    const wchar_t *name = kind_name[k], *src = kind_src[k];
-    if (narrow_card && is_aoc(k)) name += 4;                             /* no "The" */
-    if (narrow_card && k == K_NEO) src = L"NeoEE";
-    Look l = frame();
-    DWORD ink = look_button(&l, (Place){ x, y, w, h }, k == g_kind ? LOOK_ON : !g_cp[k][0] ? LOOK_OFF : g_hover_btn == 20 + k && !g_from_game ? LOOK_HOVER : LOOK_NORMAL);
-    text(f_pillb, ink, x + 12, y + 7, w - 20, 20, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, name);
-    text(f_small, ink, x + 12, y + 28, w - 24, 18, DT_LEFT | DT_SINGLELINE, src);
-    text(f_small, ink, x + 12, y + 28, w - 24, 18, DT_RIGHT | DT_SINGLELINE, card_status(k, ours));
-}
-static void copies_paint(void)
-{
-    for (int k = 0; k < NK; k++) {
-        int cards;
-        if (copies_slot(k, &cards) >= 0) card_paint(k, cards > 4);
-    }
-}
-static void copies_hint(int k, wchar_t *h, int n)
-{
-    int aoc = is_aoc(k);
-    if (k == g_kind)
-        wfmt(h, n, L"The copy these settings are for (%s, %s): Play starts it. Click another copy to switch - the "
-                   L"settings of each copy are kept, and the desktop shortcut opens the copy you picked last.", kind_name[k], kind_src[k]);
-    else if (g_from_game)
-        wfmt(h, n, L"The game is waiting for these settings, so the copy can't be changed now. To play another copy, "
-                   L"close this one and open the launcher from the desktop shortcut.");
-    else if (!g_cp[k][0] && k == K_NEO)
-        wfmt(h, n, L"NeoEE (neoee.net) brings back the game's online lobby, so players find each other without typing "
-                   L"an IP address. Click to open its website; install it, then run " EEP_W(EEP_NAME) L" Setup again.");
-    else if (!g_cp[k][0])
-        wfmt(h, n, aoc ? L"The Art of Conquest was not found next to this Empire Earth. If it is somewhere else, run "
-                   EEP_W(EEP_NAME) L" Setup and choose its folder." : L"This copy of Empire Earth was not found on this PC. If it is "
-                   L"installed, run " EEP_W(EEP_NAME) L" Setup and choose its folder.");
-    else if (!g_cp_ours[k])
-        wfmt(h, n, L"Found in %s, without " EEP_W(EEP_NAME) L". Run " EEP_W(EEP_NAME) L" Setup again: it installs into every copy it finds.", g_cp[k]);
-    else if (aoc)
-        wfmt(h, n, L"Switch to The Art of Conquest (%s): it gets the " EEP_W(EEP_NAME) L" graphics (anti-aliasing, shadows, "
-                   L"water, weather, F12). Play then starts EE-AOC.exe. These settings are saved first.", kind_src[k]);
-    else
-        wfmt(h, n, L"Switch to Empire Earth (%s), in %s. Its own settings open here; Play then starts that copy. "
-                   L"These settings are saved first.", kind_src[k], g_cp[k]);
-}
+#include "copies.inc"                      /* 3.9.9 */
 
 /* ------------------------------------------------------------------ 3.4: "Age" instead of "Epoch" */
 /* The game reads all of its text from Language.dll once, at its very start, so the change is made
@@ -1617,14 +1413,36 @@ static DWORD g_game_pid;          /* --from-game <pid>: the waiting game */
 #include "update.inc"                      /* 3.9 */
 #include "archive.inc"                     /* 3.11 */
 #include "hotkeys.inc"                     /* 3.9.3 */
-static int start_game(void);
+#include "update_window.inc"               /* 3.13.0 */
+#include "bigmemory.inc"
+#include "start.inc"
+#include "onegame.inc"                     /* 3.13.0 */
+/* the game, seen through; the one game finds Empire Earth's data only while it runs */
+static int run_copy(void)
+{
+    if (g_kind == K_ONE && !one_set()) {                  /* without them it would start without Empire Earth's campaigns, or not at all */
+        MessageBoxW(g_wnd, L"The one game was not started: Windows did not let the launcher write where Empire Earth's data is.\n\n"
+                    L"Press Play again. If it stays like this, restart the PC.", APP, MB_ICONWARNING);
+        return 0;
+    }
+    int ran = run_game();
+    one_restore();
+    return ran;
+}
+/* did the running game read something before these settings were chosen? Its screen size, the limits,
+   and for the one game where Empire Earth's data is */
+static int row_changed(int r) { return rows[r].sel != rows[r].initial; }
+static int needs_new_start(void)
+{
+    if (rows[R_SCREEN].sel >= 0 && row_changed(R_SCREEN)) return 1;
+    return row_changed(R_LIMITS) || g_kind == K_ONE;
+}
 static void play(void)
 {
-    if (!save_state()) return;
     if (g_from_game) {
+        if (!save_state()) return;
         g_exit_code = 0;                                                  /* the waiting game goes on */
-        if (((rows[R_SCREEN].sel >= 0 && rows[R_SCREEN].sel != rows[R_SCREEN].initial) ||
-             rows[R_ENGINEER].sel != rows[R_ENGINEER].initial) && g_game_pid) {
+        if (needs_new_start() && g_game_pid) {
             /* 3.1: the game read its resolution before it opened the launcher, so a new screen size needs a
                fresh start: a second launcher waits for this game to close and starts it again */
             wchar_t self[MAX_PATH], cmd[MAX_PATH + 64];
@@ -1639,32 +1457,46 @@ static void play(void)
                 g_exit_code = 3;                                          /* the game closes itself */
             }
         }
+        if (!g_exit_code && g_game_pid) leave_watcher(g_game_pid);
         DestroyWindow(g_wnd);
         return;
     }
-    if (start_game()) DestroyWindow(g_wnd);
+    static int busy;                                      /* Enter again while the game is waited for */
+    if (busy) return;
+    busy = 1;
+    if (old_game_gone() && save_state() && run_copy()) DestroyWindow(g_wnd);
+    busy = 0;
 }
 
-static int start_game(void)
+/* ------------------------------------------------------------------ 3.13.0: the settings move to the program's key */
+/* Until 3.12.0 EE+ wrote The Art of Conquest's settings where Steam's program never looks. Setup moves them; this does
+   it for the player's own user when Setup ran as another one. Once: afterwards nothing of EE+'s is left to find. */
+static void move_old_key(void)
 {
-    SetEnvironmentVariableW(EEP_W(EEP_LAUNCHED_ENV), L"1");                 /* so the game does not open us again */
-    wchar_t exe[MAX_PATH];
-    path(exe, g_aoc ? L"EE-AOC.exe" : L"Empire Earth.exe");             /* 3.9.9 */
-    last_set(g_kind);
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    wchar_t cmd[MAX_PATH + 4];
-    wfmt(cmd, MAX_PATH + 4, L"\"%s\"", exe);
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, g_dir, &si, &pi)) {
-        wchar_t m[400];
-        wfmt(m, 400, L"Could not start the game (error %lu):\n%s", GetLastError(), exe);
-        MessageBoxW(g_wnd, m, APP, MB_ICONERROR);
-        return 0;
+    static const wchar_t *const names[3] = { L"Rasterizer Name", L"Game Bit Depth", L"Texture Bit Depth" };
+    wchar_t ren[64], old[64], now[64];
+    if (!g_aoc) return;
+    wfmt(old, 64, L"%s", usual_key());
+    wfmt(now, 64, L"%s", gkey());
+    reg_str(HKEY_CURRENT_USER, old, names[0], ren, 64, 0);
+    if (!wcscmp(old, now) || _wcsicmp(ren, REN_NAME)) return;
+    copies_scan();
+    for (int i = 0; i < NK; i++) {                       /* another copy whose program reads the old key keeps it */
+        wchar_t exe[MAX_PATH];
+        if (i == g_kind || !is_aoc(i) || !g_cp[i][0]) continue;
+        wfmt(exe, MAX_PATH, L"%s\\EE-AOC.exe", g_cp[i]);
+        const wchar_t *theirs = key_in(exe, 1);
+        if (!theirs || !wcscmp(theirs, old)) return;
     }
-    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-    return 1;
+    HKEY from, to;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, old, 0, KEY_READ | KEY_WRITE, &from)) return;
+    if (!RegCreateKeyExW(HKEY_CURRENT_USER, now, 0, NULL, 0, KEY_WRITE, NULL, &to, NULL)) {
+        reg_set_str(to, names[0], REN_NAME);
+        for (int i = 1; i < 3; i++) if (reg_dword(from, names[i])) reg_set_dword(to, names[i], (DWORD)reg_dword(from, names[i]));
+        for (int i = 0; i < 3; i++) RegDeleteValueW(from, names[i]);
+        RegCloseKey(to);
+    }
+    RegCloseKey(from);
 }
 
 /* ------------------------------------------------------------------ 3.11: the first start */
@@ -1701,7 +1533,7 @@ static void first_start(void)
     path(p, EEP_W(EEP_DLL));
     if (exists(p) && !(seen[0] && !_wcsicmp(ren, SAFE_RENDERER)))          /* (an update keeps the safe renderer) */
         reg_set_str(k, L"Rasterizer Name", REN_NAME);
-    if (!g_aoc) first_size(k, !seen[0]);                                   /* The Art of Conquest keeps its own size */
+    if (!row_hidden(R_SCREEN)) first_size(k, !seen[0]);                    /* without its menus it keeps its own size */
     RegCloseKey(k);
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers", 0, NULL, 0, KEY_WRITE, NULL, &k, NULL)) {
         path(p, g_aoc ? L"EE-AOC.exe" : L"Empire Earth.exe");
@@ -1757,9 +1589,8 @@ static int run_as_user(const wchar_t *cmd)
 /* ------------------------------------------------------------------ window */
 static void restore_defaults(void)
 {
-    static const int def[NROWS] = { -1, 0, 5, -1, 0, 0, 1, 0, 2, 2, 1, 1, 1, 1, 1, 1 };    /* see the row order */
+    static const int def[NROWS] = { -1, 0, 5, -1, 0, 0, 1, 0, 2, 2, 1, 1, 1, 1, 1, 0 };    /* see the row order */
     for (int r = 0; r < NROWS; r++) if (def[r] >= 0) rows[r].sel = def[r];
-    if (game_is_neoee()) rows[R_ENGINEER].sel = 0;      /* NeoEE: the online players' rules */
     g_preset_base = 2;
     {   /* vertical sync: the game's own check box */
         HKEY k;
@@ -1809,7 +1640,12 @@ static void mouse_moved(HWND h, int x, int y)
 {
     int r, o, b, hand;
     hit(x, y, &r, &o, &b);
-    if (g_page) {                                       /* 3.9.2 */
+    if (g_page == 2) {
+        int k = up_hit(x, y), nb = b == 3 ? 3 : 0;
+        hand = k || nb;
+        if (k != g_up_hover || nb != g_hover_btn) InvalidateRect(h, NULL, FALSE);
+        g_up_hover = k; g_hover_btn = nb;
+    } else if (g_page) {                                /* 3.9.2 */
         int k = hk_hit(x, y), nb = b == 3 ? 3 : 0;
         hand = k >= 0 || nb;
         if (k != g_hk_hover || nb != g_hover_btn) InvalidateRect(h, NULL, FALSE);
@@ -1835,7 +1671,7 @@ static void button_clicked(HWND h, int b)
     case 7: make_report(h); break;
     case 8: if (g_repair) { repair_now(h); break; }
             /* fall through */
-    case 6: update_now(h); break;                                       /* 3.9 */
+    case 6: up_open(); InvalidateRect(h, NULL, FALSE); break;           /* 3.9, 3.13.0 */
     case 9: hk_open(); InvalidateRect(h, NULL, FALSE); break;           /* 3.9.3: the hotkeys page */
     }
 }
@@ -1843,9 +1679,21 @@ static void clicked(HWND h, int x, int y)
 {
     int r, o, b;
     hit(x, y, &r, &o, &b);
-    if (g_page && b != 3) hk_click(h, x, y);
+    if (g_page == 1 && b != 3) hk_click(h, x, y);
+    else if (g_page == 2 && b != 3) up_click(h, x, y);
     else if (b) button_clicked(h, b);
     else click(r, o);
+}
+static void key_pressed(HWND h, WPARAM vk)
+{
+    if (g_page == 1) hk_key(h, vk);                     /* 3.9.3 */
+    else if (g_page == 2) up_key(h, vk);
+    else if (vk == VK_ESCAPE) DestroyWindow(h);
+    else if (vk == VK_RETURN) play();
+}
+static void wheel_turned(HWND h, WPARAM wp)
+{
+    if (g_page == 2) up_scroll(h, -GET_WHEEL_DELTA_WPARAM(wp) * 60 / WHEEL_DELTA);
 }
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -1875,13 +1723,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         g_hover_row = g_hover_opt = -1; g_hover_btn = 0;
         InvalidateRect(h, NULL, FALSE);
         return 0;
+    case WM_MOUSEWHEEL:
+        wheel_turned(h, wp);
+        return 0;
     case WM_LBUTTONDOWN:
         clicked(h, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         return 0;
     case WM_KEYDOWN:
-        if (g_page) { hk_key(h, wp); return 0; }        /* 3.9.3 */
-        if (wp == VK_ESCAPE) DestroyWindow(h);
-        else if (wp == VK_RETURN) play();
+        key_pressed(h, wp);
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -1907,10 +1756,12 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, m, wp, lp);
 }
 
-/* the starts that only change who the launcher runs as: the exit code, or -1 to go on */
+/* the starts that open no window of their own (another user's rights, the watcher): the exit code, or -1 to go on */
 static int other_rights(const wchar_t *cmd)
 {
     if (!cmd) return -1;
+    const wchar_t *watch = wcsstr(cmd, L"--watch ");
+    if (watch) { watch_only((DWORD)_wtoi(watch + 8)); return 0; }       /* 3.13.0 */
     if (wcsstr(cmd, L"--repair-admin")) return repair_program_files() ? 0 : 1;          /* 3.7: run as administrator */
     return wcsstr(cmd, L"--as-user") && run_as_user(cmd) ? 0 : -1;                      /* 3.11 */
 }
@@ -1944,6 +1795,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         return 1;
     }
     g_kind = folder_kind(g_dir);
+    one_restore();                                                          /* 3.13.0: after a crash of the one game */
+    move_old_key();                                                         /* 3.13.0 */
     if (g_aoc && cmd && wcsstr(cmd, L"--age-text")) return 0;
     if (!(cmd && wcsstr(cmd, L"--age-text"))) first_start();                /* 3.11 (Setup runs --age-text itself) */
     /* 3.9.9: the shortcut opens the copy picked last */
@@ -1966,7 +1819,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)_wtoi(rl + 10));
         if (h) { WaitForSingleObject(h, 30000); CloseHandle(h); }
         Sleep(500);
-        return start_game() ? 0 : 1;
+        return old_game_gone() && run_copy() ? 0 : 1;
     }
     OleInitialize(NULL);
     copies_scan();                            /* 3.9.9 */

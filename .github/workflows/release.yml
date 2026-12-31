@@ -1,4 +1,5 @@
 # A pull request into main is a release: its title is the version (v1.0.0), its description is the release's.
+# Its Setup is sent before the merge with "make release" (BUILDING.md); merging publishes it.
 name: Release
 on:
   pull_request:
@@ -16,6 +17,8 @@ jobs:
   check:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write                   # GitHub shows a draft release only to those who may write
     steps:
       - uses: actions/checkout@v7
       - run: tools/ci/release.sh check

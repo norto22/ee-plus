@@ -83,10 +83,11 @@ void trace_dump(const Dev *d, D3DPRIMITIVETYPE pt, DWORD fvf, const Layout *L, c
 
 /* hud.c */
 int hud_vertices(Dev *d, CVert *v, int nv);        /* a 2D draw, its colours may change; 0: not to be drawn */
-void hud_after_draw(Dev *d);
 void popup_solid(CVert *v, int nv, const RECT *at);  /* an untextured 2D draw at this place: is it an open list? */
 int hud_protect_clear(const RECT *r, RECT *ext);   /* a depth clear of the game: 1 and the extra area to protect */
 void hud_note_view(const Dev *d);                  /* the ground is drawn: the 3D view's matrices */
+float rings_view_top(void);                       /* where the 3D view starts on the screen */
+void hud_ground_parts(RECT view, RECT part[3]);   /* where the ground is seen: over the unit panel, between, over the minimap */
 void hud_view_done(Dev *d);                        /* the first 2D draw after the 3D view: the selection rings */
 
 #endif

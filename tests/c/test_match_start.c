@@ -15,6 +15,45 @@ static void put(const char *name, const char *text)
     if (f) { fputs(text, f); fclose(f); }
 }
 static void folder(const char *name) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\%s", g_dir, name); CreateDirectoryA(p, NULL); }
+/* a made-up program: "MZ" and these texts, each with its end */
+static const char *key_of(const char *texts, size_t n, int aoc)
+{
+    char p[MAX_PATH];
+    snprintf(p, sizeof p, "%s\\made-up.exe", g_dir);
+    FILE *f = fopen(p, "wb");
+    if (!f) return NULL;
+    fwrite("MZ\0", 1, 3, f); fwrite(texts, 1, n, f);
+    fclose(f);
+    const char *k = ee_key_in(p, aoc);
+    DeleteFileA(p);
+    return k;
+}
+#define KEY(texts, aoc) key_of(texts, sizeof texts, aoc)
+static int is(const char *a, const char *b) { return a == b || (a && b && !strcmp(a, b)); }
+static void keys(void)
+{
+    CHECK("Steam's The Art of Conquest keeps its settings under Mad Doc's key", is(KEY("Software\\SSSI\\Empire Earth\0Software\\Mad Doc Software\\EE-AOC", 1), "Software\\Mad Doc Software\\EE-AOC"));
+    CHECK("GOG's under its own", is(KEY("Software\\SSSI\\Art of Conquest", 1), "Software\\SSSI\\Art of Conquest"));
+    CHECK("NeoEE's under its own", is(KEY("Software\\Neo\\Art of Conquest", 1), "Software\\Neo\\Art of Conquest"));
+    CHECK("Empire Earth: Steam's and GOG's", is(KEY("Software\\SSSI\\Empire Earth", 0), "Software\\SSSI\\Empire Earth"));
+    CHECK("Empire Earth: NeoEE's", is(KEY("Software\\Neo\\Empire Earth", 0), "Software\\Neo\\Empire Earth"));
+    CHECK("a longer key is not taken for a known one", !KEY("Software\\SSSI\\Empire Earth\\Game Options", 0));
+    CHECK("a program that names none", !KEY("nothing here", 1));
+    char exe[MAX_PATH], key[64];
+    snprintf(exe, sizeof exe, "%s\\EE-AOC.exe", g_dir);
+    FILE *f = fopen(exe, "wb");
+    if (f) { fputs("MZ, nothing known here", f); fclose(f); }
+    ee_key_of(exe, key, sizeof key);
+    CHECK("The Art of Conquest without a known text gets the name used until now", !strcmp(key, "Software\\SSSI\\Art of Conquest"));
+    DeleteFileA(exe);
+    snprintf(exe, sizeof exe, "%s\\Empire Earth.exe", g_dir);
+    f = fopen(exe, "wb");
+    if (f) { fputs("MZ, nothing known here", f); fclose(f); }
+    ee_key_of(exe, key, sizeof key);
+    CHECK("... and Empire Earth its own", !strcmp(key, "Software\\SSSI\\Empire Earth"));
+    DeleteFileA(exe);
+}
+
 static void gone(const char *name) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\%s", g_dir, name); if (!DeleteFileA(p)) RemoveDirectoryA(p); }
 
 int main(void)
@@ -36,6 +75,7 @@ int main(void)
     put("Data\\Db\\dbuitest.dat", "A");
     snprintf(p, sizeof p, "%s\\" LAUNCHER, g_dir);
     CHECK("the made-up launcher is there", CopyFileA(me, p, FALSE));
+    keys();
     static const BYTE made[6] = { 0xa3, 0x68, 0x98, 0x91, 0x00, 0xc3 };      /* mov [0x919868], eax; ret */
     DWORD old, v = 1000000;
     memcpy((void *)0x5382ca, made, 6);

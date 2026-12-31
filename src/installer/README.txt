@@ -3,6 +3,28 @@
 EE+ comes from @EEP_FOREIGN_NAME@ (MIT licence): the credits are at the end.
 For Empire Earth Gold Edition (2001) from Steam or GOG, and NeoEE's copy for online play.
 
+NEW IN v3.13.0 - new pages, a wiki, army commands, larger limits
+  - The menus are laid out anew for wide screens in the game's own stone and parchment: main menu, Single
+    Player, Random Map, Saved Games, Campaigns, Civilization Builder, Game Tools, Settings, and the game menu,
+    Save and Load in a match. The Scenario Editor fills the screen. [Pages] in @EEP_INI@ turns each one off.
+  - The wiki: every unit, building, technology, age, hero, wonder and civilization bonus with its price, its
+    values and what it is strong and weak against. From the main menu, or F1 in a match for what is selected.
+  - Computer players attack each other too, instead of all coming for you ([Computer] FightEachOther=0: the
+    game's own choice).
+  - Army commands: Attack Move, Guard, Follow, Hold Fire. Idle army: the next soldier who stands around.
+  - The tooltip of a resource says who gathers it. Esc closes what is open, else it opens the game menu.
+  - The Engineer is chosen for each match on the setup screen, in single player. Online the game's own rules
+    apply.
+  - The Art of Conquest has the same: wide menus and HUD, the pages, its own wiki, the match tools with its 15
+    ages, upscaled textures, and up to 4 GB of memory.
+  - One game with every campaign: with both games installed, Setup can make a third folder in which The Art of
+    Conquest also plays Empire Earth's campaigns. Both games stay as they are.
+  - Larger limits, a switch in the launcher: 2000 units and 10 citizens on one resource. Online only with
+    players who have it on too.
+  - Fixed: match information that was missing or stayed behind, rings over the bars, the game menu's blue
+    frame, ages and lengths in the match report, The Art of Conquest's settings on Steam, updates that could
+    not be installed.
+
 NEW IN v3.12.0 - the original look and feel
   - Every menu, panel, button and dialog is the game's own art again, twice as sharp; the navy theme that
     the notes of older versions below describe is gone. The panels of a match change with the ages again.

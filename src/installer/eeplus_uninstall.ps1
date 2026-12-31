@@ -18,13 +18,23 @@ function Test-Admin {
     try { return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
     catch { return $false }
 }
-# 3.5: NeoEE is its own copy of the game; its Empire Earth.exe keeps its settings under Software\Neo\Empire Earth
+# Each edition's program keeps its settings under a key of its own (NeoEE's; Steam's The Art of Conquest has Mad Doc's):
+# the program file names it, so it is read there and never guessed from the folder.
+function Get-UsualKey([string]$exePath) {        # the name for a program that holds no known one
+    if ((Split-Path $exePath -Leaf) -ine 'EE-AOC.exe') { return 'HKCU:\Software\SSSI\Empire Earth' }
+    if (Test-Path -LiteralPath (Join-Path (Split-Path $exePath -Parent) 'neoee.dll')) { return 'HKCU:\Software\Neo\Art of Conquest' }
+    return 'HKCU:\Software\SSSI\Art of Conquest'
+}
 function Get-GameKey([string]$exePath) {
+    # Steam's The Art of Conquest also names Empire Earth's key, to find Empire Earth: its own comes first
+    $known = if ((Split-Path $exePath -Leaf) -ieq 'EE-AOC.exe') {
+        'HKCU:\Software\Neo\Art of Conquest', ('HKCU:' + '\Software\Mad Doc Software\EE-AOC'), 'HKCU:\Software\SSSI\Art of Conquest'
+    } else { 'HKCU:\Software\Neo\Empire Earth', 'HKCU:\Software\SSSI\Empire Earth' }
     try {
         $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Get-FullPath $exePath)))
-        if ($t.Contains("Software\Neo\Empire Earth`0")) { return 'HKCU:\Software\Neo\Empire Earth' }
+        foreach ($k in $known) { if ($t.Contains($k.Substring(6) + "`0")) { return $k } }
     } catch { }
-    return 'HKCU:\Software\SSSI\Empire Earth'
+    return Get-UsualKey $exePath
 }
 # which copy of the game this is: NeoEE's, Steam's (in a "steamapps" folder) or any other (EE: GOG, CD).
 # Setup and the launcher tell them apart in the same way.
@@ -218,7 +228,7 @@ function Get-CopyKeys {
     if (-not (Test-Admin)) { $k += 'HKCU:\@EEP_REG_KEY@\Copies' }       # an administrator does not go by a user's own list
     return $k
 }
-$copyNames = 'EE', 'Steam', 'NeoEE', 'AoC', 'SteamAoC', 'NeoAoC'
+$copyNames = 'EE', 'Steam', 'NeoEE', 'AoC', 'SteamAoC', 'NeoAoC', 'OneGame'
 function Test-SameFolder([string]$a, [string]$b) { return $a.TrimEnd('\', '/') -ieq $b.TrimEnd('\', '/') }
 function Add-Copy([string]$name, [string]$dir) {
     foreach ($k in "$(Get-MachineKey)\Copies", 'HKCU:\@EEP_REG_KEY@\Copies') {
@@ -297,6 +307,63 @@ function Remove-Shortcuts([string]$dir, $others) {
         if (-not $now -or -not (Test-SameFolder $now $dir)) { continue }
         if (@($others).Count) { Set-Shortcut $l @($others)[0] } else { Remove-One $l }
     }
+}
+# ---- The Art of Conquest's settings: copies whose programs keep them under one key share them. Each copy has a list of
+# what was there before it; the copy that goes hands what it knows on, and the last one puts the settings back.
+$settingNames = 'Rasterizer Name', 'Game Bit Depth', 'Texture Bit Depth', 'Game Window Width', 'Game Window Height'
+$oursLine = "Rasterizer Name`tString`t@EEP_RENDERER_NAME@"
+# where a copy has its list: the one game has no backup folder
+function Get-SettingsList([string]$dir) {
+    $in = if (Test-Path -LiteralPath (Join-Path $dir '@EEP_DIR@-onegame.txt')) { '@EEP_TOOLS_DIR@' } else { '@EEP_BACKUP_DIR@' }
+    return Join-Path $dir "$in\aoc_registry.txt"
+}
+# the other copies whose program keeps its settings under this key
+function Get-Sharing([string]$dir, [string]$k) {
+    return @(Get-OtherCopies $dir | Where-Object { $p = Join-Path $_ 'EE-AOC.exe'; (Test-Path -LiteralPath $p) -and (Get-GameKey $p) -eq $k })
+}
+# was the saved list made from this key? (lists before 3.13.0 do not say: they were made from the usual one)
+function Test-SavedFrom($lines, [string]$k, [string]$usual) {
+    $said = @($lines | Where-Object { $_ -like "Key`t*" })
+    if ($said.Count) { return ($said[0] -split "`t", 3)[2] -eq $k }
+    return $k -eq $usual
+}
+# what these settings are now, as lines for the list; those that $kept has already are left out
+function Get-SettingLines([string]$k, $keep, $kept) {
+    foreach ($n in $keep) {
+        if (@($kept | Where-Object { $_ -like "$n`t*" }).Count) { continue }
+        $v = (Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).$n
+        if ($null -eq $v) { "$n`t-`t" } elseif ($v -is [string]) { "$n`tString`t$v" } else { "$n`tDWord`t$v" }
+    }
+}
+# the settings back as the saved list has them; without one, only what EE+ itself chose goes
+function Restore-Settings([string]$k, $lines) {
+    if (-not (Test-Path -LiteralPath $k)) { return }
+    if (-not @($lines).Count) {
+        if ((Get-ItemProperty -LiteralPath $k).'Rasterizer Name' -ne '@EEP_RENDERER_NAME@') { return }
+        $lines = @("Rasterizer Name`tString`tDirect3D Hardware TnL")
+    }
+    foreach ($l in $lines) {
+        $p = $l -split "`t", 3
+        if ($p.Count -lt 3 -or $p[0] -notin $settingNames) { continue }
+        if ($p[2] -eq '@EEP_RENDERER_NAME@') { $p[2] = 'Direct3D Hardware TnL' }
+        if ($p[1] -eq '-') { Remove-ItemProperty -LiteralPath $k -Name $p[0] -ErrorAction SilentlyContinue }
+        elseif ($p[1] -eq 'String') { Set-ItemProperty -LiteralPath $k -Name $p[0] -Value $p[2] -Type String }
+        elseif ($p[2] -match '^\d{1,9}$') { Set-ItemProperty -LiteralPath $k -Name $p[0] -Value ([int]$p[2]) -Type DWord }
+    }
+}
+# a copy goes and $to stays: a list made when EE+ was there already gets the settings from before it, and any list the
+# lines it does not have
+function Send-Settings([string]$to, [string]$k, $lines) {
+    if (-not @($lines).Count) { return }
+    $list = Get-SettingsList $to
+    if (-not (Get-SafePath $to $list.Substring($to.TrimEnd('\', '/').Length + 1))) { return }
+    $theirs = @(Read-Lines $list)
+    if ($theirs.Count -and -not (Test-SavedFrom $theirs $k (Get-UsualKey (Join-Path $to 'EE-AOC.exe')))) { $theirs = @() }
+    $first = @($theirs); $more = @($lines)
+    if (-not $theirs.Count -or $theirs -contains $oursLine) { $first = @($lines); $more = @($theirs) }
+    $have = @($first | ForEach-Object { ($_ -split "`t", 2)[0] })
+    [void][IO.Directory]::CreateDirectory((Split-Path $list -Parent))
+    Write-Lines $list ($first + @($more | Where-Object { $have -notcontains ($_ -split "`t", 2)[0] }))
 }
 if ($Library) { return }
 

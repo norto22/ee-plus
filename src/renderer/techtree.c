@@ -5,7 +5,8 @@
  * (or the arrows at the top) go through the ages, Esc or F11 closes it. While it is open the game gets
  * no input (as with the settings panel).
  *
- * The list is made from the mod's rules (techtree.h, tools/gen_techtree.py). The names come from the
+ * The list is made from the mod's rules (techtree.h, tools/gen_techtree.py); The Art of Conquest has its own, with 15
+ * ages (techtree_aoc.h, from its own data, which EE+ does not change). The names come from the
  * game's own Language.dll, so a game in another language shows its own names.
  * [Renderer] TechTree=0 turns it off; TechTreeKey=F9 / F10 / F11 picks the key.
  */
@@ -13,12 +14,13 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include "techtree.h"
-
+#include "techtree_aoc.h"
+#include "game.h"
 
 #define LW 2560.0f
 #define LH 1440.0f
 static volatile LONG s_open;
-static int s_age;                         /* 0..13 */
+static int s_age;                         /* 0..13, The Art of Conquest 0..14 */
 static float s_k = 1, s_ox, s_oy;
 static ID3D11Texture2D *s_tex;
 static ID3D11ShaderResourceView *s_srv;
@@ -26,10 +28,19 @@ static int s_tw, s_th;
 static unsigned s_hash;
 static RECT s_prev, s_next, s_close;      /* in the layout's pixels */
 
-static const wchar_t *AGE[14] = { L"Prehistoric Age", L"Stone Age", L"Copper Age", L"Bronze Age", L"Dark Age", L"Middle Age",
+static const wchar_t *AGE[15] = { L"Prehistoric Age", L"Stone Age", L"Copper Age", L"Bronze Age", L"Dark Age", L"Middle Age",
                                   L"Renaissance", L"Imperial Age", L"Industrial Age", L"Atomic Age - WW I", L"Atomic Age - WW II",
-                                  L"Atomic Age - Modern", L"Digital Age", L"Nano Age" };
-static const unsigned short AGE_LANG[14] = { 9065, 0, 9167, 0, 0, 0, 0, 9153, 0, 0, 0, 0, 0, 0 };
+                                  L"Atomic Age - Modern", L"Digital Age", L"Nano Age", L"Space Age" };
+static const unsigned short AGE_LANG[15] = { 9065, 0, 9167, 0, 0, 0, 0, 9153, 0, 0, 0, 0, 0, 0, 30159 };
+/* the running game's list */
+#define TT_CARDS 32                       /* more than the places of either list */
+_Static_assert(TT_NPLACE <= TT_CARDS && TT_AOC_NPLACE <= TT_CARDS, "TT_CARDS");
+typedef struct { const TTPlace *place; const TTItem *item; int places, items; } Tree;
+static Tree tree(void)
+{
+    if (ON_AOC) return (Tree){ tt_aoc_place, tt_aoc_item, TT_AOC_NPLACE, TT_AOC_NITEM };
+    return (Tree){ tt_place, tt_item, TT_NPLACE, TT_NITEM };
+}
 
 static int tt_on(void)
 {
@@ -82,11 +93,11 @@ static void name_of(unsigned id, const char *en, wchar_t *out, int n)
     if (!out[0]) MultiByteToWideChar(CP_ACP, 0, en, -1, out, n);
 }
 
-/* 3.9.6: the name of age e (1..14) for the top bar's next-age tooltip (matchinfo.c) */
+/* 3.9.6: the name of age e (1..15) for the top bar's next-age tooltip (matchinfo.c) */
 void techtree_age_name(int e, wchar_t *out, int n)
 {
     out[0] = 0;
-    if (e < 1 || e > 14) return;
+    if (e < 1 || e > EE_AGES) return;
     name_of(AGE_LANG[e - 1], "", out, n);
     if (!out[0]) _snwprintf(out, n, L"%s", AGE[e - 1]);
 }
@@ -96,7 +107,7 @@ void techtree_toggle(void)
 {
     if (s_open) { s_open = 0; return; }
     if (!tt_on() || !mi_in_match()) return;
-    s_age = g_epoch >= 1 && g_epoch <= 14 ? g_epoch - 1 : 0;
+    s_age = g_epoch >= 1 && g_epoch <= EE_AGES ? g_epoch - 1 : 0;
     s_hash = 0;
     s_open = 1;
 }
@@ -104,14 +115,14 @@ void techtree_key(int dik)
 {
     if (dik == 0x01 || dik == techtree_key_code(NULL)) s_open = 0;              /* Esc, the key */
     else if (dik == 0xcb && s_age > 0) s_age--;                                  /* Left */
-    else if (dik == 0xcd && s_age < 13) s_age++;                                 /* Right */
+    else if (dik == 0xcd && s_age < EE_AGES - 1) s_age++;                                 /* Right */
 }
 static int inr(const RECT *r, float x, float y) { return x >= r->left && x < r->right && y >= r->top && y < r->bottom; }
 void techtree_click(float wx, float wy)
 {
     float x = (wx - s_ox) / s_k, y = (wy - s_oy) / s_k;
     if (inr(&s_prev, x, y) && s_age > 0) s_age--;
-    else if (inr(&s_next, x, y) && s_age < 13) s_age++;
+    else if (inr(&s_next, x, y) && s_age < EE_AGES - 1) s_age++;
     else if (inr(&s_close, x, y)) s_open = 0;
 }
 
@@ -143,12 +154,33 @@ static float text_w(HDC dc, HFONT f, const wchar_t *s)
     return z.cx / S;
 }
 
+/* a name too long for its place beside the price goes on a second line, when the place has one */
+static void item_name(HDC dc, HFONT f, Place at, const wchar_t *nm)
+{
+    int two = at.h > 28 && text_w(dc, f, nm) > at.w;
+    text(dc, f, C(LOOK_INK), at.x, at.y, at.w, two ? at.h : 28, DT_LEFT | DT_END_ELLIPSIS | (two ? DT_WORDBREAK : DT_SINGLELINE), nm);
+}
 static const COLORREF RESCOL[5] = { C(0xa3441c), C(0x7a5a2c), C(0x6a675c), C(0x8a6a08), C(0x4e6472) };
 static const wchar_t *RESL[5] = { L"F", L"W", L"S", L"G", L"I" };
 static const wchar_t *KIND[5] = { L"Research", L"Unit", L"", L"Building", L"Wonder" };
 static const COLORREF KINDC[5] = { C(0x3d5c8c), C(0x3f6b34), 0, C(0x7a5a2c), C(0x8f1f16) };   /* on parchment */
 
 typedef struct { int place, n, idx[64]; float h; } Card;
+/* what each building of the shown age has, and its card's height; how many cards */
+static int fill_cards(const Tree *t, Card *cards)
+{
+    int nc = 0;
+    for (int p = 0; p < t->places; p++) {
+        Card *c = &cards[nc];
+        c->place = p; c->n = 0;
+        for (int i = 0; i < t->items && c->n < 64; i++)
+            if (t->item[i].age == s_age && t->item[i].place == p) c->idx[c->n++] = i;
+        if (!c->n) continue;
+        c->h = 64 + c->n * 50 + 12;
+        nc++;
+    }
+    return nc;
+}
 
 static void render(int W, int H)
 {
@@ -184,35 +216,27 @@ static void render(int W, int H)
     const RECT *bt[3] = { &s_prev, &s_next, &s_close };
     wchar_t bl[3][48];
     _snwprintf(bl[0], 48, s_age > 0 ? L"<   %s" : L"", s_age > 0 ? AGE[s_age - 1] : L"");
-    _snwprintf(bl[1], 48, s_age < 13 ? L"%s   >" : L"", s_age < 13 ? AGE[s_age + 1] : L"");
+    int more = s_age < EE_AGES - 1;
+    _snwprintf(bl[1], 48, more ? L"%s   >" : L"", more ? AGE[s_age + 1] : L"");
     wcscpy(bl[2], L"Close");
     for (int i = 0; i < 3; i++) {
-        int on = i == 2 || (i == 0 ? s_age > 0 : s_age < 13);
+        int on = i == 2 || (i == 0 ? s_age > 0 : more);
         float x = ox + bt[i]->left, y = oy + bt[i]->top, bw = (float)(bt[i]->right - bt[i]->left), bh = (float)(bt[i]->bottom - bt[i]->top);
         DWORD ink = look_button(l, (Place){ x, y, bw, bh }, on ? LOOK_NORMAL : LOOK_OFF);
         text(dc, f_nav, C(ink), x, y, bw, bh, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, bl[i]);
     }
     {   /* the ages, as a row of marks under the header */
         float x0 = ox + 80, ww = LW - 160, y = oy + 214;
-        for (int a = 0; a < 14; a++) {
-            float x = x0 + a * ww / 14;
-            fillr(dc, x + 2, y, ww / 14 - 4, a == s_age ? 6 : 3, a == s_age ? C(LOOK_TITLE) : a == g_epoch - 1 ? C(LOOK_SILVER) : C(LOOK_SUNK));
+        const int ages = EE_AGES;
+        for (int a = 0; a < ages; a++) {
+            float x = x0 + a * ww / ages;
+            fillr(dc, x + 2, y, ww / ages - 4, a == s_age ? 6 : 3, a == s_age ? C(LOOK_TITLE) : a == g_epoch - 1 ? C(LOOK_SILVER) : C(LOOK_SUNK));
         }
     }
     /* the cards: one per building, in four columns (each card goes to the shortest column) */
-    static Card cards[TT_NPLACE];
-    int nc = 0;
-    for (int p = 0; p < TT_NPLACE; p++) {
-        Card *c = &cards[nc];
-        c->place = p; c->n = 0;
-        for (int i = 0; i < TT_NITEM && c->n < 64; i++)
-            if (tt_item[i].age == s_age && tt_item[i].place == p) c->idx[c->n++] = i;
-        if (!c->n) continue;
-        float hh = 64;
-        for (int j = 0; j < c->n; j++) hh += 50;
-        c->h = hh + 12;
-        nc++;
-    }
+    static Card cards[TT_CARDS];
+    const Tree t = tree();
+    int nc = fill_cards(&t, cards);
     const int NCOL = 4;
     float colw = (LW - 160 - (NCOL - 1) * 28) / NCOL, coly[4];
     for (int i = 0; i < NCOL; i++) coly[i] = 240;
@@ -232,12 +256,12 @@ static void render(int W, int H)
         look_fill(l, (Place){ x, y, colw, c->h }, LOOK_PAGE, 12);
         look_edges(l, (Place){ x, y, colw, c->h }, 2, LOOK_LINE, LOOK_LINE);
         wchar_t pn[96];
-        name_of(tt_place[c->place].lang, tt_place[c->place].en, pn, 96);
-        if (tt_place[c->place].obj == 32) wcscpy(pn, L"Built by citizens");
+        name_of(t.place[c->place].lang, t.place[c->place].en, pn, 96);
+        if (t.place[c->place].obj == 32) wcscpy(pn, L"Built by citizens");
         text(dc, f_card, C(LOOK_BLUE), x + 22, y + 14, colw - 40, 34, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, pn);
         fillr(dc, x + 22, y + 54, colw - 44, 1, C(LOOK_RULE));
         for (int j = 0; j < c->n; j++) {
-            const TTItem *it = &tt_item[c->idx[j]];
+            const TTItem *it = &t.item[c->idx[j]];
             float iy = y + 64 + j * 50;
             wchar_t nm[200], *eff = NULL;
             name_of(it->lang, it->en, nm, 200);
@@ -260,7 +284,7 @@ static void render(int W, int H)
             fillr(dc, x + 22, iy + 5, tagw, 18, C(LOOK_PARCHMENT));
             text(dc, f_tag, KINDC[it->kind], x + 22, iy + 5, tagw, 18, DT_CENTER | DT_VCENTER | DT_SINGLELINE, KIND[it->kind]);
             float nx = x + 22 + tagw + 10;
-            text(dc, f_item, C(LOOK_INK), nx, iy, cx - nx - 8, 28, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm);
+            item_name(dc, f_item, (Place){ nx, iy, cx - nx - 8, eff ? 28 : 48 }, nm);
             if (eff) text(dc, f_eff, C(0x57503c), nx, iy + 25, x + colw - 18 - nx, 24, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, eff);
         }
     }

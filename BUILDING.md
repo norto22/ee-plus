@@ -27,7 +27,10 @@ Both run in that image on a build server: any machine with Docker that you reach
 | `make install-test` | the install scripts on made-up game folders: install, break off at different moments, repeat, uninstall; every file must be as before. PowerShell 7 with stand-ins for what only Windows has. `ONLY=<test>` runs one of them |
 | `make paths-check`, `make docs-check` | no path of one machine in a script; the files these pages name exist |
 | `make game-smoke` | starts the game in Wine from the launcher, with 3.10.0's programs and with these, and compares: once drawn in software and once by the server's NVIDIA card, if it has one. It also reads in the log that EE+ can tell single player from a network game, with the game modes on and off. Needs an installed `Empire Earth` folder in `/mnt/user/appdata/eeplus-build/game/` on the build server (or in `EEP_GAME`); it is only read |
+| `make match-smoke`, `make trial-onegame` | a real match, and one game from both, with pictures (below) |
 | `make bench` | times the walk over the unit list, the picture under the cursor, the minimap and a thousand draw calls, in 3.10.0 and now, and fails if one of the first three is not faster, or draw calls are clearly slower |
+
+Two checks play the real game on the build server, on one of its graphics cards, and take pictures to look at (`build/match/`). `tools/ci/pierre.sh match-smoke` starts Steam's Empire Earth from the launcher, goes to Single Player, Random Map, Start, and waits until the match's time runs; it takes about five minutes. `EEP_MATCH_SIZE` (3440x1440), `EEP_MATCH_HUD` (100, 115 or 130), `EEP_MATCH_SET` (`Section.Key=value` lines for the settings file, separated by spaces) and `EEP_MATCH_TAG` (the folder's name, for runs side by side) change it. It installs with the project's package and install script when the server has finished interface data (`data-work/out/data` or `match-data/out/data`), else it copies in the programs alone. EE+'s own menu pages are off on the way there. `tools/ci/match_smoke.py` is also a small library for other scripts: `Match` starts a match, presses keys, clicks, drags, takes pictures, traces frames, reads the log and changes settings. `tools/ci/pierre.sh trial-onegame` puts copies of both games in one folder and starts the first mission of Empire Earth's Greek campaign with Steam's The Art of Conquest (issue #104), with a picture before and after a unit is given an order; it takes about 20 minutes.
 
 ## What is where
 
@@ -45,7 +48,7 @@ Both run in that image on a build server: any machine with Docker that you reach
 | `src/paths.py` | The variables that say where the game and the tools' data are. |
 | `tests/` | The tests. `tests/fixtures/` is made-up data; nothing in it comes from the game. |
 | `tools/ci/` | The checks and the build image. |
-| `tools/release/` | `sign_setup.py`: the release key, and the signature an update needs. |
+| `tools/release/` | `sign_setup.py`: the release key, and the signature an update needs. `stage.sh`: `make release`. |
 | `src/third_party/` | `blast.c` from zlib (unpacks the game's archive). |
 | `tools/dev/` | Development helpers: a small disassembler, a NeoEE probe, a fake UPnP router. |
 | `docs/upstream/` | Release notes of Empire Earth Re-Vision, whose source is not here. |
@@ -62,6 +65,8 @@ export EEP_DATS=/path/to/EEEditorData/Vanilla    # from the EE-modders' DB Edito
 export EEP_SR_MODELS=/path/to/models             # EDSR_x2.pb, EDSR_x4.pb, FSRCNN_x2.pb, FSRCNN_x3.pb
 ```
 
+   For The Art of Conquest's menus, HUD and textures, also set `EEP_AOC` to the folder with `EE-AOC.exe`. Without it the package has nothing of The Art of Conquest's data.
+
 2. `make -j8 data`. It unpacks the game's `Data\data.ssa` first (`src/ssa.py`; set `EEP_UNPACKED` if you have a folder with `db/` and `textures/` already) and makes the parts side by side into `out/data`. A finished part is not made again, so it can be stopped and started.
 
    On the build server: `tools/ci/data/run.sh` starts it there, from the copy of the game on that server, and gets the tools by itself. `tools/ci/data/run.sh fetch` shows how far it is, and brings `out/data` back when it is done.
@@ -72,7 +77,7 @@ export EEP_SR_MODELS=/path/to/models             # EDSR_x2.pb, EDSR_x4.pb, FSRCN
 
 ## Updates
 
-The launcher only starts a downloaded Setup that is signed with the release key. It looks at this repository's latest release without a login, so players only get updates while the repository is public. `tools/release/sign_setup.py key` makes the key in `~/.config/eeplus/`, outside this repository; keep a copy in a safe place, because no launcher that is out there takes an update signed with another key. For a release: `tools/release/sign_setup.py sign "build/EE Plus Setup.exe" <version>`, and put the Setup and its `.sig` file into the GitHub release. A release marked as a pre-release is not offered to players.
+The launcher only starts a downloaded Setup that is signed with the release key. It looks at this repository's latest release without a login, so players only get updates while the repository is public. `tools/release/sign_setup.py key` makes the key in `~/.config/eeplus/`, outside this repository; keep a copy in a safe place, because no launcher that is out there takes an update signed with another key. `make release` signs Setup and sends it (see Releases). A release marked as a pre-release is not offered to players.
 
 ## Changing the version or a name
 
@@ -84,9 +89,10 @@ Every pull request into `main` is a release:
 
 1. Set the new version in `src/version.h` and in the README's title.
 2. Open the pull request with the version as its title, `v` and three numbers and nothing else: `v1.0.0`. Its description is the release's description, so write it for players.
-3. Merge it. GitHub then makes the tag and the release from the title and the description.
+3. Commit, make Setup from that source, and run `make release` (`SETUP=<file>` when it is not `build/EE Plus Setup.exe`). It signs Setup and puts it into a draft release that players do not see. Run it again after every new Setup.
+4. Merge the pull request. GitHub then publishes the draft with the title and the description, and the launcher offers it to players.
 
-`tools/ci/release.sh` checks the title and the description while the pull request is open, and again before it releases. GitHub adds the source to a release; `EE Plus Setup.exe` and its `.sig` file (see Updates) have to be added by hand, because building it needs the game's own files. Until both are there, the launcher offers the new version but cannot install it.
+GitHub cannot make Setup itself, because that needs the game's own files. `tools/ci/release.sh` therefore checks while the pull request is open, and again before it releases, that the title and the description are right and that the draft holds a signed Setup made from the same `src/`. Without one the check fails and nothing is released: run `make release`, which also starts the failed check again.
 
 ## Testing with the game
 

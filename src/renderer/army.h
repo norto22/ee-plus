@@ -24,3 +24,18 @@ static const unsigned char army_cat[ARMY_MAXID + 1] = {
     7, 0, 10, 10, 10, 10, 0, 0, 1, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0,
 };
+/* The Art of Conquest's own units (object IDs from 724 on), by the groups of their families; the others are the same
+   objects in both games */
+#include "build.h"
+#define ARMY_AOC_FIRST 724
+static const unsigned char army_cat_aoc[124] = {
+    10, 0, 2, 0, 0, 2, 8, 7, 1, 2, 5, 0, 0, 7, 4, 8, 0, 4, 1, 1, 3, 3, 1, 1, 1, 0, 0, 1, 0, 0, 1, 8, 8, 8, 7, 0, 0, 0, 10, 0,
+    0, 0, 0, 0, 0, 1, 0, 1, 10, 0, 0, 0, 5, 0, 0, 0, 7, 7, 7, 5, 8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 10, 10, 0, 5, 0, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 10, 0,
+    10, 0, 0, 8,
+};
+static __inline int army_group(int id)        /* 0: not army */
+{
+    if (id >= 0 && id <= ARMY_MAXID) return army_cat[id];
+    return ON_AOC && id >= ARMY_AOC_FIRST && id < ARMY_AOC_FIRST + (int)sizeof army_cat_aoc ? army_cat_aoc[id - ARMY_AOC_FIRST] : 0;
+}

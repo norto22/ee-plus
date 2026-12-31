@@ -25,6 +25,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "d3d11_backend.h"
+#include "game.h"
+#include "limits.h"
 #include "look.h"
 #include <math.h>
 #include <stdlib.h>
@@ -231,8 +233,11 @@ static int is_listening(SOCKET s)
 }
 static const char *mod_name(int mod) { return mod ? "lobby" : "game"; }
 
+static void net_settle(int final);
+
 static int do_listen(SOCKET s, int backlog, int mod)
 {
+    net_settle(!mod);                        /* before anybody can join: the larger limits and the number (below) */
     int r = r_listen(s, backlog);
     int err = WSAGetLastError();
     if (r == 0) {
@@ -259,6 +264,7 @@ static SOCKET do_accept(SOCKET s, struct sockaddr *addr, int *len, int mod)
 }
 static int do_connect(SOCKET s, const struct sockaddr *a, int len, int mod)
 {
+    net_settle(!mod);                        /* before the join request goes out */
     int r = r_connect(s, a, len);
     int err = WSAGetLastError();
     int type = 0, tl = sizeof type;
@@ -302,6 +308,7 @@ static double s_empty_since;
 static void mode_seen(int m)
 {
     static const char *const what[4] = { "", "single player", "multiplayer (host)", "multiplayer (join)" };
+    if (m >= 2) net_settle(1);
     lock();
     int was = s_mode, net = 0;
     s_mode = m;
@@ -336,12 +343,22 @@ static int game_image(DWORD size)            /* the game's exe at its usual plac
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     return nt->OptionalHeader.ImageBase == 0x400000 && nt->OptionalHeader.SizeOfImage >= size;
 }
+/* the running program's three entries and the functions they must hold; 0: not all of them are known here */
+static int mode_places(DWORD slot[3], DWORD fn[3])
+{
+    static const DWORD SLOT[3] = { 0x8311bc, 0x824c48, 0x824c5c }, FN[3] = { 0x5cecd9, 0x5ce4bd, 0x5ceb65 };
+    for (int i = 0; i < 3; i++) {
+        slot[i] = AT(SLOT[i]); fn[i] = AT(FN[i]);
+        if (!slot[i] || !fn[i] || !ee_readable((const void *)(UINT_PTR)slot[i], 4)) return 0;
+    }
+    return 1;
+}
 void net_watch_mode(void)
 {
     static int done;
     if (done++) return;
-    static const DWORD slot[3] = { 0x8311bc, 0x824c48, 0x824c5c }, fn[3] = { 0x5cecd9, 0x5ce4bd, 0x5ceb65 };
-    s_mode_watched = game_image(0x432000) && watch_modes(slot, fn);
+    DWORD slot[3], fn[3];
+    s_mode_watched = game_image(0x432000) && mode_places(slot, fn) && watch_modes(slot, fn);
     if (s_mode_watched) ee_log("network: single player, host and join are watched");
     else ee_log("network: single player, host and join are not watched (the game's table is not the expected one): "
                 "features that change the game stay off");
@@ -518,8 +535,8 @@ static void hook_neoee(void)
 /* the game ends through its C library's exit (another build may call Windows' ExitProcess itself) */
 static VOID (WINAPI *r_exit)(UINT);
 static void (__cdecl *r_cexit)(int);
-static void WINAPI h_exit(UINT code) { net_quit(); r_exit(code); }
-static void __cdecl h_cexit(int code) { net_quit(); r_cexit(code); }
+static void WINAPI h_exit(UINT code) { ee_exit_begins(1); net_quit(); r_exit(code); }
+static void __cdecl h_cexit(int code) { ee_exit_begins(1); net_quit(); r_cexit(code); }
 static void hook_exit(void)
 {
     static int done;
@@ -1123,7 +1140,7 @@ void net_quit(void)
 }
 
 /* ------------------------------------------------------------------ multiplayer: the game's data check */
-/* When a player joins, the host compares a number made from the game's files (Empire Earth.exe at
+/* When a player joins, the host compares a number made from the game's files (the game's program at
    startup, 0x5382ca -> 0x919868): the byte sums of Low-Level Engine.dll, TCP Protocol.dll, every
    Data\Db\*.dat, the AI scripts and models, plus the archives' time stamps. A different number
    means "To join this game you need version ...". The last part of the version in the main menu
@@ -1131,7 +1148,7 @@ void net_quit(void)
    never the game, but they are different for every HUD and screen size - so EE+ players
    with different sizes, or without EE+, could not join each other. Their byte sums are
    taken out of the number again; rules files (dbtechtree.dat for the Engineer) still count, so
-   players with different rules are still kept apart. GOG / Gold exe only (the code is checked). */
+   players with different rules are still kept apart. Both games do it alike; the code is checked. */
 static DWORD byte_sum(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -1204,35 +1221,51 @@ static DWORD cs_delta(int *nfiles, int *norig)            /* what EE+'s menu and
     }
     return delta;
 }
+/* where the game keeps the number and makes it (NULL: the running program's places; the tests put their own) */
+static const BYTE *s_cs_code;
+static volatile DWORD *s_cs_number;
+static DWORD s_cs_image = 0x51a000;          /* the exe is at least this big */
+static const BYTE *cs_code(void) { return s_cs_code ? s_cs_code : (const BYTE *)(UINT_PTR)AT(0x5382ca); }
+static volatile DWORD *cs_number(void) { return s_cs_number ? s_cs_number : (volatile DWORD *)(UINT_PTR)AT(0x919868); }
+static void cs_stub(void);
+/* the call there is EE+'s own: one that somebody else put there makes the number in a way EE+ does not know */
+static int cs_ours(const BYTE *code) { return code[0] == 0xe8 && (DWORD)(UINT_PTR)code + 5 + *(const DWORD *)(code + 1) == (DWORD)(UINT_PTR)cs_stub; }
 static int cs_build_ok(void)
 {
-    const BYTE *code = (const BYTE *)0x5382ca;
+    const BYTE *code = cs_code();
     BYTE *base = (BYTE *)GetModuleHandleA(NULL);
-    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    return nt->OptionalHeader.ImageBase == 0x400000 && nt->OptionalHeader.SizeOfImage >= 0x51a000 &&
-           ((code[0] == 0xa3 && *(const DWORD *)(code + 1) == 0x919868) || code[0] == 0xe8);
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    if (!code || !cs_number()) return 0;
+    if (nt->OptionalHeader.ImageBase != 0x400000 || nt->OptionalHeader.SizeOfImage < s_cs_image || !ee_readable(code, 5)) return 0;
+    return cs_ours(code) || (code[0] == 0xa3 && *(const DWORD *)(code + 1) == AT(0x919868));
 }
+int net_can_mark(void) { return cs_build_ok(); }    /* the larger limits are only set when the number can be marked */
 /* 3.5: the number is put right where the game makes it (the plugin is loaded before that), so everything that
    reads it - the version text, NeoEE's dreXmod - sees the corrected number. The stub replaces the game's
    "mov [0x919868], eax" (5 bytes) with a call. */
 DWORD eep_cs_delta __asm__("eep_cs_delta");
+DWORD eep_cs_place __asm__("eep_cs_place");           /* where the number goes */
 volatile LONG eep_cs_hits __asm__("eep_cs_hits");
 __attribute__((naked)) static void cs_stub(void)
 {
     __asm__ volatile("subl eep_cs_delta, %eax\n\t"
-                     "movl %eax, 0x919868\n\t"
+                     "pushl %ecx\n\t"
+                     "movl eep_cs_place, %ecx\n\t"
+                     "movl %eax, (%ecx)\n\t"
+                     "popl %ecx\n\t"
                      "lock incl eep_cs_hits\n\t"
                      "ret");
 }
 void net_early(void)
 {
     static int done;
-    if (done++ || !cs_build_ok() || *(const BYTE *)0x5382ca != 0xa3) return;
+    if (done++ || !cs_build_ok() || *cs_code() != 0xa3) return;
     int n, m;
     eep_cs_delta = cs_delta(&n, &m);
     if (!eep_cs_delta) return;
-    BYTE *at = (BYTE *)0x5382ca;
+    BYTE *at = (BYTE *)(UINT_PTR)cs_code();
     DWORD old;
+    eep_cs_place = (DWORD)(UINT_PTR)cs_number();
     if (!VirtualProtect(at, 5, PAGE_EXECUTE_READWRITE, &old)) return;
     at[0] = 0xe8;
     *(DWORD *)(at + 1) = (DWORD)cs_stub - (DWORD)(at + 5);
@@ -1240,32 +1273,18 @@ void net_early(void)
     FlushInstructionCache(GetCurrentProcess(), at, 5);
     ee_log("multiplayer: %d menu and HUD files are left out of the data check%s (from the start)", n, m ? " (the game's own counted instead)" : "");
 }
-static void checksum_fix(void)
+static DWORD s_cs_written, s_cs_plain;    /* plain: without the limits' marker */
+/* what follows the number in the version text; NULL: it already shows the number wanted */
+static const char *after_number(const char *cur, const char *major, const char *want)
 {
-    static int state;
-    static DWORD written, delta, last_check;
-    if (state < 0) return;
-    if (!state) {
-        if (!cs_build_ok()) {
-            state = -1;
-            ee_log("multiplayer: data check left as it is (another game build)");
-            return;
-        }
-        int n, m;
-        delta = eep_cs_hits ? eep_cs_delta : cs_delta(&n, &m);
-        state = 1;
-        if (!eep_cs_hits) ee_log("multiplayer: %d menu and HUD files are left out of the data check%s", n, m ? " (the game's own counted instead)" : "");
-    }
-    DWORD v = *(volatile DWORD *)0x919868;
-    if (!v || !delta) return;
-    if (eep_cs_hits) written = v;                          /* put right already where the game made it */
-    else if (v != written) {
-        written = v - delta;
-        *(volatile DWORD *)0x919868 = written;
-    } else if (GetTickCount() - last_check < 1000) return; /* then every second: the text still right? */
-    if (eep_cs_hits && GetTickCount() - last_check < 1000) return;
-    last_check = GetTickCount();
-    /* the version text ("v2.00." + the number's low 13 bits) goes with every join request and is the
+    if (!cur || strncmp(cur, major, 6)) return "";
+    const char *rest = cur + 6;
+    while (*rest >= '0' && *rest <= '9') rest++;
+    return !strncmp(cur, want, strlen(want)) && rest - cur == (long)strlen(want) ? NULL : rest;
+}
+static void cs_version_text(void)
+{
+    /* the version text ("v2.00.", The Art of Conquest "v1.00.", + the number's low 13 bits) goes with every join request and is the
        version in the main menu: made again from the corrected number. Anything after the number stays
        (NeoEE's dreXmod adds " (dreXmod 3.4)"). */
     typedef void *(__attribute__((thiscall)) *assign_fn)(void *, const char *);
@@ -1274,23 +1293,64 @@ static void checksum_fix(void)
     assign_fn assign = lle ? (assign_fn)GetProcAddress(lle, "??4UWideString@@QAEAAV0@PBD@Z") : NULL;
     text_fn text = lle ? (text_fn)GetProcAddress(lle, "??BUWideString@@QBEPBDXZ") : NULL;
     char want[16], ver[96];
-    snprintf(want, sizeof want, "v2.00.%04lu", (unsigned long)(written & 0x1fff));
-    const char *cur = text ? text((void *)0x913260) : NULL;
-    const char *rest = "";
-    if (cur && !strncmp(cur, "v2.00.", 6)) {
-        rest = cur + 6;
-        while (*rest >= '0' && *rest <= '9') rest++;
-        if (!strncmp(cur, want, strlen(want)) && rest - cur == (long)strlen(want)) return;   /* already right */
-    }
+    const char *major = PICK("v2.00.", "v1.00.");
+    void *string = (void *)(UINT_PTR)AT(0x913260);
+    if (!string) return;
+    snprintf(want, sizeof want, "%s%04lu", major, (unsigned long)(s_cs_written & 0x1fff));
+    const char *rest = after_number(text ? text(string) : NULL, major, want);
+    if (!rest) return;                                        /* already right */
     snprintf(ver, sizeof ver, "%s%.70s", want, rest);
-    if (assign) assign((void *)0x913260, ver);
-    ee_log("multiplayer: data check %lu, version %s (as without " EEP_NAME "'s menu and HUD files)", (unsigned long)written, ver);
+    if (assign) assign(string, ver);
+    ee_log("multiplayer: data check %lu, version %s (without " EEP_NAME "'s menu and HUD files%s)", (unsigned long)s_cs_written, ver,
+           s_cs_written == s_cs_plain ? "" : ", marked for the larger limits");
+}
+/* The number is the game's own minus what the menu and HUD files add, plus what the larger limits add (limits.c).
+   The marker is only put here, never in net_early: at the start it is not known yet whether the limits can be set. */
+static int s_cs_state;
+static DWORD s_cs_delta, s_cs_last;
+static void checksum_fix(void)
+{
+    if (s_cs_state < 0) return;
+    if (!s_cs_state) {
+        if (!cs_build_ok()) {
+            s_cs_state = -1;
+            ee_log("multiplayer: data check left as it is (another game build)");
+            return;
+        }
+        int n, m;
+        s_cs_delta = eep_cs_hits ? eep_cs_delta : cs_delta(&n, &m);
+        s_cs_state = 1;
+        if (!eep_cs_hits) ee_log("multiplayer: %d menu and HUD files are left out of the data check%s", n, m ? " (the game's own counted instead)" : "");
+    }
+    DWORD v = *cs_number();
+    if (!v) return;
+    if (v != s_cs_written) s_cs_plain = eep_cs_hits ? v : v - s_cs_delta;     /* a number fresh from the game */
+    DWORD number = limits_number(s_cs_plain);
+    if (!s_cs_delta && !s_cs_written && number == v) return;  /* nothing of EE+ is in it */
+    if (v != number) { *cs_number() = number; s_cs_last = 0; }
+    s_cs_written = number;
+    if (GetTickCount() - s_cs_last < 1000) return;             /* then every second: the text still right? */
+    s_cs_last = GetTickCount();
+    cs_version_text();
+}
+/* settles the larger limits (final: a network game is near, so they are not waited for any more) and puts the
+   number right before anything compares it */
+static void net_settle(int final)
+{
+    limits_settle(final);
+    lock();
+    checksum_fix();
+    unlock();
 }
 
 /* ------------------------------------------------------------------ every frame */
 void net_poll(void)
 {
+    ee_exit_frame();
+    limits_tick();
+    lock();
     checksum_fix();
+    unlock();
     if (cfg_auto_port < 0) {
         char ini[MAX_PATH];
         snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);

@@ -19,6 +19,8 @@
  * Build: i686-w64-mingw32-gcc (see Makefile). No code from other projects is used.
  */
 #include "d3d11_backend.h"
+#include "build.h"
+#include "music.h"
 #include <stdarg.h>
 
 #define NSLOTS 82
@@ -463,36 +465,100 @@ static void install_d3d_hooks(void)
    the exe file to 2560x1440); here the eight hard-coded sizes are set in memory to the game's own
    resolution (Game Window Width / Height, chosen in the launcher), so the menus match every screen
    size, also when the launcher changed it a moment ago. */
-/* 3.5: the game's registry key - GOG / Gold: Software\SSSI\Empire Earth, NeoEE: Software\Neo\Empire Earth
-   (the same game otherwise: NeoEE's exe has the code at the same addresses, the text at 0x8a9da0 differs) */
+/* 3.5: the game's registry key. Each edition's program names its own (NeoEE's; Steam's The Art of Conquest has Mad
+   Doc's), so it is read out of the program file, never guessed from the folder. */
+static const char *ee_key_in(const char *exe, int aoc)
+{
+    /* Steam's The Art of Conquest also names Empire Earth's key, to find Empire Earth: its own comes first.
+       Kept without their first letter: a program that holds this code (the tests) must not find these in itself. */
+    static const char *const ee[] = { "oftware\\Neo\\Empire Earth", "oftware\\SSSI\\Empire Earth", NULL };
+    static const char *const add_on[] = { "oftware\\Neo\\Art of Conquest", "oftware\\Mad Doc Software\\EE-AOC",
+                                          "oftware\\SSSI\\Art of Conquest", NULL };
+    static char found[64];
+    const char *const *known = aoc ? add_on : ee;
+    int hit = 0;
+    FILE *f = fopen(exe, "rb");
+    if (!f) return NULL;
+    long n = !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
+    char *b = n > 0 && n < (32 << 20) && !fseek(f, 0, SEEK_SET) ? malloc((size_t)n) : NULL;
+    if (b && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
+    fclose(f);
+    for (; b && *known && !hit; known++) {
+        size_t l = strlen(*known) + 1;                     /* with its end: not the start of a longer key */
+        for (const char *p = b; (size_t)(b + n - p) > l && (p = memchr(p, 'S', (size_t)(b + n - p) - l)) != NULL; p++)
+            if (!memcmp(p + 1, *known, l)) { snprintf(found, sizeof found, "S%s", *known); hit = 1; break; }
+    }
+    free(b);
+    return hit ? found : NULL;
+}
+/* the key of one program; one that names no known one gets the name used until now */
+static void ee_key_of(const char *program, char *key, size_t n)
+{
+    char exe[MAX_PATH], *slash;
+    snprintf(exe, sizeof exe, "%s", program);
+    slash = strrchr(exe, '\\');
+    int aoc = slash && !_stricmp(slash + 1, "EE-AOC.exe");
+    const char *found = ee_key_in(exe, aoc);
+    if (found) { snprintf(key, n, "%s", found); return; }
+    int neo = 0;
+    if (aoc) {
+        strcpy(slash + 1, "neoee.dll");
+        neo = GetFileAttributesA(exe) != INVALID_FILE_ATTRIBUTES;
+    }
+    snprintf(key, n, "S%s", !aoc ? "oftware\\SSSI\\Empire Earth" : neo ? "oftware\\Neo\\Art of Conquest" : "oftware\\SSSI\\Art of Conquest");
+}
 const char *ee_regkey(void)
 {
     static char key[64];
     if (key[0]) return key;
-    strcpy(key, "Software\\SSSI\\Empire Earth");
+    char exe[MAX_PATH] = "";
+    GetModuleFileNameA(NULL, exe, sizeof exe);
+    ee_key_of(exe, key, sizeof key);
+    const char *leaf = strrchr(exe, '\\');
+    ee_log("game: %s%s (HKCU\\%s)", strstr(key, "\\Neo\\") ? "NeoEE" : EEP_EDITIONS, leaf && !_stricmp(leaf + 1, "EE-AOC.exe") ? ", The Art of Conquest" : "", key);
+    return key;
+}
+
+/* where each pushed value is, in at[]; 0: not the expected code, nothing is to be changed */
+static int menu_sites(const DWORD *sites, int count, BYTE **at)
+{
     BYTE *base = (BYTE *)GetModuleHandleA(NULL);
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    MEMORY_BASIC_INFORMATION mi;
-    const char *t = (const char *)0x8a9da0;
-    if (nt->OptionalHeader.ImageBase == 0x400000 && VirtualQuery(t, &mi, sizeof mi) && mi.State == MEM_COMMIT &&
-        !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && !strncmp(t, "Software\\", 9) && strstr(t, "Empire Earth") && strlen(t) < 60)
-        strcpy(key, t);
-    /* 3.9: The Art of Conquest (EE-AOC.exe): Software\SSSI\Art of Conquest, NeoEE's: Software\Neo\Art of Conquest */
-    char exe[MAX_PATH] = "", *slash;
-    GetModuleFileNameA(NULL, exe, sizeof exe);
-    slash = strrchr(exe, '\\');
-    if (slash && !_stricmp(slash + 1, "EE-AOC.exe")) {
-        strcpy(slash + 1, "neoee.dll");
-        strcpy(key, GetFileAttributesA(exe) != INVALID_FILE_ATTRIBUTES ? "Software\\Neo\\Art of Conquest" : "Software\\SSSI\\Art of Conquest");
+    for (int i = 0; i < count; i++) {
+        at[i] = nt->OptionalHeader.ImageBase == 0x400000 && nt->OptionalHeader.SizeOfImage > 0x662000 ? (BYTE *)sites[i] : NULL;
+        if (!at[i] || at[i][-1] != 0x68) { ee_log("menu screen size: not this game build, left as it is"); return 0; }
+        DWORD v = *(DWORD *)at[i];
+        int height = !(i & 1);                     /* the pairs push the height first, then the width */
+        if (height ? (v < 600 || v > 4320) : (v < 800 || v > 7680)) { ee_log("menu screen size: unexpected values, left as it is"); return 0; }
     }
-    ee_log("game: %s%s (HKCU\\%s)", strstr(key, "\\Neo\\") ? "NeoEE" : EEP_EDITIONS, strstr(key, "Conquest") ? ", The Art of Conquest" : "", key);
-    return key;
+    return 1;
+}
+
+/* the height and width of each pair, written in one go; 0: the code could not be made writable */
+static int menu_write(BYTE **at, int count, DWORD w, DWORD h)
+{
+    BYTE *low = NULL;
+    const BYTE *high = NULL;
+    for (int i = 0; i < count; i++) {
+        if (!low || at[i] - 1 < low) low = at[i] - 1;
+        if (at[i] + 4 > high) high = at[i] + 4;
+    }
+    DWORD old;
+    if (!VirtualProtect(low, (SIZE_T)(high - low), PAGE_EXECUTE_READWRITE, &old)) return 0;
+    for (int i = 0; i < count; i++) *(DWORD *)at[i] = (i & 1) ? w : h;
+    VirtualProtect(low, (SIZE_T)(high - low), old, &old);
+    FlushInstructionCache(GetCurrentProcess(), low, (SIZE_T)(high - low));
+    return 1;
 }
 
 static void patch_menu_mode(void)
 {
-    /* the eight push immediates (addresses: the same in the GOG and the NeoEE exe) */
-    static const DWORD sites[8] = { 0x538b38, 0x538b3d, 0x65f2f9, 0x65f304, 0x65fac9, 0x65face, 0x661358, 0x66135d };
+    /* the push immediates, height and width of each pair (addresses: the same in the GOG and the NeoEE exe). The Art
+       of Conquest's Scenario Editor pushes 1024x768 too: that is not the menus' size, editor.c changes it */
+    static const DWORD empire[] = { 0x538b38, 0x538b3d, 0x65f2f9, 0x65f304, 0x65fac9, 0x65face, 0x661358, 0x66135d };
+    static const DWORD conquest[] = { 0x543c90, 0x543c95, 0x6768e3, 0x6768ee, 0x6770bd, 0x6770c2, 0x6789a2, 0x6789a7 };
+    const DWORD *sites = ON_AOC ? conquest : empire;
+    const int count = 8;
     DWORD w = 0, h = 0, n = sizeof w;
     HKEY k;
     if (RegOpenKeyExA(HKEY_CURRENT_USER, ee_regkey(), 0, KEY_READ, &k)) return;
@@ -501,21 +567,12 @@ static void patch_menu_mode(void)
     RegQueryValueExA(k, "Game Window Height", NULL, NULL, (BYTE *)&h, &n);
     RegCloseKey(k);
     if (w < 1024 || h < 768 || w > 7680 || h > 4320) return;
-    BYTE *base = (BYTE *)GetModuleHandleA(NULL);
-    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    BYTE *at[8];
-    for (int i = 0; i < 8; i++) {
-        at[i] = nt->OptionalHeader.ImageBase == 0x400000 && nt->OptionalHeader.SizeOfImage > 0x662000 ? (BYTE *)sites[i] : NULL;
-        if (!at[i] || at[i][-1] != 0x68) { ee_log("menu screen size: not this game build, left as it is"); return; }
-        DWORD v = *(DWORD *)at[i];
-        int height = !(i & 1);                     /* the pairs push the height first, then the width */
-        if (height ? (v < 600 || v > 4320) : (v < 800 || v > 7680)) { ee_log("menu screen size: unexpected values, left as it is"); return; }
-    }
-    DWORD old;
-    if (!VirtualProtect(at[0] - 1, (SIZE_T)(at[7] + 4 - at[0] + 1), PAGE_EXECUTE_READWRITE, &old)) return;
-    for (int i = 0; i < 8; i++) *(DWORD *)at[i] = (i & 1) ? w : h;
-    VirtualProtect(at[0] - 1, (SIZE_T)(at[7] + 4 - at[0] + 1), old, &old);
-    FlushInstructionCache(GetCurrentProcess(), at[0], (SIZE_T)(at[7] + 4 - at[0]));
+    char own[MAX_PATH];             /* The Art of Conquest without EE+'s menus keeps its own 4:3 ones */
+    snprintf(own, sizeof own, "%s\\Data\\db\\dbuiback.dat", g_dir);
+    if (ON_AOC && GetFileAttributesA(own) == INVALID_FILE_ATTRIBUTES) return;
+    BYTE *at[12];
+    if (!menu_sites(sites, count, at)) return;
+    if (!menu_write(at, count, w, h)) return;
     ee_log("menu screen size %lux%lu", w, h);
 }
 
@@ -550,9 +607,11 @@ static void startup_once(void)
     done = 1;
     run_launcher();                                 /* it may change the HUD files, hotkeys and settings read below */
     vanilla_early();
+    editor_early();
     net_early();   /* 3.5: before the game makes its data-check number */
     net_watch_mode();   /* 3.7: single player, host or join */
     modes_init();   /* 3.9.8: game modes */
+    music_fix();    /* 3.13.0: no crash after Load or Restart with the music on */
     ee_session_note(NULL);                          /* 3.6: the game is running (see session_end) */
     discord_start();   /* 3.9.7 */
     patch_menu_mode();

@@ -1,5 +1,51 @@
 # Changelog
 
+## EE+ 3.13.0
+
+New pages in the original stone and parchment, more tools in a match, a wiki, larger limits, and computer players that fight each other.
+
+**New pages, in the game's own look**
+- The main menu, Single Player, Random Map, Saved Games, Campaigns, Civilization Builder, Game Tools and Settings are laid out anew for wide screens, with the game's own stone, parchment, names and values. In a match the game menu, Save, Load and the questions are too.
+- Saved Games shows the match time of a saved game, and does not load a damaged one. The loading screen names the epochs and the unit limit of a random map.
+- Campaigns shows each campaign with its painting, its story, its missions and how far you are, on one page.
+- The Civilization Builder shows your bonuses by category, uses the whole width, and no name runs into its cost any more.
+- The Scenario Editor fills the screen, ultrawide too, with its tools at their right size.
+- Each page can be turned off by itself in `[Pages]` of `eeplus_renderer.ini`; the game's own page then shows, and it also shows when a page does not find the buttons it needs.
+
+**The wiki**
+- Every unit, building, technology, age, hero, wonder and civilization bonus with its price, its values, what it is strong and weak against, and where it comes from. It is made from the game's own data.
+- Open it from the main menu, or press F1 in a match for what is selected. Type to find.
+
+**In a match**
+- Computer players fight each other too. Each one picks its enemy among all of them, by how near and how strong it is and who attacked it, so they no longer all land on you at the same time. (`[Computer] FightEachOther=0` brings the game's own choice back.)
+- Army commands: Attack Move, Guard, Follow and Hold Fire (Hold Fire not online).
+- Idle army: one click selects the next soldier who stands around.
+- The tooltip of a resource says who gathers it: farming, hunting and foraging, fishing.
+- Esc closes what is open and otherwise opens the game menu.
+- The Engineer is chosen for each match on the setup screen, in single player. Online the game's own rules apply.
+
+**The Art of Conquest has the same**
+- Its menus and the panels of a match are made for wide screens and drawn twice as sharp, with a choice of screen and HUD size in the launcher.
+- The new pages, the wiki made from its own data, and the Scenario Editor on the whole screen.
+- The tools of a match with its 15 ages: match information, army commands, idle army, resource tooltips, the next age, the tech tree, the match report, the game modes, smarter computer players and larger limits.
+- Its own textures and icons are upscaled too, and it can use up to 4 GB of memory.
+
+**One game with every campaign**
+- If you have both games, Setup can make a third folder in which The Art of Conquest also plays Empire Earth's campaigns. Both games stay as they are, an update of EE+ renews the folder, and removing it keeps your saved games.
+
+**Larger limits**
+- 2000 units in a match and 10 citizens on one resource, when "Larger limits" is on in the launcher. Online only with players who have it on too.
+
+**Fixed**
+- Match information shows whole when anything is selected, and nothing of it stays on the bar when nothing is.
+- Selection rings are no longer drawn over the bars and the minimap.
+- The game menu in a match has one ground and one frame: the blue frame and the strip of parchment are gone, also after an update from an older version.
+- The match report leaves out the entry of 2,147,483,647 that some campaigns have, and shows the right age and match length.
+- The Art of Conquest on Steam uses EE+'s renderer and its own settings.
+- The launcher shows an update with its size, date and notes, and only offers one that has a Setup and its signature. The signature is checked before Setup is started.
+- Loading or restarting inside a match with the music on no longer crashes: the game handled one message of its music twice and so lost its music player.
+- A game that closes at once is started once more and then says so; one that hangs when you leave it is ended.
+
 ## EE+ 3.12.0
 
 The original look and feel are back, with EE+'s extras kept.

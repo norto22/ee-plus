@@ -5,11 +5,13 @@
    mode's start. The files are read through fopen / CreateFileA of the game and its engine DLL. */
 #include "canvas.h"
 #include "game.h"
+#include "engineer.h"     /* 3.13.0: the Engineer, a rule of one match */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
 static int s_note_pending;                    /* 3.9.9: the mode's rule is still to be shown (once per match) */
+static int s_used;                            /* the match's map read the mode's starting units */
 int g_mode;                                   /* 0 Standard, 1 Fast Start, 2 Nomad, 3 Regicide (the match's mode) */
 static const char *MODE_DIR[4] = { "", "FastStart", "Nomad", "Regicide" };
 
@@ -35,6 +37,7 @@ static const char *redirect(const char *path, char *buf, size_t n)
     if (_stricmp(base, "Common Initial Units.rmv") && _stricmp(base, "Tourney Common Initial Units.rmv")) return NULL;
     snprintf(buf, n, "%s\\" EEP_DIR "\\modes\\%s\\%s", g_dir, MODE_DIR[g_mode], base);
     if (GetFileAttributesA(buf) == INVALID_FILE_ATTRIBUTES) return NULL;
+    s_used = 1;
     return buf;
 }
 static int dbg_all;
@@ -125,6 +128,12 @@ void modes_init(void)
 static struct { BYTE *unit; int state; } s_king[9];       /* state 0 none yet, 1 alive, 2 fallen (resigned) */
 static double s_reg_start = -1, s_reg_last = -1;
 
+/* AT() of each of n places; 0 when the running program's is not known */
+static int places(const DWORD *ee, DWORD *at, int n)
+{
+    for (int i = 0; i < n; i++) if (!(at[i] = AT(ee[i]))) return 0;
+    return 1;
+}
 static BYTE *player_obj(int p)
 {
     if (!ee_readable((void *)(EE_PLAYERS + 4 * p), 4)) return NULL;
@@ -138,41 +147,54 @@ static BYTE *find_hero(BYTE *pl, BYTE *want)
     for (BYTE *e = *(BYTE **)(pl + 0x450); e && guard < 20000; e = *(BYTE **)(e + 0x0c), guard++) {
         if (!ee_readable(e, 0x40)) break;
         BYTE *u = *(BYTE **)(e + 0x30), *t = *(BYTE **)(e + 0x2c);
-        if (!u || *(int *)(e + 0x3c) <= 0 || !*(DWORD *)(e + 0x14) || !ee_readable(t + 0x4b8, 4)) continue;
+        if (!u || *(int *)(e + 0x3c) <= 0 || !*(DWORD *)(e + 0x14) || !ee_readable(t + EE_TYPE_ID, 4)) continue;
         if (want) { if (u == want) return u; continue; }
-        int id = *(int *)(t + 0x4b8);
-        if (id >= 0 && id <= ARMY_MAXID && army_cat[id] == 10) return u;
+        if (army_group(*(int *)(t + EE_TYPE_ID)) == 10) return u;
     }
     return NULL;
 }
+static int s_resign = -1, s_steps = -1;          /* what the two checks below found (-1: not looked yet) */
 static int resign_ok(void)
 {
-    static int ok = -1;
-    if (ok < 0) {
-        const BYTE *c = (const BYTE *)0x5d05cc;           /* push 10; call new; ...; call 0x5d125d; mov ecx,[0x91984c] */
-        ok = c[0] == 0x6a && c[1] == 0x10 && c[2] == 0xe8 && *(const BYTE *)0x5d05da == 0xe8 &&
-             *(const BYTE *)0x5d05e3 == 0x8b && *(const DWORD *)0x5d05e5 == EE_DISPATCH && *(const BYTE *)0x5d125d == 0x8b;
+    static const DWORD EE[5] = { 0x5d05cc, 0x5d05da, 0x5d05e3, 0x5d05e5, 0x5d125d };
+    if (s_resign < 0) {
+        DWORD at[5];                                      /* push 10; call new; ...; call 0x5d125d; mov ecx,[0x91984c] */
+        int ok = places(EE, at, 5);
+        const BYTE *c = ok ? (const BYTE *)(UINT_PTR)at[0] : NULL;
+        ok = ok && c[0] == 0x6a && c[1] == 0x10 && c[2] == 0xe8;
+        ok = ok && *(const BYTE *)(UINT_PTR)at[1] == 0xe8 && *(const BYTE *)(UINT_PTR)at[2] == 0x8b;
+        ok = ok && *(const DWORD *)(UINT_PTR)at[3] == EE_DISPATCH && *(const BYTE *)(UINT_PTR)at[4] == 0x8b;
         if (!ok) ee_log("modes: the resign call is not in this game build (Regicide is off)");
+        s_resign = ok;
     }
-    return ok;
+    return s_resign;
+}
+/* the steps of the resign handler this PC repeats for a computer player */
+static int resign_steps_ok(void)
+{
+    static const DWORD EE[5] = { 0x4bb95d, 0x4bb950, 0x52e2b7, 0x55bcea, 0x918300 };
+    if (s_steps < 0) {
+        DWORD at[5];                                      /* push [esi+45c]; mov ecx,edi; push 0; call 0x52e2b7; push 2; mov ecx,esi; call 0x55bcea */
+        int ok = places(EE, at, 5);
+        const BYTE *c = ok ? (const BYTE *)(UINT_PTR)at[0] : NULL;
+        ok = ok && c[0] == 0xff && c[1] == 0xb6 && *(const DWORD *)(c + 2) == 0x45c;
+        ok = ok && c[0xa] == 0xe8 && c[0xf] == 0x6a && c[0x10] == 2;
+        ok = ok && c[0x13] == 0xe8 && *(const BYTE *)(UINT_PTR)at[1] == 0x80;
+        if (!ok) ee_log("modes: the resign steps are not in this game build");
+        s_steps = ok;
+    }
+    return s_steps;
 }
 /* a computer player in single player: what the resign message does for its sender (0x4bb939..0x4bb970), done
    here for that player (the message itself always carries this PC's player) */
 static void resign_computer(int p)
 {
-    static int ok = -1;
-    if (ok < 0) {
-        const BYTE *c = (const BYTE *)0x4bb95d;          /* push [esi+45c]; mov ecx,edi; push 0; call 0x52e2b7; push 2; mov ecx,esi; call 0x55bcea */
-        ok = c[0] == 0xff && c[1] == 0xb6 && *(const DWORD *)(c + 2) == 0x45c && c[0xa] == 0xe8 && c[0xf] == 0x6a && c[0x10] == 2 &&
-             c[0x13] == 0xe8 && *(const BYTE *)0x4bb950 == 0x80;
-        if (!ok) ee_log("modes: the resign steps are not in this game build");
-    }
     BYTE *pl = player_obj(p);
-    if (!ok || !pl || !ee_readable(pl, 0x468) || pl[0x467]) return;
+    if (!resign_steps_ok() || !pl || !ee_readable(pl, 0x468) || pl[0x467]) return;
     typedef void (__attribute__((thiscall)) *a_fn)(void *, int, int);
     typedef void (__attribute__((thiscall)) *b_fn)(void *, int);
-    ((a_fn)0x52e2b7)((void *)0x918300, 0, *(int *)(pl + 0x45c));
-    ((b_fn)0x55bcea)(pl, 2);
+    ((a_fn)(UINT_PTR)AT(0x52e2b7))((void *)(UINT_PTR)EE_GAME, 0, *(int *)(pl + 0x45c));
+    ((b_fn)(UINT_PTR)AT(0x55bcea))(pl, 2);
     ee_log("modes: Regicide: computer player %d is out (his king fell)", p);
 }
 static void resign(int p, int me)
@@ -182,9 +204,10 @@ static void resign(int p, int me)
     typedef void *(__cdecl *new_fn)(unsigned);
     typedef void (__attribute__((thiscall)) *ctor_fn)(void *);
     typedef void (__attribute__((thiscall)) *send_fn)(void *, void *, int);
-    BYTE *m = ((new_fn)0x683718)(0x10);
+    if (!AT(0x683718)) return;
+    BYTE *m = ((new_fn)(UINT_PTR)AT(0x683718))(0x10);
     if (!m) return;
-    ((ctor_fn)0x5d125d)(m);
+    ((ctor_fn)(UINT_PTR)AT(0x5d125d))(m);
     void *disp = *(void **)EE_DISPATCH;
     if (!ee_readable(disp, 4)) return;
     ((send_fn)(*(void ***)disp)[6])(disp, m, 0xff);
@@ -196,6 +219,7 @@ static void mode_off(const char *why)
     if (g_mode) ee_log("modes: mode %d is off (%s)", g_mode, why);
     g_mode = 0; s_life = L_NONE; s_test = 0; s_note_pending = 0;
     s_reg_start = -1; memset(s_king, 0, sizeof s_king);
+    eng_end();
 }
 void modes_match_over(void) { if (s_life != L_STARTED) mode_off("the match is over"); }     /* graphs.c: the game's statistics opened */
 
@@ -218,27 +242,45 @@ static void mode_life(int in)
     }
     if ((s_life == L_STARTED || s_life == L_LEFT) && in && ms >= 0 && ms != s_start_ms) {
         /* a match that does not begin at its start is a loaded game, not the one started with the mode */
-        if (ms > 10000.0) { mode_off("another match"); return; }
+        if (ms > PICK(10000.0, 60000.0)) { mode_off("another match"); return; }
         s_life = L_MATCH; s_world = w; s_world_ms = ms;
+        eng_match();
         s_reg_start = -1;
         return;
     }
     if (s_life == L_LEFT && ++s_left_frames > 300 && ee_now() - s_left_t > 15000.0) mode_off("the match is over");
 }
 
+/* the match of a mode or of the Engineer: followed, and ended when this is no longer single player. 0: not on the screen */
+static int special_match(int in)
+{
+    if (g_mode > 0 && !s_test && !allowed()) mode_off("not a single-player match");
+    if (g_mode > 0 && s_test && net_role() > 0) mode_off("a network game");
+    if (eng_on() && net_role() > 0) mode_off("a network game");
+    if ((g_mode <= 0 && !eng_on()) || s_life == L_NONE) return in;
+    mode_life(in);
+    return s_life == L_MATCH ? in : 0;
+}
 static const wchar_t *MODE_NOTE[4][2] = { { L"", L"" }, { L"FAST START", L"Your town is already built." },
     { L"NOMAD", L"No Town Center: find a good place and build one." }, { L"REGICIDE", L"Protect your king. If he falls, you are out." } };
+/* the rule, once, when the match begins. The Art of Conquest's maps of planets (and Mars) bring their own starting
+   units, so no mode fits them: said, and the match is an ordinary one */
+static void rule_note(void)
+{
+    s_note_pending = 0;
+    if (ON_AOC && !s_used) {
+        toast_show(L"This map has its own start", L"The mode you chose has no effect on it.", 10000);
+        mode_off("the map has its own starting units");
+        return;
+    }
+    toast_show(MODE_NOTE[g_mode][0], MODE_NOTE[g_mode][1], 10000);
+}
 void modes_frame(void)                                    /* every frame, on the game's thread (Flip) */
 {
     int in = mi_in_match();
     cp_frame(in);    /* 3.10 */
-    if (g_mode > 0 && !s_test && !allowed()) mode_off("not a single-player match");
-    if (g_mode > 0 && s_test && net_role() > 0) mode_off("a network game");
-    if (g_mode > 0 && s_life != L_NONE) { mode_life(in); if (s_life != L_MATCH) in = 0; }
-    if (in && s_note_pending && g_mode > 0 && g_mode < 4) {           /* the rule, once, when the match begins */
-        s_note_pending = 0;
-        toast_show(MODE_NOTE[g_mode][0], MODE_NOTE[g_mode][1], 10000);
-    }
+    in = special_match(in);
+    if (in && s_note_pending && g_mode > 0 && g_mode < 4) rule_note();
     if (g_mode != 3) return;
     if (!in) return;                                      /* also a long pause: the kings are kept */
     BYTE *w = *(BYTE **)EE_WORLD;
@@ -317,6 +359,15 @@ static void set_choice(int c)
     WritePrivateProfileStringA("Modes", "Choice", v, ini);
 }
 static int usable(void) { return s_ctx == 1 && net_role() == 0; }            /* single player (see above) */
+/* EE+ pages: the Random Map page (page_setup.c) shows the mode itself, and says whether the game type is Random Map
+   (the game's own labels, which told this before, are not drawn under the page). c < 0: the choice stays. */
+static int s_ui;                                          /* the setup screen is watched: [Modes] is on */
+int modes_page_choice(void) { return s_ui ? choice() : -1; }
+void modes_page_set(int c, int random)
+{
+    if (c >= 0 && c <= 3 && c != choice()) set_choice(c);
+    s_random = random;
+}
 
 int modes_note_text(const char *s, int x, int y, int w, int h)
 {
@@ -429,6 +480,29 @@ static void show(const Shown *pic, int x, int y, RECT *at)
         quad_draw(pic->srv, &part[i], &src, pic->w, pic->h, QUAD_BLEND, G.rt_w, G.rt_h, NULL);
     }
 }
+/* 3.13.0: "Engineer", a tick box under the list (single player) */
+static Shown s_tick_pic;
+static RECT s_tick;
+static unsigned s_tick_hash;
+static void paint_tick(const Look *l)
+{
+    float k = s_k, h = s_fld_h / k, w = s_fld_w / k;
+    HFONT f = look_font(s_txt_h / CELL / k * l->s, 0, 0);
+    UINT how = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+    look_sunk(l, (Place){ 0, 0, h, h }, LIST_BACK, 0);
+    if (eng_wanted()) look_text(l, (Ink){ f, 0xffffff }, (Place){ 0, 0, h, h }, DT_CENTER | DT_VCENTER | DT_SINGLELINE, L"\x2714");
+    look_text(l, (Ink){ f, LOOK_LIGHT }, (Place){ h + 10, 0, w - h - 10, h }, how, L"Engineer unit");
+    DeleteObject(f);
+}
+static void draw_tick(void)
+{
+    SetRectEmpty(&s_tick);
+    if (s_open_list || !usable() || !eng_available()) return;
+    SIZE size = { s_fld_w, s_fld_h };
+    unsigned hash = (unsigned)eng_wanted() ^ (unsigned)(size.cx * 7 + size.cy * 1009) << 1 ^ (unsigned)gamma_inverse(1, 200) << 20;
+    if (!s_tick_pic.tex || hash != s_tick_hash) { canvas_over(size, s_k, paint_tick, 1, &s_tick_pic); s_tick_hash = hash; }
+    show(&s_tick_pic, s_field.left, s_field.bottom + (int)(8 * s_k), &s_tick);
+}
 static void draw_rule(int y)                              /* what the chosen mode does, in the right-hand column */
 {
     SIZE size = { s_fld_w, (int)(RULE_H * s_k) };
@@ -455,6 +529,7 @@ void modes_draw(void)                                     /* text.c: the session
     RECT all;
     show(&s_field_pic, s_field.left, top, &all);
     SetRectEmpty(&s_rule);
+    draw_tick();
     if (usable() && choice() > 0) draw_rule(top + (int)(44 * s_k));       /* under the Cheat Codes box */
     device_invalidate_rt();
 }
@@ -474,6 +549,13 @@ static void click_list(POINT p)                           /* any click closes th
     if (i >= 0) { set_choice(i); ee_log("modes: %ls chosen", MODE_NAME[i]); }
     s_open_list = 0;
 }
+static int click_tick(POINT p)
+{
+    static double last;                                   /* one click can arrive by two input paths */
+    if (!s_ctx || !PtInRect(&s_tick, p) || ee_now() - s_lbl_t > 4000.0) return 0;
+    if (ee_now() - last >= 250.0) { last = ee_now(); eng_set_wanted(!eng_wanted()); ee_log("engineer: ticked %d", eng_wanted()); }
+    return 1;
+}
 int modes_click(int gx, int gy)                           /* panel.c: a left click (game pixels), 1 = it was ours */
 {
     static double last;                                   /* one click can arrive by two input paths */
@@ -482,6 +564,7 @@ int modes_click(int gx, int gy)                           /* panel.c: a left cli
     if (!seen) s_open_list = 0;
     if (!seen || now - s_lbl_t > 4000.0) return 0;       /* the setup screen is not drawn (any more) */
     POINT p = { gx, gy }, own;
+    if (click_tick(p)) return 1;
     /* 3.9.9: also where Windows' own pointer is (NeoEE's dreXmod can draw the pointer itself, and the game's
        cursor position is then not seen) */
     if (!over_ours(p) && windows_pointer(&own) && over_ours(own)) p = own;
@@ -515,19 +598,23 @@ static int __attribute__((thiscall)) my_start(void *s, void *a, void *b)
     BYTE *w;
     g_mode = usable() && s_random ? choice() : 0;
     s_test = 0;
-    s_life = g_mode > 0 ? L_STARTED : L_NONE;
+    eng_start(usable() && s_ui && eng_wanted());     /* online the rules are the game's own */
+    s_life = g_mode > 0 || eng_on() ? L_STARTED : L_NONE;
     s_start_ms = world_ms(&w);                            /* an earlier match's time may still stand there */
     s_note_pending = g_mode > 0;
+    s_used = 0;
     cp_match_starts(usable() && s_random, g_mode);   /* 3.10: the computer players */
     ee_log("modes: the game starts (%s, %ls)", s_ctx == 1 ? "single player" : s_ctx == 2 ? "host" : "client", MODE_NAME[g_mode]);
     s_ctx = 0; s_open_list = 0;
     return o_start(s, a, b);
 }
 static int __attribute__((thiscall)) my_cancel(void *s, void *a, void *b) { s_ctx = 0; s_open_list = 0; return o_cancel(s, a, b); }
-static int hook_ev(DWORD at, DWORD expect, void *repl, ev_fn *orig)
+static int hook_ev(DWORD ee_at, DWORD ee_expect, void *repl, ev_fn *orig)
 {
-    DWORD old;
-    if (*(DWORD *)at != expect || !VirtualProtect((void *)at, 4, PAGE_READWRITE, &old)) return 0;
+    DWORD old, at = AT(ee_at), expect = AT(ee_expect);
+    if (!at || !expect) return 0;
+    if (!ee_readable((void *)at, 4) || *(DWORD *)at != expect) return 0;
+    if (!VirtualProtect((void *)at, 4, PAGE_READWRITE, &old)) return 0;
     *orig = *(ev_fn *)at;
     *(void **)at = repl;
     VirtualProtect((void *)at, 4, old, &old);
@@ -541,7 +628,7 @@ static void modes_ui_init(void)
 }
 void modes_release(void)
 {
-    Shown *const pics[2] = { &s_field_pic, &s_rule_pic };
-    for (int i = 0; i < 2; i++) { SAFE_RELEASE(pics[i]->srv); SAFE_RELEASE(pics[i]->tex); }
-    s_field_hash = s_rule_hash = 0;
+    Shown *const pics[3] = { &s_field_pic, &s_rule_pic, &s_tick_pic };
+    for (int i = 0; i < 3; i++) { SAFE_RELEASE(pics[i]->srv); SAFE_RELEASE(pics[i]->tex); }
+    s_field_hash = s_rule_hash = s_tick_hash = 0;
 }

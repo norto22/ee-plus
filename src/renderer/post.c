@@ -12,6 +12,7 @@
  * 0 there): HUD areas the game keeps from frame to frame must never be processed twice.
  */
 #include "d3d11_backend.h"
+#include "game.h"
 
 
 typedef struct { float dst[4], src[4], px[4], wb[4], grade[4], shade[4], haze[4], zr[4], wx[4], cam[4];
@@ -167,10 +168,10 @@ static int ensure_targets(void)
 /* The names are the game's own texts in the loaded Language.dll (30145 Prehistoric Age .. 30158 Nano Age), so any
    language works; the English words are for a Language.dll without them. */
 enum { LANG_AGE = 30145 };
-static char s_age_name[15][64];
+static char s_age_name[16][64];              /* 1..15: The Art of Conquest's Space Age follows the Nano Age (30159) */
 void post_age_names(HMODULE lang)
 {
-    for (int e = 1; e <= 14; e++) {
+    for (int e = 1; e <= EE_AGES; e++) {
         s_age_name[e][0] = 0;
         if (lang && LoadStringA(lang, LANG_AGE + e - 1, s_age_name[e], sizeof s_age_name[e]) < 3) s_age_name[e][0] = 0;
     }
@@ -179,7 +180,7 @@ int post_age_of(const char *s)
 {
     size_t best = 0;
     int age = 0;
-    for (int e = 1; e <= 14; e++) {              /* the longest one: "WW I" is also in "WW II" */
+    for (int e = 1; e <= EE_AGES; e++) {         /* the longest one: "WW I" is also in "WW II" */
         size_t n = strlen(s_age_name[e]);
         if (n > best && strstr(s, s_age_name[e])) { best = n; age = e; }
     }
@@ -189,9 +190,9 @@ int post_age_of(const char *s)
     static const struct { const char *k; int e; } names[] = {
         { "Prehistoric", 1 }, { "Stone", 2 }, { "Copper", 3 }, { "Bronze", 4 }, { "Dark", 5 }, { "Middle", 6 },
         { "Renaissance", 7 }, { "Imperial", 8 }, { "Industrial", 9 }, { "WW2", 11 }, { "World War II", 11 }, { "WW1", 10 },
-        { "World War I", 10 }, { "Modern", 12 }, { "Digital", 13 }, { "Nano", 14 } };
+        { "World War I", 10 }, { "Modern", 12 }, { "Digital", 13 }, { "Nano", 14 }, { "Space Age", 15 } };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
-        if (strstr(s, names[i].k)) return names[i].e;
+        if (names[i].e <= EE_AGES && strstr(s, names[i].k)) return names[i].e;
     return 0;
 }
 int post_note_text(const char *s, int x, int y)

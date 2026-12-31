@@ -11,6 +11,8 @@ from paths import need
 
 @functools.lru_cache(maxsize=None)
 def model(kind, scale):
+    # `make data` runs several of these side by side: with a thread for every core in each they only wait for each other
+    cv2.setNumThreads(1)
     m = cv2.dnn_superres.DnnSuperResImpl_create()
     m.readModel(os.path.join(need('EEP_SR_MODELS'), f'{kind.upper()}_x{scale}.pb'))
     m.setModel(kind, scale)

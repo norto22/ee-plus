@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 import build_mod
+import civ_font
 import eedb
 import techtree
 from eedb import DB
@@ -151,6 +152,30 @@ def test_a_larger_hud_gets_its_own_fonts(tmp_path):
     assert [len(r[0]) for r in DB(str(tmp_path / 'dbuifonts.dat')).records()] == [100] * 5
 
 
+def test_the_builders_lists_get_a_smaller_font_of_their_own(tmp_path):
+    """as large as the other text, "Build Time Decrease" ran into its cost"""
+    f = fonts(tmp_path)
+    c = table(tmp_path, 'dbuicontrols.dat', [control(n, 7, 0, 1, _34=2) for n in civ_font.CIV_LISTS] + [control('other', 7, 0, 1, _34=2)])
+    build_mod.scale_fonts(f, c)
+    build_mod.civ_font(f, c)
+    size = {r[2]: r[4] for r in f.records()}
+    lists = [size[r[34]] for r in c.records()]
+    assert lists == [24, 24, 33]
+    # measured at 3440x1440 (text 100 %): a list starts at 1085, a bonus 145 further, its cost at 1595; the longest name is 540 wide
+    k = lists[0] / lists[2]
+    assert 1085 + (145 + 540) * k < 1595
+
+
+def test_in_the_art_of_conquest_a_larger_hud_does_not_grow_the_builders_lists(tmp_path):
+    """their columns stay as wide as they are: at HUD 130 the menus' text grows by 15 %, a name ran into its cost"""
+    f = fonts(tmp_path)
+    c = table(tmp_path, 'dbuicontrols.dat', [control(n, 7, 0, 1, _34=2) for n in civ_font.CIV_LISTS])
+    build_mod.scale_fonts(f, c, 1.3)
+    build_mod.civ_font(f, c, 1.3)
+    size = {r[2]: r[4] for r in f.records()}
+    assert [size[r[34]] for r in c.records()] == [21, 21]
+
+
 SIZES = [(w, h, k) for w, h in ((1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)) for k in (1.0, 1.15, 1.3)]
 
 
@@ -207,8 +232,26 @@ def test_a_missing_menu_background_stops_the_build(tmp_path, monkeypatch, capsys
     monkeypatch.setitem(sys.modules, 'widescreen', types.SimpleNamespace(widescreen=lambda img: img))
     back = table(tmp_path, 'dbuiback.dat', [record('dbuiback.dat', 'main', _1=DB.mk('Textures\\Main'), _14=600, _15=800, _17=0, _18=3, _19=0, _20=3, _21=4, _22=3)])
     with pytest.raises(SystemExit, match='textures.main'):
-        build_mod.build_backgrounds(back, str(tmp_path / 'out'))
+        build_mod.build_backgrounds(back, table(tmp_path, 'dbuiforms.dat', []), str(tmp_path / 'out'))
     assert 'Main skipped' in capsys.readouterr().out
+
+
+def test_only_the_ground_of_a_whole_screen_is_made_wide(tmp_path, monkeypatch):
+    monkeypatch.setenv('EEP_UNPACKED', str(tmp_path / 'unpacked'))
+    monkeypatch.setattr(build_mod, 'SCREENS', {'textures\\main'})
+    monkeypatch.setattr(build_mod, 'in_game', lambda key: True)
+    monkeypatch.setattr(build_mod, 'load_atlas', lambda *a: Image.new('RGB', (4, 3)))
+    monkeypatch.setattr(build_mod, 'write_tiles', lambda *a: (10, 6))
+    monkeypatch.setitem(sys.modules, 'widescreen', types.SimpleNamespace(widescreen=lambda img: img.resize((16, 9))))
+    ground = dict(_6=1.25, _7=1.25, _14=480, _15=640, _17=0, _18=3, _19=0, _20=3, _21=3, _22=2)         # from edge to edge of its form
+    back = table(tmp_path, 'dbuiback.dat', [record('dbuiback.dat', 'main', _1=DB.mk('Textures\\Main'), _11=12, **ground),
+                                            record('dbuiback.dat', 'game menu', _1=DB.mk('Textures\\Menu'), _11=28, **ground)])
+    forms = table(tmp_path, 'dbuiforms.dat', [record('dbuiforms.dat', 'Main Menu', _3=12), record('dbuiforms.dat', 'In-game Options', _3=28, _6=0.225, _7=0.776)])
+    main, menu = back.records()
+    before = list(menu)
+    build_mod.build_backgrounds(back, forms, str(tmp_path / 'out'))
+    assert (main[14], main[15], main[21], main[22]) == (9, 16, 10, 6)
+    assert menu == before
 
 
 CFG = '// lobby\r\nDirServer: a.example:15101\t// first\r\nCheckForInternet: true\r\nOther: 1\r\n'
@@ -256,3 +299,16 @@ def test_a_picture_is_doubled_without_its_added_border(monkeypatch, mode):
     upscale.upscale(img, 'edsr', 2, wrap=True)
     assert tuple(m.seen[0, 0]) == tuple(np.asarray(img.convert('RGB'))[0, 2][::-1])    # ... or the other side
     monkeypatch.delitem(sys.modules, 'upscale')
+
+
+def test_the_editor_ground(tmp_path):
+    build_mod.editor_ground(str(tmp_path / 'Data/Textures/eepl_edstone.sst'))
+    raw = (tmp_path / 'Data/Textures/eepl_edstone.sst').read_bytes()
+    assert struct.unpack_from('<II', raw, 6) == (256, 256)
+    px = np.frombuffer(raw[15 + 18:], np.uint8).reshape(256, 256, 3)[::-1, :, ::-1].astype(int)   # as seen, red first
+    assert tuple(px[1, 0]) == (0x26, 0x25, 0x1f)                                                  # the joint at its head
+    stone = px[5:]
+    assert abs(stone.mean(axis=(0, 1)) - (0x96, 0x94, 0x87)).max() < 3
+    assert abs(stone[:, 0] - stone[:, -1]).mean() < 6                                             # the tiles meet unseen
+    build_mod.editor_ground(str(tmp_path / 'again/Data/Textures/eepl_edstone.sst'))
+    assert (tmp_path / 'again/Data/Textures/eepl_edstone.sst').read_bytes() == raw

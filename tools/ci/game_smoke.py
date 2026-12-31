@@ -20,11 +20,13 @@ from winebox import Box  # noqa: E402
 GAME = os.environ.get('EEP_GAME', '/work/game/Empire Earth')
 BASE = os.environ.get('EEP_BASELINE', '/work/baseline')
 OUT = os.path.join(ROOT, 'build', 'smoke')
+STARTED = 'HKCU\\' + product.NAMES['EEP_REG_KEY'] + r'\Started'
 SECONDS = int(os.environ.get('EEP_SMOKE_SECONDS', '90'))
 KEY = r'HKCU\Software\SSSI\Empire Earth'
 OLD = product.load(os.path.join(ROOT, 'tests', 'legacy', 'product.h'))
 NEW = product.NAMES
 WATCHED = 'network: single player, host and join are watched'
+MENU_DRAWN = 'frames/s at 1024x768'                          # the films before it are drawn at 640x480
 MILESTONES = ('Direct3D 11 backend ready', 'game resolution', 'swap chain', 'frames/s at')
 
 
@@ -72,6 +74,8 @@ def play(names, programs, ini, card, tag=''):
         box.reg(KEY, 'Rasterizer Name', names['EEP_RENDERER_NAME'])
         for name, value in (('Game Bit Depth', 32), ('Texture Bit Depth', 32), ('Game Window Width', 1024), ('Game Window Height', 768)):
             box.reg(KEY, name, value, 'REG_DWORD')
+        # not this copy's first start, at which EE+'s launcher takes the monitor's size: both draw at the same one
+        box.reg(STARTED, 'Z:' + folder.replace('/', '\\'), '-')
         box.start(names['EEP_LAUNCHER_EXE'], cwd=folder)
         for _ in range(40):                                 # Enter is the launcher's Play
             time.sleep(3)
@@ -82,7 +86,7 @@ def play(names, programs, ini, card, tag=''):
         latest = end + 180                                  # a busy server starts the game slowly
         while time.time() < end:
             time.sleep(5)
-            if time.time() > end - 10 and end < latest and MILESTONES[-1] not in read_log(folder, names):
+            if time.time() > end - 10 and end < latest and MENU_DRAWN not in read_log(folder, names):
                 end = min(end + 60, latest)
             if time.time() > end - 50:
                 box.key('Escape')                           # past the films, to the main menu; it does nothing there
@@ -118,10 +122,14 @@ def own_picture(folder, names, png):
     """the frame as the card drew it: the renderer saves it when it finds this file"""
     from PIL import Image
     open(os.path.join(folder, names['EEP_FILE_PREFIX'] + 'trace_now'), 'wb').close()
-    time.sleep(8)
-    found = sorted(glob.glob(os.path.join(folder, 'dump_tb_*.bmp')))
+    end, found = time.time() + 90, []                       # a busy server draws less than one frame a second
+    while not found and time.time() < end:
+        time.sleep(2)
+        found = glob.glob(os.path.join(folder, 'dump_tb_*.bmp'))
     if not found:
         return 0
+    time.sleep(6)                                           # the file is whole, and the next one is there
+    found = sorted(glob.glob(os.path.join(folder, 'dump_tb_*.bmp')), key=os.path.getmtime)
     with Image.open(found[-1]) as im:
         im.convert('RGB').save(png)
         return len(im.convert('RGB').getcolors(1 << 24))
@@ -130,7 +138,9 @@ def own_picture(folder, names, png):
 def same_screen(a, b, card):
     """how much of the picture differs, 0 to 1 (moving water and the cursor differ a little)"""
     from PIL import Image, ImageChops
-    x, y = (Image.open(os.path.join(OUT, f'game-{n["EEP_ID"]}{"-card" if card else ""}.png')).convert('L').resize((320, 200)) for n in (a, b))
+    pictures = (Image.open(os.path.join(OUT, f'game-{n["EEP_ID"]}{"-card" if card else ""}.png')).convert('L') for n in (a, b))
+    # without the black bars beside a 4:3 menu: 3.10.0 saves its frame without them
+    x, y = (im.crop(im.point(lambda v: 255 * (v > 16)).getbbox()).resize((320, 200)) for im in pictures)
     d = ImageChops.difference(x, y).histogram()
     return sum(d[24:]) / (320 * 200)
 
@@ -163,19 +173,22 @@ def launcher_in(box):
     return bad
 
 
+def with_line(ini, section, key, value):
+    """the settings file with this value in a line that it has already"""
+    new, n = re.subn(rf'(?ms)(^\[{section}\].*?^{key}=)\d', rf'\g<1>{value}', ini, count=1)
+    if not n:
+        sys.exit(f'game-smoke: the settings file has no [{section}] {key}')
+    return new
+
+
 def settings():
     """the settings files of 3.10.0 and of this one, and this one's with the game modes off"""
     with open(os.path.join(BASE, 'ee2k_renderer.ini'), encoding='utf-8', newline='') as f:
-        old = f.read()
+        old = with_line(f.read(), 'Debug', 'TraceCalls', 1)                 # the log says the frame rate
     with open(os.path.join(ROOT, 'src', 'renderer', 'eeplus_renderer.ini'), encoding='utf-8', newline='') as f:
-        new = product.stamp(f.read())
-    old, new = (re.sub(r'(?m)^TraceCalls=\d', 'TraceCalls=1', ini) for ini in (old, new))       # the log says the frame rate
-    if 'TraceCalls=1' not in old or 'TraceCalls=1' not in new:
-        sys.exit('game-smoke: the settings file has no TraceCalls line')
-    modes_off = re.sub(r'(?ms)(^\[Modes\].*?^Enabled=)1', r'\g<1>0', new)
-    if modes_off == new:
-        sys.exit('game-smoke: the settings file has no [Modes] Enabled=1')
-    return old, new, modes_off
+        new = with_line(product.stamp(f.read()), 'Debug', 'TraceCalls', 1)
+    new = with_line(new, 'Pages', 'MainMenu', 0)                            # the game's own main menu, to compare with 3.10.0's
+    return old, new, with_line(new, 'Modes', 'Enabled', 0)
 
 
 def play_all(ways):

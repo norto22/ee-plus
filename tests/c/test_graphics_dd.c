@@ -1,7 +1,15 @@
 /* dd_main.c on a Direct3D 11 made of counters: pixel formats, the picture in the window, a lost graphics card, hidden pictures,
    new resolutions, no memory, copies between surfaces. */
 #include "test_graphics_fake.h"
+static HANDLE WINAPI fake_prop(HWND w, LPCSTR name);
+static BOOL WINAPI fake_post(HWND w, UINT m, WPARAM wp, LPARAM lp);
+static int fake_in_match(void);
+#define GetPropA fake_prop
+#define PostMessageA fake_post
+#define SetForegroundWindow(w) ((void)(w), TRUE)          /* the real one starts Wine's desktop */
+#define mi_in_match fake_in_match
 #include "../../src/renderer/dd_main.c"
+#undef mi_in_match
 #include "check.h"
 
 static double t_clock;                                    /* (only for the parts that wait) */
@@ -313,6 +321,33 @@ static void minimap(IDirectDraw7 *dd)
     IDirectDrawSurface7_Release(tex);
 }
 
+/* window mode in a match: nothing starts the loop in which Windows waits for the mouse on the title bar */
+static int t_match, t_posted;
+static UINT t_got;
+static LRESULT CALLBACK game_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) { (void)h; (void)wp; (void)lp; t_got = m; return 0; }
+static HANDLE WINAPI fake_prop(HWND w, LPCSTR name) { (void)w; (void)name; return (HANDLE)game_proc; }
+static BOOL WINAPI fake_post(HWND w, UINT m, WPARAM wp, LPARAM lp) { (void)w; (void)m; (void)lp; t_posted = (int)wp; return TRUE; }
+static int fake_in_match(void) { return t_match; }
+static int reaches(UINT m, WPARAM wp) { t_got = 0; sub_proc(F_GAME, m, wp, 0); return t_got == m; }
+static void title_bar(void)
+{
+    static const struct { UINT m; WPARAM wp; } loop[] = { { WM_NCLBUTTONDOWN, HTCAPTION }, { WM_NCLBUTTONDOWN, HTSYSMENU }, { WM_NCLBUTTONDBLCLK, HTCAPTION }, { WM_NCLBUTTONDOWN, HTCLOSE },
+        { WM_NCRBUTTONUP, HTCAPTION }, { WM_SYSCOMMAND, SC_MOVE | HTCAPTION }, { WM_SYSCOMMAND, SC_KEYMENU }, { WM_SYSCOMMAND, SC_MOUSEMENU | 3 } };
+    int menu = 1, match = 0, n = (int)(sizeof loop / sizeof loop[0]);
+    cfg.window = 1; G.sub_hwnd = F_GAME; s_win = (RECT){ 0, 0, 100, 100 };
+    t_match = 0;
+    for (int i = 0; i < n; i++) menu &= reaches(loop[i].m, loop[i].wp);
+    t_match = 1;
+    for (int i = 0; i < n; i++) match += reaches(loop[i].m, loop[i].wp);
+    CHECK("window mode: outside a match the title bar works as Windows has it", menu);
+    CHECK("  in a match no press on it and no system menu stops the game", !match);
+    CHECK("  minimize and close still arrive", reaches(WM_SYSCOMMAND, SC_MINIMIZE) && reaches(WM_SYSCOMMAND, SC_CLOSE | HTCLOSE));
+    t_posted = 0;
+    CHECK("  and so do their buttons, when they are let go", !reaches(WM_NCLBUTTONUP, HTMINBUTTON) && t_posted == SC_MINIMIZE);
+    CHECK("  the game's own keys and clicks are not touched", reaches(WM_LBUTTONDOWN, 0) && reaches(WM_KEYDOWN, VK_ESCAPE) && reaches(WM_NCLBUTTONDOWN, HTCLIENT));
+    cfg.window = 0; G.sub_hwnd = NULL; t_match = 0;
+}
+
 int main(void)
 {
     f_start();
@@ -320,6 +355,7 @@ int main(void)
     cfg.window = 0; cfg.scaling = 0; cfg.debug = 0;
     formats();
     window_picture();
+    title_bar();
     IDirectDraw7 *dd = NULL;
     CHECK("the backend starts", my_DirectDrawCreateEx(NULL, (void **)&dd, &IID_IDirectDraw7, NULL) == DD_OK);
     dd_from(dd)->hwnd = F_GAME;

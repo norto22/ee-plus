@@ -102,8 +102,8 @@ def c_literals(source):
 
 
 # made on the player's PC, so not in the package: the installer's copy of the game's own renderer, the launcher's hotkeys,
-# the list of open router ports
-MADE_THERE = ('EEPlus/eeplus_tnl_base.dll', 'EEPlus/hotkeys/active.txt', 'EEPlus/open_ports.txt*', 'EEPlus/hotkeys/dbbuttons.base.dat', 'EEPlus/hotkeys', 'EEPlus/hud/*')
+# the list of open router ports, why larger limits had no effect
+MADE_THERE = ('EEPlus/eeplus_tnl_base.dll', 'EEPlus/hotkeys/active.txt', 'EEPlus/open_ports.txt*', 'EEPlus/limits_off.txt', 'EEPlus/hotkeys/dbbuttons.base.dat', 'EEPlus/hotkeys', 'EEPlus/hud/*')
 # the game's own button list: the package must not hold it (docs/AUDIT.md, packaging)
 GAME_OWNED = ('EEPlus/hotkeys/dbbuttons.original.dat',)
 
@@ -114,6 +114,7 @@ def made_textures():
     larger = re.search(r'^CONTROL_ART = \{(.*?)^\}', text('src/art.py'), re.S | re.M)
     made = {k.replace(' ', '_') for k in re.findall(r"^    'textures\\\\([\w ]+)',", screens[1], re.M)}
     made |= set(re.findall(r"^    '[\w ]+': '(\w+)',", larger[1], re.M))
+    made |= set(re.findall(r"\{TEX\}(\w+)\.sst'", text('src/build_mod.py')))
     if len(made) < 12:
         raise SystemExit(f'names-check: only {len(made)} texture names found in the build scripts: the patterns in checks.py no longer match')
     return made

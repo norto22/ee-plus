@@ -106,17 +106,19 @@ def open_launcher(box, folder, picture):
     box.picture(picture)
 
 
-def main_menu(box, picture):
+def main_menu(box, folder, picture):
     """Play, then past the films: (is the game running, how many colours it shows)"""
     for _ in range(20):
         box.key('Return')
         time.sleep(3)
         if box.running('Empire Earth.exe'):
             break
-    time.sleep(36)
-    for _ in range(21):
+    log = os.path.join(folder, NAMES['EEP_LOG'])
+    end = time.time() + 400                             # a busy server needs minutes to start it
+    while time.time() < end and not (os.path.exists(log) and 'MainMenu opens' in open(log, encoding='latin-1').read()):
         time.sleep(4)
         box.key('Escape')
+    time.sleep(10)
     return box.running('Empire Earth.exe'), box.picture(picture)
 
 
@@ -139,7 +141,7 @@ def main(game, setup, out):
         box.reg(r'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 254760', 'InstallLocation', 'Z:' + top.replace('/', '\\'), view=64)
         code = install(box, setup, folder, out)
         open_launcher(box, folder, os.path.join(out, 'launcher.png'))
-        alive, colours = main_menu(box, os.path.join(out, 'main-menu.png'))
+        alive, colours = main_menu(box, folder, os.path.join(out, 'main-menu.png'))
         box.kill()
         show(box, folder, out)
         print(f'the game is {"still running" if alive else "NOT running"}, the picture has {colours} colours')
