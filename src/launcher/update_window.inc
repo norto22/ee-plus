@@ -76,6 +76,7 @@ static void up_paint(void)
     }
     if (g_update != 1) {
         update_line(s, 256);
+        if (g_update == 2) wcscat(s, L"   Setup opens by itself when this is done.");
         text(f_hint, LOOK_TITLE, 28, UP_BOTTOM + 66, LW - 56, 24, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, s);
     } else text(f_hint, LOOK_SOFT, 28, UP_BOTTOM + 66, LW - 56, 24, DT_LEFT | DT_SINGLELINE,
                 L"Setup updates every copy of the game and keeps your settings.");

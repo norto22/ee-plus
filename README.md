@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/hero.jpg" alt="A Bronze Age harbour with the new water and lighting" width="100%"></p>
 
-<h1 align="center">EE+ 3.13.0</h1>
+<h1 align="center">EE+ 3.13.1</h1>
 
 <p align="center"><b>A fan-made remaster of Empire Earth (2001)</b><br>
 A new DirectX 11 renderer, the original interface made sharp for widescreen and 4K, and tools for your matches.</p>

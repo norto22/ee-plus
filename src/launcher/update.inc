@@ -2,8 +2,8 @@
  *
  * At every start (in the background), and on "Check for updates", the launcher asks GitHub for the latest release of
  * EEP_UPDATE_REPO. If its version (the release's tag, "v4.0" or "4.0") is newer than this one and its own list of files
- * names both "EE Plus Setup.exe" and its signature ("....exe.sig"), the status line says so in gold; a click shows the
- * version, size, date and notes (update_window.inc). "Update now" downloads the two into a new temporary folder, checks
+ * names both "EE Plus Setup.exe" and its signature ("....exe.sig"), the footer has an Update button. One click (3.13.1)
+ * shows the version, size, date and notes (update_window.inc) and downloads the two into a new temporary folder, checks
  * them, starts Setup and closes the launcher (Setup replaces the launcher, finds every copy of the game again and
  * starts the launcher when it is done). An address is never guessed: when no list can be read, nothing is offered.
  * 3.11: only a Setup signed with the release key runs (update_allow; tools/release/sign_setup.py signs). [Update]
@@ -327,6 +327,9 @@ static DWORD WINAPI update_thread(void *unused)
 static void up_open(void);                 /* update_window.inc */
 
 static int g_update_click(void) { return g_update == 1 || g_update == 3; }
+static int update_there(void) { return g_update != 0; }
+/* does a click on the status line repair? Not while an update downloads or failed: the line then speaks of that */
+static int repair_first(void) { return g_repair && g_update < 2; }
 
 /* the folders of earlier downloads, whole or not, and what the launcher before 3.11 left in the temporary folder */
 static void update_cleanup(void)
@@ -476,7 +479,8 @@ static void update_line(wchar_t *out, int n)
 {
     const wchar_t *v = update_version();
     out[0] = 0;
-    if (g_update == 1) wfmt(out, n, EEP_W(EEP_NAME) L" %s is out: click here to update", v);
+    if (g_update == 1 && g_repair) wfmt(out, n, L"A repair is due: the update does that too. Click here to only repair.");
+    else if (g_update == 1) wfmt(out, n, EEP_W(EEP_NAME) L" %s is out: click here to update", v);
     else if (g_update == 2) {
         LONG p = g_upd_pct;
         if (p >= 0) wfmt(out, n, L"Downloading " EEP_W(EEP_NAME) L" %s...  %ld%%", v, (long)p);
@@ -488,10 +492,19 @@ static void update_line(wchar_t *out, int n)
     else if (g_upd_look == LOOK_NO_ANSWER) wfmt(out, n, L"Could not check for updates: GitHub did not answer");
     else if (g_upd_look == LOOK_SAME && g_upd_asked) wfmt(out, n, L"You have the newest " EEP_W(EEP_NAME) L" (" EEP_W(EEP_VERSION) L")");
 }
+/* the footer's button, once there is an update */
+static void update_button(wchar_t *out, int n)
+{
+    LONG p = g_upd_pct;
+    if (g_update == 1) wfmt(out, n, L"Update to %s", update_version());
+    else if (g_update == 3) wfmt(out, n, L"Try again");
+    else if (p >= 0) wfmt(out, n, L"Updating: %ld%%", (long)p);
+    else wfmt(out, n, L"Updating...");
+}
 static void update_status(void)
 {
     wchar_t line[256];
-    if (g_repair) return;                       /* a repair comes first; the footer then has the update (button 6) */
+    if (g_repair && !g_update) return;          /* a repair is news; that there is no update is not */
     update_line(line, 256);
     /* a look of its own does not take the place of other news */
     if (line[0] && (g_update || g_checking || g_upd_asked || !g_status[0])) wcscpy(g_status, line);

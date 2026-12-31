@@ -38,7 +38,8 @@ static UINT pointer_edge(int cursor, UINT pad, UINT most)
 void pk_picture_keep(void)
 {
     static int frames;
-    if (!G.dev || !G.rt || ++frames % 30 != 0 || !picture_room()) return;
+    /* the first one soon, but not before the game has drawn itself without its buttons */
+    if (!G.dev || !G.rt || ++frames % (pk.have_pic ? 30 : 3) != 0 || !picture_room()) return;
     UINT W = (UINT)G.rt_w, H = (UINT)G.rt_h, pad = H / 12;
     UINT l = pointer_edge(g_cursor_x, pad, W), t = pointer_edge(g_cursor_y, pad, H);
     UINT r = l + pad < W ? l + pad : W, b = t + pad < H ? t + pad : H;
@@ -80,6 +81,10 @@ void page_draw(int W, int H)
             RECT src = crop_of(s_pic_w, s_pic_h, ww / hh, pk.pics[i].u, pk.pics[i].v);
             quad_draw(s_pic_srv, &dst, &src, s_pic_w, s_pic_h, QUAD_GAMMA | QUAD_SMOOTH, W, H, NULL);
         }
+    if (pk.have_pic && s_pic_srv && s_over && pk.painting.w > 0) {
+        RECT dst = look_rect(&pk.page.look, pk.painting), src = { (s_pic_w - s_pic_h * 4 / 3) / 2, 0, (s_pic_w + s_pic_h * 4 / 3) / 2, s_pic_h };
+        quad_draw(s_pic_srv, &dst, &src, s_pic_w, s_pic_h, QUAD_GAMMA | QUAD_SMOOTH, W, H, NULL);
+    }
     RECT all = { 0, 0, W, H };
     int see = s_over || (pk.have_pic && pk.npics);
     quad_draw(s_srv, &all, NULL, s_tw, s_th, see ? QUAD_BLEND : 0, W, H, NULL);

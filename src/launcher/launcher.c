@@ -179,6 +179,9 @@ static wchar_t g_status[256];
 static int g_last_bad;                 /* 3.6: the last game did not close normally (report.inc) */
 static int g_repair;                   /* 3.7: what needs a repair (repair.inc) */
 static int g_update_click(void);        /* 3.9: a newer version can be fetched (update.inc) */
+static int update_there(void);          /* 3.13.1: ... or is being fetched */
+static int repair_first(void);
+static void update_button(wchar_t *out, int n);
 static int g_hk_there;                  /* 3.11: the game's button list can be read (else no Hotkeys link) */
 static int g_page;                      /* 3.9.3: 1 = the hotkeys page (hotkeys.inc) */
 static void hk_paint(void);
@@ -442,7 +445,7 @@ static void btn_rect(int b, float *x, float *y, float *w, float *h)
         { LW - 48, 14, 30, 30 },                                         /* 3: the cross */
         { 28, LH - 46, 150, 22 },                                        /* 4: the settings file */
         { 190, LH - 46, 120, 22 },                                       /* 5: restore defaults */
-        { 322, LH - 46, 210, 22 },                                       /* 6: check for updates, or the one found */
+        { 322, LH - 46, 210, 22 },                                       /* 6: check for updates; 3.13.1: a button for the one found */
         { LW - 60 - 148, 14, 148, 30 },                                  /* 7: report a problem (3.6) */
         { 28, LH - 74, 520, 22 },                                        /* 8: the status line, when a repair is needed (3.7) */
         { LW - 60 - 148 - 8 - 84, 14, 84, 30 },                                            /* 9: hotkeys (3.9.3) */
@@ -455,6 +458,7 @@ static void btn_rect(int b, float *x, float *y, float *w, float *h)
         *x = strip(b - 10, NCHIP, 8, w); *y = 778 + TOPB; *h = 34;
     } else {
         *x = fixed[b].x; *y = fixed[b].y; *w = btn_there(b) ? fixed[b].w : 0; *h = fixed[b].h;
+        if (b == 6 && update_there()) { *y -= 4; *h = 32; }
     }
 }
 static int inside(float px, float py, float x, float y, float w, float h) { return px >= x && py >= y && px < x + w && py < y + h; }
@@ -566,8 +570,9 @@ static void paint_row(int r)
 static void update_hint(wchar_t *help, size_t n)
 {
     wfmt(help, n, L"%s", g_update_click() ?
-         L"A newer " EEP_W(EEP_NAME) L" is on GitHub. A click shows what is new; from there its Setup updates every copy of the game "
-         L"and keeps your settings." :
+         L"A newer " EEP_W(EEP_NAME) L" is out. One click downloads it and shows what is new; its Setup then opens by itself, updates "
+         L"every copy of the game, repairs what needs it and keeps your settings." : update_there() ?
+         L"The new " EEP_W(EEP_NAME) L" is being downloaded. Its Setup opens by itself when that is done. A click shows what is new." :
          L"Asks GitHub whether a newer " EEP_W(EEP_NAME) L" is out. Nothing else is sent.");
 }
 static void paint_footer(void)
@@ -582,8 +587,10 @@ static void paint_footer(void)
     btn_rect(5, &x, &y, &w, &h);
     link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 5, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE, g_restore ? L"Defaults restored" : L"Restore defaults");
     btn_rect(6, &x, &y, &w, &h);
-    if (w > 0) link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 6, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
-                         g_update_click() ? L"A newer " EEP_W(EEP_NAME) L" is out: update" : L"Check for updates");
+    if (w > 0 && update_there()) {
+        update_button(info, 160);
+        oval_button(f_pillb, (Place){ x, y, w, h }, g_hover_btn == 6, info);
+    } else if (w > 0) link_text((Ink){ f_small, LOOK_TITLE }, g_hover_btn == 6, (Place){ x, y, w, h }, DT_LEFT | DT_SINGLELINE, L"Check for updates");
     btn_rect(2, &x, &y, &w, &h);
     oval_button(f_btn, (Place){ x, y, w, h }, g_hover_btn == 2, L"Exit");
     btn_rect(1, &x, &y, &w, &h);
@@ -653,7 +660,7 @@ static void paint(HDC wdc)
         else if (g_hover_btn >= 20) copies_hint(g_hover_btn - 20, help, 512);
         else if (g_hover_btn >= 10) wfmt(help, 512, L"%s  %s", chips[g_hover_btn - 10].hint,
                                                chips[g_hover_btn - 10].on ? L"(On: click to turn off.)" : L"(Off: click to turn on.)");
-        else if (g_hover_btn == 6 || (g_hover_btn == 8 && !g_repair)) update_hint(help, 512);
+        else if (g_hover_btn == 6 || (g_hover_btn == 8 && !repair_first())) update_hint(help, 512);
         else if (g_hover_btn == 8) wfmt(help, 512, L"Something changed " EEP_W(EEP_NAME) L"'s files (NeoEE's updater does that). A click "
                                          L"repairs the game's exe, the renderer, the menus and HUD. Windows may ask for permission once.");
         else if (g_hover_btn == 9) wfmt(help, 512, L"Change the letters of the unit commands: Stop, Attack Ground, Patrol, "
@@ -1669,9 +1676,9 @@ static void button_clicked(HWND h, int b)
     case 4: ShellExecuteW(h, L"open", L"notepad.exe", g_ini, g_dir, SW_SHOWNORMAL); break;
     case 5: restore_defaults(); break;
     case 7: make_report(h); break;
-    case 8: if (g_repair) { repair_now(h); break; }
+    case 8: if (repair_first()) { repair_now(h); break; }
             /* fall through */
-    case 6: up_open(); InvalidateRect(h, NULL, FALSE); break;           /* 3.9, 3.13.0 */
+    case 6: up_open(); update_now(h); InvalidateRect(h, NULL, FALSE); break;    /* 3.9, 3.13.0; 3.13.1: one click is enough */
     case 9: hk_open(); InvalidateRect(h, NULL, FALSE); break;           /* 3.9.3: the hotkeys page */
     }
 }

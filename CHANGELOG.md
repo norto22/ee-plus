@@ -1,5 +1,12 @@
 # Changelog
 
+## EE+ 3.13.1
+
+- Multiplayer works again: since 3.13.0 the lobby it opens took no click and no key, so the game looked frozen.
+- On an ultrawide screen the main menu has its own column beside the painting, instead of a blur on both sides.
+- An update has its own button in the launcher. One click downloads it, with the progress on the button and on the update's page, and Setup then opens by itself.
+- A repair that is due no longer hides the update or its progress. The update does the repair too.
+
 ## EE+ 3.13.0
 
 New pages in the original stone and parchment, more tools in a match, a wiki, larger limits, and computer players that fight each other.
