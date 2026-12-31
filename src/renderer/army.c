@@ -28,6 +28,7 @@ static void forget(void)                                     /* the match is ove
 void ar_choose(int cmd)                                  /* a button or its key */
 {
     DWORD ids[MAX_UNITS];
+    if (cmd == CMD_HOLD ? !ar_can_hold : !ar_can_target) return;    /* this build has another place there: no hook, no command */
     if (cmd == CMD_HOLD) { ar_armed = CMD_NONE; ar_toggle_hold(); return; }
     if (ar_selected(ids, MAX_UNITS, 1) > 0) ar_armed = ar_armed == cmd ? CMD_NONE : cmd;
 }

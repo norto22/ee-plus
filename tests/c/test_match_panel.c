@@ -54,6 +54,15 @@ int main(void)
     apply_to_cfg();
     CHECK("another shadow choice sets them", cfg.shadow_map == 4096 && cfg.shadow_soft == 2);
 
+    eeplus_cfg_t was;
+    cfg.vsync = -1; cfg.fps_limit = 77; cfg.shadow_map = 3072; cfg.bloom = 0.123f; cfg.epoch_look = 0; cfg.pixel_light = 1; cfg.haze = 0.7f;
+    memcpy(&was, &cfg, sizeof cfg);
+    panel_settings_open();
+    for (int r = 0; r < P_ROWS; r++) panel_option_choose(r, 0);
+    panel_settings_default();
+    panel_settings_drop();
+    CHECK("Cancel puts every setting back as it was, VSync=game and the player's own numbers too", !memcmp(&was, &cfg, sizeof cfg));
+
     static WORD blk[40000];
     const wchar_t *s = L"Epoch Bronze";
     blk[0] = 12; memcpy(blk + 1, s, 24);

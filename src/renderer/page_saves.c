@@ -1,8 +1,8 @@
 /* page_saves.c - EE+'s Saved Games page, over the game's three screens for it: Play Saved Game from the menu
    (form 13) and, in a match, Play Saved Game (form 4) and Save Game (form 3). The list on the page is read from
    the folder (the game's list has names only); what is chosen is chosen in the game's list too, and the game's
-   own Load, Save, Delete and Cancel are pressed. A save starts with its own length, so one that was cut off is
-   listed as unreadable and not loaded. */
+   own Load, Save, Delete and Cancel are pressed. A save that was cut off or damaged is listed as unreadable and not
+   loaded (page_save_work.c). */
 #include "page_saves.h"
 #include "page_ctl.h"
 #include <wchar.h>
@@ -52,10 +52,18 @@ static void details(Page *p, Place r)
     sv_when(s, at);
     page_text(p, (Place){ in.x, in.y + 104, 130, 40 }, PT_INK, PF_LEFT, L"Saved");
     page_text(p, (Place){ in.x + 140, in.y + 104, in.w - 140, 40 }, PT_INK, PF_RIGHT, at);
-    if (s->bad)
-        page_text(p, (Place){ in.x, in.y + 164, in.w, 120 }, PT_INK, PF_LEFT | PF_TOP | PF_WRAP,
-                  L"This file is unreadable: it is not as long as it says, so it cannot be loaded.");
-    if (sv.note) page_text(p, (Place){ in.x, in.y + 300, in.w, 120 }, PT_INK, PF_LEFT | PF_TOP | PF_WRAP, sv.note);
+    if (s->ms / 3600000 < 1000 && s->ms) {
+        unsigned sec = s->ms / 1000;
+        wchar_t time[24];
+        _snwprintf(time, 24, L"%u:%02u:%02u", sec / 3600, sec / 60 % 60, sec % 60);
+        page_text(p, (Place){ in.x, in.y + 150, 200, 40 }, PT_INK, PF_LEFT, L"Match time");
+        page_text(p, (Place){ in.x + 210, in.y + 150, in.w - 210, 40 }, PT_INK, PF_RIGHT, time);
+    }
+    if (s->bad || s->doubt)
+        page_text(p, (Place){ in.x, in.y + 206, in.w, 120 }, PT_INK, PF_LEFT | PF_TOP | PF_WRAP,
+                  s->bad ? L"This file is unreadable: a part of it is missing or damaged, so it cannot be loaded."
+                         : L"This file is not built like a saved game: it may be damaged.");
+    if (sv.note) page_text(p, (Place){ in.x, in.y + 340, in.w, 120 }, PT_INK, PF_LEFT | PF_TOP | PF_WRAP, sv.note);
     if (!sv.rename) return;
     page_text(p, (Place){ in.x, in.y + in.h - 180, in.w, 40 }, PT_INK, PF_LEFT, L"New name");
     page_field(p, 8, (Place){ in.x, in.y + in.h - 136, in.w, 60 }, (PageTyped){ sv.new_name, 100, NULL });

@@ -108,26 +108,47 @@ function Read-List {
     }
     return $known
 }
+function Get-BytesSha([byte[]]$b) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($b)) -replace '-' } finally { $sha.Dispose() }
+}
+# the record has the new list's SHA-256 beside the old one's before the list is written: whenever this stops, the list
+# that is there is one of the two
 function Write-List($known) {
-    Write-Lines $list @(foreach ($rel in ($known.Keys | Sort-Object)) { foreach ($h in $known[$rel]) { "$h`t$rel" } })
-    Set-ItemProperty -LiteralPath $record -Name 'ListSha' -Value (Get-Sha $list) -Type String
+    $lines = @(foreach ($rel in ($known.Keys | Sort-Object)) { foreach ($h in $known[$rel]) { "$h`t$rel" } })
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($lines + '') -join "`r`n")
+    $sha = Get-BytesSha $bytes
+    Set-ItemProperty -LiteralPath $record -Name 'ListShaNext' -Value $sha -Type String
+    Write-Whole $list $bytes
+    Set-ItemProperty -LiteralPath $record -Name 'ListSha' -Value $sha -Type String
+    Remove-ItemProperty -LiteralPath $record -Name 'ListShaNext'
 }
 function Test-ListTrusted {
     $r = Get-Record
-    if (-not (Test-Path -LiteralPath $list)) { return -not $r.ListSha }
-    return $r.ListSha -eq (Get-Sha $list)
+    $new = $list + '@EEP_TMP_NEW@'                           # stopped between the old list's end and the new one's name
+    if (-not (Test-Path -LiteralPath $list) -and $r.ListShaNext -and (Test-Path -LiteralPath $new) -and (Get-Sha $new) -eq $r.ListShaNext) { [IO.File]::Move($new, $list) }
+    if (-not (Test-Path -LiteralPath $list)) { return -not $r.ListSha -or $r.State -eq 'removing' }
+    return (Get-Sha $list) -in @($r.ListSha, $r.ListShaNext | Where-Object { $_ })
+}
+# is this file as it was written? The launcher puts the 4 GB mark on the game's program: that is no change
+function Test-Written([string]$rel, [string]$p, $known) {
+    if (@($known[$rel]) -contains (Get-Sha $p)) { return $true }
+    if ($rel -ne 'EE-AOC.exe') { return $false }
+    $b = [IO.File]::ReadAllBytes($p)
+    return (Set-BigMemory $b (-not (Get-BigMemory $b))) -and @($known[$rel]) -contains (Get-BytesSha $b)
 }
 function Get-Target([string]$rel) {
     $p = Get-SafePath $one $rel
     if (-not $p) { throw "$rel goes through a link to another place." }
     return $p
 }
-# 'copy', 'same' (nothing to do) or 'theirs' (a file the player changed or put there: it stays)
+# 'copy', 'same' (nothing to do) or 'theirs' (a file the player changed or put there: it stays, and is never listed).
+# A file that no list names is the player's, also when it is the same as ours; but Setup itself puts the tools there.
 function Get-State([string]$rel, [string]$to, [string]$hash, $known) {
     if (-not [IO.File]::Exists($to)) { return 'copy' }
-    $now = Get-Sha $to
-    if ($now -eq $hash) { return 'same' }
-    if ($programs -contains $rel -or @($known[$rel]) -contains $now) { return 'copy' }
+    if (-not $known.ContainsKey($rel) -and -not $rel.StartsWith('@EEP_TOOLS_DIR@\')) { return 'theirs' }
+    if ((Get-Sha $to) -eq $hash) { return 'same' }
+    if ($programs -contains $rel -or (Test-Written $rel $to $known)) { return 'copy' }
     return 'theirs'
 }
 function Test-Room($todo) {
@@ -149,7 +170,7 @@ function Remove-Stale($known, $sources) {
     foreach ($rel in @($known.Keys)) {
         if ($sources.Contains($rel)) { continue }
         $to = Get-Target $rel
-        if ([IO.File]::Exists($to) -and @($known[$rel]) -contains (Get-Sha $to)) { Remove-One $to }
+        if ([IO.File]::Exists($to) -and (Test-Written $rel $to $known)) { Remove-One $to }
         $known.Remove($rel)
     }
 }
@@ -175,6 +196,9 @@ function Copy-Listed($todo) {
 function Set-GameSettings {
     $key = Get-GameKey (Join-Path $one 'EE-AOC.exe')
     if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+    [void](Get-Target '@EEP_TOOLS_DIR@\aoc_registry.txt')
+    $saved = Get-SettingsList $one                                      # what was there before, once
+    if (-not @(Read-Lines $saved).Count) { Write-Lines $saved (@("Key`t-`t$key") + @(Get-SettingLines $key $settingNames[0..2] @())) }
     Set-ItemProperty -LiteralPath $key -Name 'Rasterizer Name' -Value '@EEP_RENDERER_NAME@' -Type String
     foreach ($n in 'Game Bit Depth', 'Texture Bit Depth') { Set-ItemProperty -LiteralPath $key -Name $n -Value 32 -Type DWord }
     $layers = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
@@ -199,6 +223,9 @@ function Install-One {
     $sources = Get-Sources
     $known = Read-List
     $todo = @(Get-Plan $sources $known)
+    # a program that is not ours would be started as the one game
+    $foreign = @($todo | Where-Object { $_.state -eq 'theirs' -and $programs -contains $_.rel -and (Get-Sha (Get-Target $_.rel)) -ne $_.hash })
+    if ($foreign.Count) { Stop-With 1 "$(($foreign | ForEach-Object { $_.rel }) -join ', ') in $one was not put there by @EEP_NAME@: move it to another folder, then run Setup again." }
     Test-Room $todo
     [void][IO.Directory]::CreateDirectory($one)
     Set-Record 'copying'
@@ -224,13 +251,17 @@ function Install-One {
 }
 
 # ---------------------------------------------------------------- remove it
-# the renderer goes with the last copy that has it: the game's own again for a copy that stays
+# the game's settings go back with the last copy that uses them; a copy that stays gets what is known of them
 function Reset-Renderer {
     $exe = Join-Path $one 'EE-AOC.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { return }                  # stopped half-way: this was done then
     $key = Get-GameKey $exe
-    $sharing = @(Get-OtherCopies $one | Where-Object { $p = Join-Path $_ 'EE-AOC.exe'; (Test-Path -LiteralPath $p) -and (Get-GameKey $p) -eq $key })
-    if ($sharing.Count -or -not (Test-Path -LiteralPath $key)) { return }
-    if ((Get-ItemProperty -LiteralPath $key).'Rasterizer Name' -eq '@EEP_RENDERER_NAME@') { Set-ItemProperty -LiteralPath $key -Name 'Rasterizer Name' -Value 'Direct3D Hardware TnL' -Type String }
+    $saved = Get-SettingsList $one
+    $lines = @(Read-Lines $saved)
+    if ($lines.Count -and -not (Test-SavedFrom $lines $key (Get-UsualKey $exe))) { $lines = @() }
+    $sharing = @(Get-Sharing $one $key)
+    if ($sharing.Count) { Send-Settings $sharing[0] $key $lines } else { Restore-Settings $key $lines }
+    if (Get-SafePath $one '@EEP_TOOLS_DIR@\aoc_registry.txt') { Remove-One $saved }
 }
 # the listed files that are as they were written go; the folders that are empty then
 function Remove-Listed($known) {
@@ -238,7 +269,7 @@ function Remove-Listed($known) {
     foreach ($rel in $known.Keys) {
         $p = Get-SafePath $one $rel
         if (-not $p) { Say "  not touched, a link: $rel" Yellow; continue }
-        if ([IO.File]::Exists($p) -and @($known[$rel]) -contains (Get-Sha $p)) { Remove-One $p }
+        if ([IO.File]::Exists($p) -and (Test-Written $rel $p $known)) { Remove-One $p }
         for ($d = Split-Path $rel -Parent; $d; $d = Split-Path $d -Parent) { $folders[$d] = 1 }
     }
     foreach ($d in $folders.Keys | Sort-Object { $_.Length } -Descending) {
@@ -260,6 +291,7 @@ function Uninstall-One {
     $made = Get-SafePath $one $base
     if ($made -and [IO.File]::Exists($made)) { $known[$base] = @(Get-Sha $made) }
     Remove-Listed $known
+    Set-Record 'removing'                                               # stopped after the list went, this can be run again
     foreach ($n in '@EEP_LOG@', '@EEP_FILE_PREFIX@cursor.txt', $listName) { Remove-One (Join-Path $one $n) }
     Remove-Copy $one
     Remove-Item -LiteralPath $record -Recurse -Force

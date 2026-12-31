@@ -12,7 +12,7 @@
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r);
 
 #define OVERLAY_ID 20000
-static struct { int chosen, ticked; } g_state[64];
+static struct { int chosen, ticked; } g_state[96];
 static Form setup = { .id = 26 }, other = { .id = 500 };
 static int g_mode_chosen, g_random, g_engineer;
 int modes_page_choice(void) { return g_mode_chosen; }
@@ -52,6 +52,10 @@ static int computers_in_ini(void)
     snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
     return GetPrivateProfileIntA("Computer", "Enabled", 1, ini);
 }
+static void slot_shown(int i, int on)
+{
+    ((Ctl *)f_control(&setup, MS_NAME + i))->mode = ((Ctl *)f_control(&setup, MS_TEAM + i))->mode = ((Ctl *)f_control(&setup, MS_CIT + i))->mode = on;
+}
 static void drop(int part, int row) { click(part); click(OVERLAY_ID + row); }
 
 int main(void)
@@ -66,7 +70,8 @@ int main(void)
     static const int ids[] = { MS_START, MS_CANCEL, MS_TYPE, MS_SIZE, MS_MAP, MS_RES, MS_BEGIN, MS_END, MS_UNITS, MS_WONDERS,
                                MS_VARIANT, MS_HARD, MS_SPEED };
     for (int i = 0; i < (int)(sizeof ids / sizeof ids[0]); i++) add(&setup, ids[i], L"");
-    for (int i = 0; i < 8; i++) { add(&setup, MS_NAME + i, L""); add(&setup, MS_TEAM + i, L""); add(&setup, MS_CIT + i, L""); }
+    for (int i = 0; i < 16; i++) { add(&setup, MS_NAME + i, L""); add(&setup, MS_TEAM + i, L""); add(&setup, MS_CIT + i, L""); }
+    for (int i = 8; i < 16; i++) slot_shown(i, 0);        /* the game hides the places a small map has not */
     for (int i = 0; i < CHECKS; i++) add(&setup, MS_CHECK + i, L"");
 
     visit();
@@ -110,6 +115,14 @@ int main(void)
     CHECK("a game type the game hides is Random Map, whatever its box says", g_random == 1);
     ((Ctl *)f_control(&setup, MS_TYPE))->mode = 1;
 
+    static const int missing[] = { MS_BEGIN, MS_UNITS, MS_RES, MS_CIT + 3, MS_CHECK + 6 };
+    int stands_in = 0;
+    for (int i = 0; i < 5; i++) {
+        Ctl *c = f_control(&setup, missing[i]);
+        c->id = -c->id; visit(); stands_in += !strcmp(page_open_name(), "RandomMap"); c->id = -c->id;
+    }
+    CHECK("a choice the page works is missing: the game's own page shows", !stands_in);
+
     visit(); click(1);
     CHECK("Start Game presses the game's Start", fired(MS_START) == 1 && !fired(MS_CANCEL));
     visit(); click(2);
@@ -119,7 +132,8 @@ int main(void)
 
     static const int sizes[3][2] = { { 1280, 720 }, { 1920, 1080 }, { 3440, 1440 } };
     static const char *const what[3] = { "rm_ages", "rm_rules", "rm_ee" };
-    for (int i = 0; i < 8; i++) add(&setup, MS_NAME + 8 + i, L"");                 /* all sixteen places */
+    g_form = &other; page_frame();
+    for (int i = 8; i < 16; i++) slot_shown(i, 1);        /* all sixteen places */
     for (int s = 0; s < 3; s++) {
         g_w = sizes[s][0]; g_h = sizes[s][1];
         visit();

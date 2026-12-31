@@ -5,7 +5,7 @@
 #include <string.h>
 
 typedef struct { int id, mode, event, fired, sounds; const wchar_t *name; char text[64]; } Ctl;
-typedef struct { int id, n; Ctl c[64]; } Form;
+typedef struct { int id, n; Ctl c[96]; } Form;
 static Form *g_form;
 static float g_mx, g_my;
 static int g_w = 1920, g_h = 1080, g_off;

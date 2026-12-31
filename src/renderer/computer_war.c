@@ -107,32 +107,44 @@ static void *__attribute__((thiscall)) my_pick(void *intel, void *cp)
     return o_pick(intel, cp);
 }
 
-/* the call at 'at' goes to 'to' instead; only when it calls 'expect' now */
-static int patch_call(DWORD at, DWORD expect, void *to)
+/* does the program call 'expect' at 'at' now? */
+static int calls(DWORD at, DWORD expect)
 {
-    BYTE *c = (BYTE *)at;
+    const BYTE *c = (const BYTE *)(UINT_PTR)at;
+    return at && expect && ee_readable(c, 5) && c[0] == 0xe8 && at + 5 + *(const DWORD *)(c + 1) == expect;
+}
+static int turn_call(DWORD at, DWORD to)
+{
+    BYTE *c = (BYTE *)(UINT_PTR)at;
     DWORD old;
-    if (!ee_readable(c, 5) || c[0] != 0xe8 || at + 5 + *(DWORD *)(c + 1) != expect || !VirtualProtect(c, 5, PAGE_EXECUTE_READWRITE, &old)) return 0;
-    *(DWORD *)(c + 1) = (DWORD)to - (at + 5);
+    if (!VirtualProtect(c, 5, PAGE_EXECUTE_READWRITE, &old)) return 0;
+    *(DWORD *)(c + 1) = to - (at + 5);
     VirtualProtect(c, 5, old, &old);
     FlushInstructionCache(GetCurrentProcess(), c, 5);
     return 1;
 }
-/* one of the game's calls to its function ee goes to 'to' instead */
-static int patch_game(DWORD at, DWORD ee, void *to) { return AT(at) && AT(ee) && patch_call(AT(at), AT(ee), to); }
-/* computer.c, every frame of a match: the calls are changed once */
+/* the attack, its two orders and the eight strikes: where the game calls, its function, and ours for it */
+static const struct { DWORD at, ee; void *to; } CALL[] = {
+    { 0x472108, 0x46f4ff, (void *)my_attack }, { 0x46fca7, 0x450f36, (void *)my_form }, { 0x46f948, 0x450f36, (void *)my_form },
+    { 0x470e95, 0x47d99a, (void *)my_pick }, { 0x4711d1, 0x47d99a, (void *)my_pick }, { 0x4728a5, 0x47d99a, (void *)my_pick },
+    { 0x474645, 0x47d99a, (void *)my_pick }, { 0x474744, 0x47d99a, (void *)my_pick }, { 0x474c2c, 0x47d99a, (void *)my_pick },
+    { 0x4751c0, 0x47d99a, (void *)my_pick }, { 0x477b29, 0x47d99a, (void *)my_pick } };
+#define CALLS_N ((int)(sizeof CALL / sizeof CALL[0]))
+/* computer.c, every frame of a match: the calls are changed once, all of them or none (half of them would send an
+   attack at one enemy and its strikes at another) */
 static int s_hooked;                  /* the calls were looked at */
 void cp_war_hooks(void)
 {
     if (s_hooked) return;
     s_hooked = 1;
+    int n = 0;
+    while (n < CALLS_N && calls(AT(CALL[n].at), AT(CALL[n].ee))) n++;
+    if (n < CALLS_N) { ee_log("computer players: whom they attack is left to the game (another game build, call %d)", n); return; }
     o_attack = (attack_fn)(UINT_PTR)AT(0x46f4ff);
     o_form = (form_fn)(UINT_PTR)AT(0x450f36);
     o_pick = (pick_fn)(UINT_PTR)AT(0x47d99a);
-    if (!patch_game(0x472108, 0x46f4ff, (void *)my_attack)) { ee_log("computer players: whom they attack is left to the game (another game build)"); return; }
-    int forms = patch_game(0x46fca7, 0x450f36, (void *)my_form) + patch_game(0x46f948, 0x450f36, (void *)my_form);
-    static const DWORD PICKS[] = { 0x470e95, 0x4711d1, 0x4728a5, 0x474645, 0x474744, 0x474c2c, 0x4751c0, 0x477b29 };
-    int picks = 0;
-    for (size_t i = 0; i < sizeof PICKS / sizeof PICKS[0]; i++) picks += patch_game(PICKS[i], 0x47d99a, (void *)my_pick);
-    ee_log("computer players: the choice of enemy is watched (attack 1, orders %d of 2, strikes %d of 8)", forms, picks);
+    for (n = 0; n < CALLS_N && turn_call(AT(CALL[n].at), (DWORD)(UINT_PTR)CALL[n].to); n++) { }
+    if (n == CALLS_N) { ee_log("computer players: the choice of enemy is watched (%d calls)", n); return; }
+    ee_log("computer players: whom they attack is left to the game (call %d cannot be changed)", n);
+    while (n-- > 0) turn_call(AT(CALL[n].at), AT(CALL[n].ee));
 }

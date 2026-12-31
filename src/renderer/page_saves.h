@@ -6,7 +6,9 @@
 
 #define MAX_SAVES 1000
 
-typedef struct { wchar_t name[128]; ULONGLONG at; int bad; } Save;
+/* bad: it cannot be loaded. doubt: its parts do not follow each other as in a saved game. ms: the match time, 0 when
+   it is not known. looked: its packed parts were tried */
+typedef struct { wchar_t name[128]; ULONGLONG at; int bad, doubt, looked; DWORD ms; } Save;
 typedef struct { int list, go, del, cancel, edit; const wchar_t *title, *go_word; } Screen;
 struct Saves {
     const Screen *at;                                     /* the game's screen it is over */

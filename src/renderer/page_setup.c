@@ -17,7 +17,10 @@ enum { MS_CHAT = 2510, MS_START = 2511, MS_CANCEL = 2512, MS_NAME = 2531, MS_NAM
 #define CHECKS 7
 #define MOST 48                                           /* choices of one combo box */
 enum { TAB_AGES, TAB_RULES, TAB_EE };
-static const int need[] = { MS_START, MS_CANCEL, MS_TYPE, MS_SIZE, MS_MAP };
+/* what the page works: a control the game only hides is there all the same, in both games */
+static const int need[] = { MS_START, MS_CANCEL, MS_TYPE, MS_SIZE, MS_MAP, MS_RES, MS_BEGIN, MS_END, MS_UNITS, MS_WONDERS,
+                            MS_VARIANT, MS_HARD, MS_SPEED };
+#define NEEDS ((int)(sizeof need / sizeof need[0]))
 static int s_tab;
 
 /* ------------------------------------------------------------------ a combo box of the game's as our drop-down */
@@ -184,6 +187,11 @@ static void say_loading(void)
     chosen_words(MS_MAP, map, 40);
     chosen_words(MS_SIZE, size, 40);
     _snwprintf(page_loading_line, 127, L"Random Map - %ls, %ls", map, size);
+    wchar_t first[40], last[40], units[40];
+    chosen_words(MS_BEGIN, first, 40);
+    chosen_words(MS_END, last, 40);
+    chosen_words(MS_UNITS, units, 40);
+    if (*first && *last && *units) _snwprintf(page_loading_facts, 159, L"%ls to %ls  \x00b7  Unit limit %ls", first, last, units);
 }
 static void build(Page *p)
 {
@@ -199,5 +207,14 @@ static void build(Page *p)
     if (page_oval(p, 2, page_foot(p, 1, 240), L"Back", 0) || page_escape(p)) page_press(MS_CANCEL);
 }
 static void opened(void) { s_tab = TAB_AGES; }
-static PageDef def = { .name = "RandomMap", .form = 26, .need = need, .needs = 5, .build = build, .opened = opened };
+/* one that is missing, or a list that cannot be read, would leave a choice out without a word: the game's page then */
+static int fits(void *form)
+{
+    if (!ctl_ready()) return 0;
+    for (int i = 0; i < CHECKS; i++) if (!page_game->control(form, MS_CHECK + i)) return 0;
+    for (int i = 0; i < SLOTS; i++)
+        if (!page_game->control(form, MS_NAME + i) || !page_game->control(form, MS_TEAM + i) || !page_game->control(form, MS_CIT + i)) return 0;
+    return 1;
+}
+static PageDef def = { .name = "RandomMap", .form = 26, .need = need, .needs = NEEDS, .build = build, .opened = opened, .fits = fits };
 PAGE_REGISTER(def)

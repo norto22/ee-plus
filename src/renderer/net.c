@@ -535,8 +535,8 @@ static void hook_neoee(void)
 /* the game ends through its C library's exit (another build may call Windows' ExitProcess itself) */
 static VOID (WINAPI *r_exit)(UINT);
 static void (__cdecl *r_cexit)(int);
-static void WINAPI h_exit(UINT code) { net_quit(); r_exit(code); }
-static void __cdecl h_cexit(int code) { net_quit(); r_cexit(code); }
+static void WINAPI h_exit(UINT code) { ee_exit_begins(1); net_quit(); r_exit(code); }
+static void __cdecl h_cexit(int code) { ee_exit_begins(1); net_quit(); r_cexit(code); }
 static void hook_exit(void)
 {
     static int done;
@@ -1227,6 +1227,9 @@ static volatile DWORD *s_cs_number;
 static DWORD s_cs_image = 0x51a000;          /* the exe is at least this big */
 static const BYTE *cs_code(void) { return s_cs_code ? s_cs_code : (const BYTE *)(UINT_PTR)AT(0x5382ca); }
 static volatile DWORD *cs_number(void) { return s_cs_number ? s_cs_number : (volatile DWORD *)(UINT_PTR)AT(0x919868); }
+static void cs_stub(void);
+/* the call there is EE+'s own: one that somebody else put there makes the number in a way EE+ does not know */
+static int cs_ours(const BYTE *code) { return code[0] == 0xe8 && (DWORD)(UINT_PTR)code + 5 + *(const DWORD *)(code + 1) == (DWORD)(UINT_PTR)cs_stub; }
 static int cs_build_ok(void)
 {
     const BYTE *code = cs_code();
@@ -1234,7 +1237,7 @@ static int cs_build_ok(void)
     const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
     if (!code || !cs_number()) return 0;
     if (nt->OptionalHeader.ImageBase != 0x400000 || nt->OptionalHeader.SizeOfImage < s_cs_image || !ee_readable(code, 5)) return 0;
-    return code[0] == 0xe8 || (code[0] == 0xa3 && *(const DWORD *)(code + 1) == AT(0x919868));
+    return cs_ours(code) || (code[0] == 0xa3 && *(const DWORD *)(code + 1) == AT(0x919868));
 }
 int net_can_mark(void) { return cs_build_ok(); }    /* the larger limits are only set when the number can be marked */
 /* 3.5: the number is put right where the game makes it (the plugin is loaded before that), so everything that
@@ -1343,6 +1346,7 @@ static void net_settle(int final)
 /* ------------------------------------------------------------------ every frame */
 void net_poll(void)
 {
+    ee_exit_frame();
     limits_tick();
     lock();
     checksum_fix();

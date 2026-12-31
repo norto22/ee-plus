@@ -17,6 +17,7 @@ void ctl_reread(int control);                             /* a file list reads i
 /* a tick box (radio 0) or one of a set of round buttons (radio 1, which can only be turned on) */
 int ctl_ticked(int control, int radio);
 void ctl_tick(int control, int radio, int on);
+int ctl_ready(void);                                      /* the game has every function these need */
 int ctl_slider(int control, int *lo, int *hi);            /* its value */
 void ctl_slide(int control, int value);
 
@@ -31,6 +32,7 @@ typedef struct {
     void (*tick)(void *control, int radio, int on);
     int (*slider)(void *control, int *lo, int *hi);
     void (*slide)(void *control, int value);
+    int (*ready)(void);                                   /* may be 0: always */
 } CtlGame;
 extern const CtlGame *ctl_game;
 

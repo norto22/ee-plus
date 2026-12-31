@@ -97,8 +97,9 @@ static int ge_slider(void *c, int *lo, int *hi)
     return ui.value(c);
 }
 static void ge_slide(void *c, int value) { if (ready()) ui.slide(c, value); }
-static const CtlGame the_game = { ge_rows, ge_row, ge_chosen, ge_choose, ge_reread, ge_ticked, ge_tick, ge_slider, ge_slide };
+static const CtlGame the_game = { ge_rows, ge_row, ge_chosen, ge_choose, ge_reread, ge_ticked, ge_tick, ge_slider, ge_slide, ready };
 const CtlGame *ctl_game = &the_game;
+int ctl_ready(void) { return !ctl_game->ready || ctl_game->ready(); }
 
 int ctl_rows(int id, int combo) { void *c = page_control(id); return c ? ctl_game->rows(c, combo) : 0; }
 void ctl_row(int id, int combo, int i, wchar_t *out, int cap)

@@ -94,6 +94,6 @@ int main(void)
     few_left();
     near_and_grudge();
     cp_war_hooks();                                         /* no such game here */
-    CHECK("another game build is left alone", 1);
+    CHECK("another game build is left alone", s_hooked && !o_attack);
     return g_failed;
 }

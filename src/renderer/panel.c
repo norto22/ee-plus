@@ -80,6 +80,7 @@ static float s_epoch = 1.0f, s_bloom = 0.35f, s_haze = 1.0f;   /* the world-look
 static volatile LONG s_open;            /* the panel is shown (DirectInput gives the game nothing) */
 static volatile double s_block_until;   /* input stays away from the game a moment after closing */
 static int s_changed, s_rebuild;
+static int s_vsync_game;                /* what the row shows for VSync=game: the game's own setting */
 static int s_focus = 0;                 /* the row the arrow keys work on */
 static int s_keys;                      /* the arrow keys were used: show which row that is */
 static int s_hover_row = -1, s_hover_opt = -1, s_hover_btn;          /* s_hover_btn: 1 Restore defaults, 2 Close */
@@ -515,7 +516,7 @@ static void save_settings(void)
     ini_load(p);
     if (s_sel[P_FPS] >= 0) ini_seti("Renderer", "FrameRateLimit", fps_vals[s_sel[P_FPS]]);
     ini_seti("Renderer", "FrameRateCounter", cfg.fps_counter);
-    ini_set("Renderer", "VSync", cfg.vsync > 0 ? "on" : "off");
+    ini_set("Renderer", "VSync", cfg.vsync < 0 ? "game" : cfg.vsync ? "on" : "off");
     ini_seti("Renderer", "AntiAliasing", cfg.msaa);
     ini_seti("Shadows", "Enabled", cfg.shadows);
     if (cfg.shadows) { ini_seti("Shadows", "MapSize", cfg.shadow_map); ini_seti("Shadows", "Soft", cfg.shadow_soft); }
@@ -567,7 +568,7 @@ static void sync_from_cfg(void)
             RegQueryValueExA(k, "Wait for VSync", NULL, NULL, (BYTE *)&v, &n);
             RegCloseKey(k);
         }
-        s_sel[P_VSYNC] = v ? 1 : 0;
+        s_sel[P_VSYNC] = s_vsync_game = v ? 1 : 0;
     }
     s_sel[P_AA] = cfg.msaa >= 8 ? 3 : cfg.msaa >= 4 ? 2 : cfg.msaa >= 2 ? 1 : 0;
     s_sel[P_SHADOWS] = !cfg.shadows ? 0 : cfg.shadow_map >= 4096 ? 2 : 1;
@@ -600,7 +601,7 @@ static void apply_to_cfg(void)
     int old_msaa = cfg.msaa, old_sh = cfg.shadows, old_ao = cfg.ao, old_post = cfg.post, old_water = cfg.water;
     if (s_sel[P_FPS] >= 0) cfg.fps_limit = fps_vals[s_sel[P_FPS]];
     cfg.fps_counter = s_sel[P_COUNTER];
-    cfg.vsync = s_sel[P_VSYNC];
+    if (cfg.vsync >= 0 || s_sel[P_VSYNC] != s_vsync_game) cfg.vsync = s_sel[P_VSYNC];       /* else it stays "game" */
     cfg.msaa = aa[s_sel[P_AA]];
     cfg.shadows = s_sel[P_SHADOWS] > 0;
     /* only another choice in this row changes the values: the player's own (MapSize, Soft in the file) stay */
@@ -1047,7 +1048,7 @@ int panel_switch(int k, const wchar_t **label)
     return s_chip[k];
 }
 void panel_switch_flip(int k) { choose(P_CHIPS, k); }
-static struct { int sel[P_ROWS], chip[NCHIP], base; float k[NCHIP], epoch, bloom, haze; int fps, msaa, shadows, map, soft; } s_before;
+static struct { int sel[P_ROWS], chip[NCHIP], base; float k[NCHIP], epoch, bloom, haze; eeplus_cfg_t cfg; } s_before;
 void panel_settings_open(void)
 {
     sync_from_cfg();
@@ -1056,10 +1057,10 @@ void panel_settings_open(void)
     memcpy(s_before.k, s_chip_k, sizeof s_chip_k);
     s_before.base = s_preset_base;
     s_before.epoch = s_epoch; s_before.bloom = s_bloom; s_before.haze = s_haze;
-    s_before.fps = cfg.fps_limit; s_before.msaa = cfg.msaa; s_before.shadows = cfg.shadows;
-    s_before.map = cfg.shadow_map; s_before.soft = cfg.shadow_soft;
+    s_before.cfg = cfg;
 }
 void panel_settings_keep(void) { save_settings(); }
+/* Cancel: every setting exactly as it was, also values that no row can show (VSync=game, the player's own numbers) */
 void panel_settings_drop(void)
 {
     memcpy(s_sel, s_before.sel, sizeof s_sel);
@@ -1067,8 +1068,11 @@ void panel_settings_drop(void)
     memcpy(s_chip_k, s_before.k, sizeof s_chip_k);
     s_preset_base = s_before.base;
     s_epoch = s_before.epoch; s_bloom = s_before.bloom; s_haze = s_before.haze;
-    cfg.shadow_map = s_before.map; cfg.shadow_soft = s_before.soft;
-    apply_to_cfg();
-    cfg.fps_limit = s_before.fps;                         /* a limit that is none of the row's stays the file's */
+    eeplus_cfg_t now = cfg;
+    cfg = s_before.cfg;
+    cfg.trace_blits = now.trace_blits; cfg.text_mode = now.text_mode;      /* the renderer's own, set while it runs */
+    if (cfg.msaa != now.msaa || cfg.shadows != now.shadows || cfg.shadow_map != now.shadow_map || cfg.ao != now.ao ||
+        cfg.post != now.post || cfg.water != now.water) s_rebuild = 1;
+    s_changed = 0;
 }
 void panel_settings_default(void) { restore_defaults(); }

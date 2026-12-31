@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { MAIN_SINGLE = 350, MAIN_MULTI = 351, MAIN_TOOLS = 352, MAIN_SETTINGS = 353, MAIN_EXIT = 354, MAIN_COPYRIGHT = 3356 };
 /* what is written on a button: the game's own word, or ours where it has none */
 static const wchar_t *word(int control, const wchar_t *ours)
 {
@@ -17,7 +18,9 @@ typedef struct { const wchar_t *label; int control, flags; } Press;
 static void game_button(Page *p, int id, Place r, Press b)
 {
     if (!page_shows(b.control)) b.flags = (b.flags & ~PB_ON) | PB_OFF;
-    if (page_button(p, id, r, b.label, b.flags)) page_press(b.control);
+    if (!page_button(p, id, r, b.label, b.flags)) return;
+    if (b.control == MAIN_EXIT) ee_exit_begins(0);        /* first: the press may not come back */
+    page_press(b.control);
 }
 static void game_oval(Page *p, int id, Place r, int control, const wchar_t *ours)
 {
@@ -25,7 +28,6 @@ static void game_oval(Page *p, int id, Place r, int control, const wchar_t *ours
 }
 
 /* ------------------------------------------------------------------ main menu (form 12) */
-enum { MAIN_SINGLE = 350, MAIN_MULTI = 351, MAIN_TOOLS = 352, MAIN_SETTINGS = 353, MAIN_EXIT = 354, MAIN_COPYRIGHT = 3356 };
 static const int main_need[] = { MAIN_SINGLE, MAIN_MULTI, MAIN_TOOLS, MAIN_SETTINGS, MAIN_EXIT };
 static const int main_keep[] = { MAIN_COPYRIGHT };       /* the game goes on showing whose it is */
 static char s_player[64];

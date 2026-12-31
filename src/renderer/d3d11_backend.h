@@ -386,6 +386,8 @@ void panel_apply_pending(void);
 void panel_draw(int W, int H);
 /* net.c (3.4) */
 void net_poll(void);
+void ee_exit_begins(int sure);           /* exit_note.c: the launcher ends a game that hangs after this */
+void ee_exit_frame(void);
 int net_role(void);                      /* -1 not known, 0 single player, 1 host, 2 client */
 void toast_show(const wchar_t *line1, const wchar_t *line2, double ms);
 void toast_draw(int W, int H);

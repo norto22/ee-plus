@@ -308,6 +308,63 @@ function Remove-Shortcuts([string]$dir, $others) {
         if (@($others).Count) { Set-Shortcut $l @($others)[0] } else { Remove-One $l }
     }
 }
+# ---- The Art of Conquest's settings: copies whose programs keep them under one key share them. Each copy has a list of
+# what was there before it; the copy that goes hands what it knows on, and the last one puts the settings back.
+$settingNames = 'Rasterizer Name', 'Game Bit Depth', 'Texture Bit Depth', 'Game Window Width', 'Game Window Height'
+$oursLine = "Rasterizer Name`tString`t@EEP_RENDERER_NAME@"
+# where a copy has its list: the one game has no backup folder
+function Get-SettingsList([string]$dir) {
+    $in = if (Test-Path -LiteralPath (Join-Path $dir '@EEP_DIR@-onegame.txt')) { '@EEP_TOOLS_DIR@' } else { '@EEP_BACKUP_DIR@' }
+    return Join-Path $dir "$in\aoc_registry.txt"
+}
+# the other copies whose program keeps its settings under this key
+function Get-Sharing([string]$dir, [string]$k) {
+    return @(Get-OtherCopies $dir | Where-Object { $p = Join-Path $_ 'EE-AOC.exe'; (Test-Path -LiteralPath $p) -and (Get-GameKey $p) -eq $k })
+}
+# was the saved list made from this key? (lists before 3.13.0 do not say: they were made from the usual one)
+function Test-SavedFrom($lines, [string]$k, [string]$usual) {
+    $said = @($lines | Where-Object { $_ -like "Key`t*" })
+    if ($said.Count) { return ($said[0] -split "`t", 3)[2] -eq $k }
+    return $k -eq $usual
+}
+# what these settings are now, as lines for the list; those that $kept has already are left out
+function Get-SettingLines([string]$k, $keep, $kept) {
+    foreach ($n in $keep) {
+        if (@($kept | Where-Object { $_ -like "$n`t*" }).Count) { continue }
+        $v = (Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue).$n
+        if ($null -eq $v) { "$n`t-`t" } elseif ($v -is [string]) { "$n`tString`t$v" } else { "$n`tDWord`t$v" }
+    }
+}
+# the settings back as the saved list has them; without one, only what EE+ itself chose goes
+function Restore-Settings([string]$k, $lines) {
+    if (-not (Test-Path -LiteralPath $k)) { return }
+    if (-not @($lines).Count) {
+        if ((Get-ItemProperty -LiteralPath $k).'Rasterizer Name' -ne '@EEP_RENDERER_NAME@') { return }
+        $lines = @("Rasterizer Name`tString`tDirect3D Hardware TnL")
+    }
+    foreach ($l in $lines) {
+        $p = $l -split "`t", 3
+        if ($p.Count -lt 3 -or $p[0] -notin $settingNames) { continue }
+        if ($p[2] -eq '@EEP_RENDERER_NAME@') { $p[2] = 'Direct3D Hardware TnL' }
+        if ($p[1] -eq '-') { Remove-ItemProperty -LiteralPath $k -Name $p[0] -ErrorAction SilentlyContinue }
+        elseif ($p[1] -eq 'String') { Set-ItemProperty -LiteralPath $k -Name $p[0] -Value $p[2] -Type String }
+        elseif ($p[2] -match '^\d{1,9}$') { Set-ItemProperty -LiteralPath $k -Name $p[0] -Value ([int]$p[2]) -Type DWord }
+    }
+}
+# a copy goes and $to stays: a list made when EE+ was there already gets the settings from before it, and any list the
+# lines it does not have
+function Send-Settings([string]$to, [string]$k, $lines) {
+    if (-not @($lines).Count) { return }
+    $list = Get-SettingsList $to
+    if (-not (Get-SafePath $to $list.Substring($to.TrimEnd('\', '/').Length + 1))) { return }
+    $theirs = @(Read-Lines $list)
+    if ($theirs.Count -and -not (Test-SavedFrom $theirs $k (Get-UsualKey (Join-Path $to 'EE-AOC.exe')))) { $theirs = @() }
+    $first = @($theirs); $more = @($lines)
+    if (-not $theirs.Count -or $theirs -contains $oursLine) { $first = @($lines); $more = @($theirs) }
+    $have = @($first | ForEach-Object { ($_ -split "`t", 2)[0] })
+    [void][IO.Directory]::CreateDirectory((Split-Path $list -Parent))
+    Write-Lines $list ($first + @($more | Where-Object { $have -notcontains ($_ -split "`t", 2)[0] }))
+}
 if ($Library) { return }
 
 # ================================================================ uninstall

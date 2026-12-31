@@ -20,45 +20,18 @@ if (-not (Test-Path -LiteralPath (Join-Path $GameDir 'EE-AOC.exe'))) { Say "No E
 $exe = Join-Path $GameDir 'EE-AOC.exe'
 $backup = Join-Path $GameDir '@EEP_BACKUP_DIR@'
 $regBackup = Join-Path $backup 'aoc_registry.txt'
-$names = @('Rasterizer Name', 'Game Bit Depth', 'Texture Bit Depth', 'Game Window Width', 'Game Window Height')
-# paths, the list of copies, shortcuts: the same code as Empire Earth's
+# paths, the list of copies, shortcuts: the same code as Empire Earth's (and $settingNames)
 . (Join-Path $here '@EEP_FILE_PREFIX@uninstall.ps1') -Library -GameDir $GameDir
 # the key the program names, and the one EE+ used for every copy until 3.12.0
 $key = Get-GameKey $exe
 $usual = Get-UsualKey $exe
-# the other copies whose program keeps its settings under this key
-function Get-Sharing([string]$k) {
-    return @(Get-OtherCopies $GameDir | Where-Object { $p = Join-Path $_ 'EE-AOC.exe'; (Test-Path -LiteralPath $p) -and (Get-GameKey $p) -eq $k })
-}
-# was the saved list made from this key? (lists before 3.13.0 do not say: they were made from the usual one)
-function Test-SavedFrom($lines, [string]$k) {
-    $said = @($lines | Where-Object { $_ -like "Key`t*" })
-    if ($said.Count) { return ($said[0] -split "`t", 3)[2] -eq $k }
-    return $k -eq $usual
-}
-# the three settings back as the saved list has them; without one, only what EE+ itself chose goes
-function Restore-Settings([string]$k, $lines) {
-    if (-not (Test-Path -LiteralPath $k)) { return }
-    if (-not @($lines).Count) {
-        if ((Get-ItemProperty -LiteralPath $k).'Rasterizer Name' -ne '@EEP_RENDERER_NAME@') { return }
-        $lines = @("Rasterizer Name`tString`tDirect3D Hardware TnL")
-    }
-    foreach ($l in $lines) {
-        $p = $l -split "`t", 3
-        if ($p.Count -lt 3 -or $p[0] -notin $names) { continue }
-        if ($p[2] -eq '@EEP_RENDERER_NAME@') { $p[2] = 'Direct3D Hardware TnL' }
-        if ($p[1] -eq '-') { Remove-ItemProperty -LiteralPath $k -Name $p[0] -ErrorAction SilentlyContinue }
-        elseif ($p[1] -eq 'String') { Set-ItemProperty -LiteralPath $k -Name $p[0] -Value $p[2] -Type String }
-        elseif ($p[2] -match '^\d{1,9}$') { Set-ItemProperty -LiteralPath $k -Name $p[0] -Value ([int]$p[2]) -Type DWord }
-    }
-}
 # what an earlier EE+ wrote under the usual key, where this program never looks: it goes, unless another copy reads it
 function Clear-WrongKey {
-    if ($usual -eq $key -or (Get-Sharing $usual).Count) { return }
+    if ($usual -eq $key -or @(Get-Sharing $GameDir $usual).Count) { return }
     $lines = @(Read-Lines $regBackup)
-    if ($lines.Count -and (Test-SavedFrom $lines $usual)) { Restore-Settings $usual $lines; return }
+    if ($lines.Count -and (Test-SavedFrom $lines $usual $usual)) { Restore-Settings $usual $lines; return }
     if ((Test-Path -LiteralPath $usual) -and (Get-ItemProperty -LiteralPath $usual).'Rasterizer Name' -eq '@EEP_RENDERER_NAME@') {
-        foreach ($n in $names[0..2]) { Remove-ItemProperty -LiteralPath $usual -Name $n -ErrorAction SilentlyContinue }
+        foreach ($n in $settingNames[0..2]) { Remove-ItemProperty -LiteralPath $usual -Name $n -ErrorAction SilentlyContinue }
     }
 }
 # the menus, HUD and pictures. Each name goes into the list before its file is copied, after the game's own file at
@@ -145,12 +118,11 @@ if ($Uninstall) {
     Stop-WhenBusy
     # the game's renderer: copies may share the setting, it stays while another copy needs it
     Clear-WrongKey
-    $twin = Get-Sharing $key
+    $twin = @(Get-Sharing $GameDir $key)
     $lines = @(Read-Lines $regBackup)
-    if (-not (Test-SavedFrom $lines $key)) { $lines = @() }       # the list is of the wrong key
+    if (-not (Test-SavedFrom $lines $key $usual)) { $lines = @() }       # the list is of the wrong key
     if ($twin.Count) {
-        $theirs = Join-Path $twin[0] '@EEP_BACKUP_DIR@\aoc_registry.txt'
-        if ($lines.Count -and (Read-Lines $theirs) -contains "Rasterizer Name`tString`t@EEP_RENDERER_NAME@") { Write-Lines $theirs $lines }
+        Send-Settings $twin[0] $key $lines
         Say "The game's renderer setting stays: $($twin[0]) uses it too"
     } elseif (Test-Path -LiteralPath $key) {
         Restore-Settings $key $lines
@@ -215,7 +187,7 @@ if ($env:OS -eq 'Windows_NT') {
     Add-Copy $name $GameDir
     try { [void](Add-Shortcuts $GameDir -OnlyNew) } catch { Say "Could not create the shortcuts: $($_.Exception.Message)" Yellow }
 }
-if (-not (Test-SavedFrom @(Read-Lines $regBackup) $key)) { Clear-WrongKey; Remove-One $regBackup }      # settings move to the right key, once
+if (-not (Test-SavedFrom @(Read-Lines $regBackup) $key $usual)) { Clear-WrongKey; Remove-One $regBackup }      # settings move to the right key, once
 if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
 # the game modes' starting units (its two scripts of that name are the same as Empire Earth's)
 $modes = Join-Path $pkg 'files\@EEP_DIR@\modes'
@@ -224,13 +196,9 @@ if (Test-Path -LiteralPath $modes) { Install-Menus $modes @() '@EEP_DIR@\modes\'
 $menus = Join-Path $pkg 'files-aoc'
 $kept = @(Read-Lines $regBackup)
 if (-not $kept.Count) { $kept = @("Key`t-`t$key") }
-$keep = $names[0..2]
-if (Test-Path -LiteralPath $menus) { $keep = $names }
-$lines = foreach ($n in $keep) {
-    if (@($kept | Where-Object { $_ -like "$n`t*" }).Count) { continue }
-    $v = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).$n
-    if ($null -eq $v) { "$n`t-`t" } elseif ($v -is [string]) { "$n`tString`t$v" } else { "$n`tDWord`t$v" }
-}
+$keep = $settingNames[0..2]
+if (Test-Path -LiteralPath $menus) { $keep = $settingNames }
+$lines = @(Get-SettingLines $key $keep $kept)
 if (@($lines).Count) { Write-Lines $regBackup (@($kept) + @($lines)) }
 if (Test-Path -LiteralPath $menus) {
     Install-Menus $menus

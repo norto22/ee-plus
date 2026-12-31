@@ -72,7 +72,9 @@ int main(void)
     CHECK("the number can be marked again with the byte back", net_can_mark());
     eep_cs_delta = 7; eep_cs_place = A(0x9319e4);
     *(BYTE *)(UINT_PTR)A(0x5434c1) = 0xe8;
+    CHECK("a call that is not EE+'s own is another program's: no mark", !net_can_mark());
     aoc_dw(0x5434c2, (DWORD)(UINT_PTR)cs_stub - A(0x5434c6));
+    CHECK("  EE+'s own is known", net_can_mark());
     CHECK("the game's own instruction puts the number there, less EE+'s menu files", made(1000) == 993 && eep_cs_hits == 1);
     build_test(-1);
     DeleteFileA(p);

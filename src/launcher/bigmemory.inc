@@ -59,5 +59,7 @@ static void big_after(const wchar_t *dir, const wchar_t *exe, int marked, int ra
     if (ran || !marked || !big_mark(exe, 0)) return;
     big_note(dir, "no");
 }
+/* the game was not started at all: that says nothing about the mark, so the program and the note are as before */
+static void big_undo(const wchar_t *dir, const wchar_t *exe) { if (big_mark(exe, 0)) big_note(dir, NULL); }
 /* the second try, without the mark, failed too: the mark was not the reason */
 static void big_not_the_reason(const wchar_t *dir) { if (big_noted(dir) == 'n') big_note(dir, NULL); }

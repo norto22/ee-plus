@@ -53,6 +53,9 @@ int main(void)
     made_up_exe(0x0102);
     big_note(dir, NULL);
     int marked = big_before(dir, exe);
+    big_undo(dir, exe);
+    CHECK("the game could not be started: program and note are as before", marked && mark_now() == 0x0102 && big_noted(dir) == 0);
+    marked = big_before(dir, exe);
     big_after(dir, exe, marked, 0);
     CHECK("the game did not stay open: the mark is taken back", marked && mark_now() == 0x0102 && big_noted(dir) == 'n');
     CHECK("  and not put on again", big_before(dir, exe) == 0 && mark_now() == 0x0102);

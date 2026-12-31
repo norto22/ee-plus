@@ -34,10 +34,15 @@ int main(void)
     cp_war_hooks();
     CHECK("the attack, its two orders and all eight strikes are found", changed() == 11);
     program(); s_hooked = 0;
-    aoc_flip(0x4751c8);
-    cp_war_hooks();
-    aoc_flip(0x4751c8);
-    CHECK("another byte at the attack's call: the choice stays the game's", changed() == 0);
+    int half = 0;
+    for (int i = 0; i < 11; i++) {
+        program(); s_hooked = 0;
+        aoc_flip(CALLS[i][0]);
+        cp_war_hooks();
+        aoc_flip(CALLS[i][0]);
+        half += changed();
+    }
+    CHECK("another byte at any one of the eleven calls: all of them stay the game's", !half);
     build_test(-1);
     return g_failed;
 }

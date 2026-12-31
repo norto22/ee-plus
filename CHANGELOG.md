@@ -6,6 +6,7 @@ New pages in the original stone and parchment, more tools in a match, a wiki, la
 
 **New pages, in the game's own look**
 - The main menu, Single Player, Random Map, Saved Games, Campaigns, Civilization Builder, Game Tools and Settings are laid out anew for wide screens, with the game's own stone, parchment, names and values. In a match the game menu, Save, Load and the questions are too.
+- Saved Games shows the match time of a saved game, and does not load a damaged one. The loading screen names the epochs and the unit limit of a random map.
 - Campaigns shows each campaign with its painting, its story, its missions and how far you are, on one page.
 - The Civilization Builder shows your bonuses by category, uses the whole width, and no name runs into its cost any more.
 - The Scenario Editor fills the screen, ultrawide too, with its tools at their right size.

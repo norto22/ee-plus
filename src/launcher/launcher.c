@@ -762,9 +762,9 @@ static int reg_dword(HKEY k, const wchar_t *name)
     return !RegQueryValueExW(k, name, NULL, &t, (BYTE *)&v, &n) && t == REG_DWORD ? (int)v : 0;
 }
 static void reg_set_dword(HKEY k, const wchar_t *name, DWORD v) { RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE *)&v, sizeof v); }
-static void reg_set_str(HKEY k, const wchar_t *name, const wchar_t *v)
+static int reg_set_str(HKEY k, const wchar_t *name, const wchar_t *v)       /* 1: it was written */
 {
-    RegSetValueExW(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
+    return !RegSetValueExW(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
 }
 static int twin_settings(void);
 
@@ -1420,7 +1420,11 @@ static DWORD g_game_pid;          /* --from-game <pid>: the waiting game */
 /* the game, seen through; the one game finds Empire Earth's data only while it runs */
 static int run_copy(void)
 {
-    if (g_kind == K_ONE) one_set();
+    if (g_kind == K_ONE && !one_set()) {                  /* without them it would start without Empire Earth's campaigns, or not at all */
+        MessageBoxW(g_wnd, L"The one game was not started: Windows did not let the launcher write where Empire Earth's data is.\n\n"
+                    L"Press Play again. If it stays like this, restart the PC.", APP, MB_ICONWARNING);
+        return 0;
+    }
     int ran = run_game();
     one_restore();
     return ran;

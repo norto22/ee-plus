@@ -2,7 +2,9 @@
  *
  * A start that fails looked like nothing: the launcher closed and no game came. It now stays, hidden, until the game has
  * ended. A game that did not stay open is started once more, and after the second time one message says so. A game whose
- * window is gone but that still runs hangs (Exit Game can do that): it is ended. Never two games at a time.
+ * window is gone but that still runs hangs (Exit Game can do that): it is ended. So is one whose window is still there
+ * but that does not respond any more after Exit Game: the renderer says that the game is ending (exit_note.c), so a game
+ * that is only busy loading is never taken for one. Never two games at a time.
  * A game started from its own shortcut has the launcher leave a watcher behind ("--watch <process>") for the hang.
  */
 #include <tlhelp32.h>
@@ -28,6 +30,24 @@ static int has_window(DWORD pid)
     EnumWindows(shown_one, (LPARAM)&s);
     return s.shown;
 }
+/* does a window of this program not respond (Windows says so after 5 seconds)? */
+static BOOL CALLBACK hung_one(HWND w, LPARAM lp)
+{
+    Shown *s = (Shown *)lp;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == s->pid && IsWindowVisible(w) && IsHungAppWindow(w)) s->shown = 1;
+    return !s->shown;
+}
+static int has_hung(DWORD pid)
+{
+    Shown s = { pid, 0 };
+    EnumWindows(hung_one, (LPARAM)&s);
+    return s.shown;
+}
+#ifndef GAME_HUNG
+#define GAME_HUNG has_hung
+#endif
 #ifndef GAME_WINDOW                         /* the tests run without a display: they answer this themselves */
 #define GAME_WINDOW has_window
 #endif
@@ -44,18 +64,26 @@ static int game_wait(HANDLE p, DWORD ms)
     return WaitForSingleObject(p, 0) == WAIT_OBJECT_0;
 }
 
-/* until the game is gone; 0 when it did not stay open. One that hangs without its window is ended here. */
+/* until the game is gone; 0 when it did not stay open. One that hangs without its window, or after Exit, is ended here. */
 static int watch_game(HANDLE p)
 {
-    DWORD pid = GetProcessId(p), t0 = GetTickCount(), lost = 0, code = 0;
+    DWORD pid = GetProcessId(p), t0 = GetTickCount(), lost = 0, stuck = 0, code = 0;
     int shown = 0;
+    wchar_t name[64];
+    HANDLE ending = NULL;                                 /* set while the game is ending (exit_note.c) */
+    wfmt(name, 64, L"Local\\%s-exit-%lu", EEP_W(EEP_DIR), pid);
     while (!game_wait(p, 250)) {
+        if (!ending) ending = OpenEventW(SYNCHRONIZE, FALSE, name);
+        if (!ending || WaitForSingleObject(ending, 0) != WAIT_OBJECT_0 || !GAME_HUNG(pid)) stuck = 0;
+        else if (!stuck) stuck = GetTickCount();
+        else if (GetTickCount() - stuck >= HANG_MS && TerminateProcess(p, 1)) { CloseHandle(ending); game_wait(p, CLOSE_MS); return 1; }
         if (GAME_WINDOW(pid)) { shown = 1; lost = 0; }
         else if (shown) {
             if (!lost) lost = GetTickCount();
-            else if (GetTickCount() - lost >= HANG_MS && TerminateProcess(p, 1)) { game_wait(p, CLOSE_MS); return 1; }
+            else if (GetTickCount() - lost >= HANG_MS && TerminateProcess(p, 1)) { if (ending) CloseHandle(ending); game_wait(p, CLOSE_MS); return 1; }
         }
     }
+    if (ending) CloseHandle(ending);
     DWORD lived = GetTickCount() - t0;
     GetExitCodeProcess(p, &code);
     return !(lived < EARLY_MS && (code || lived < QUICK_MS));
@@ -133,7 +161,7 @@ static int run_game(void)
     for (int try = 0; try < 2; try++) {
         const int marked = g_aoc && big_before(g_dir, exe);            /* #109: The Art of Conquest gets 4 GB */
         HANDLE p = start_game();
-        if (!p) break;
+        if (!p) { if (marked) big_undo(g_dir, exe); break; }
         if (g_wnd) ShowWindow(g_wnd, SW_HIDE);                              /* out of the way while the game runs */
         int ran = watch_game(p);
         CloseHandle(p);

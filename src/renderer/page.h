@@ -145,7 +145,7 @@ int wiki_key(void);                                       /* F1: 1 when it was t
 int campaigns_pass(Page *p);
 
 /* what the Loading page says is being loaded (page_loading.c), set by the page that starts it */
-extern wchar_t page_loading_line[128];
+extern wchar_t page_loading_line[128], page_loading_facts[160];
 
 /* a saved game chosen outside the Saved Games page (its file name, "" none): that page selects it when it opens */
 extern char page_wanted_save[260];

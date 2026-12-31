@@ -17,13 +17,17 @@ static int one_read(HKEY k, const wchar_t *name, wchar_t *out)
     memset(out, 0, MAX_PATH * sizeof(wchar_t));
     return !RegQueryValueExW(k, name, NULL, &t, (BYTE *)out, &n) && (t == REG_SZ || t == REG_EXPAND_SZ);
 }
-/* the old value back, or none, where the game's key still holds what was written there */
-static void one_put_back(HKEY game, HKEY saved, int i)
+/* is there no such value? Only then may it be noted as "none" and removed afterwards */
+static int one_none(HKEY k, const wchar_t *name) { return RegQueryValueExW(k, name, NULL, NULL, NULL, NULL) == ERROR_FILE_NOT_FOUND; }
+/* the old value back, or none, where the game's key still holds what was written there; 0: that failed */
+static int one_put_back(HKEY game, HKEY saved, int i)
 {
     wchar_t now[MAX_PATH], ours[MAX_PATH], old[MAX_PATH];
-    if (!one_read(saved, one_set_to[i], ours) || !one_read(game, one_names[i], now) || wcscmp(now, ours)) return;
-    if (one_read(saved, one_old[i], old)) reg_set_str(game, one_names[i], old);
-    else RegDeleteValueW(game, one_names[i]);
+    if (one_none(saved, one_set_to[i]) || one_none(game, one_names[i])) return 1;             /* nothing was written there */
+    if (!one_read(saved, one_set_to[i], ours)) return 0;
+    if (!one_read(game, one_names[i], now) || wcscmp(now, ours)) return 1;                    /* another program's by now */
+    if (one_read(saved, one_old[i], old)) return reg_set_str(game, one_names[i], old);
+    return one_none(saved, one_old[i]) && !RegDeleteValueW(game, one_names[i]);
 }
 /* does the one game whose values are written still run? They stay as long as it does. */
 static int one_running(HKEY saved)
@@ -37,35 +41,51 @@ static int one_running(HKEY saved)
     if (p) CloseHandle(p);
     return p != NULL;
 }
-static void one_restore(void)
+/* 1: nothing of the one game's is left there. The notes stay until both values are really back: the next start of the
+   launcher tries again. */
+static int one_restore(void)
 {
     HKEY saved, game;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, ONE_SAVED_KEY, 0, KEY_READ, &saved)) return;
-    int busy = one_running(saved);
-    if (!busy && !RegOpenKeyExW(HKEY_CURRENT_USER, ONE_GAME_KEY, 0, KEY_READ | KEY_WRITE, &game)) {
-        for (int i = 0; i < 2; i++) one_put_back(game, saved, i);
-        RegCloseKey(game);
+    LONG e = RegOpenKeyExW(HKEY_CURRENT_USER, ONE_SAVED_KEY, 0, KEY_READ, &saved);
+    if (e) return e == ERROR_FILE_NOT_FOUND;
+    int back = 0;
+    if (!one_running(saved)) {
+        e = RegOpenKeyExW(HKEY_CURRENT_USER, ONE_GAME_KEY, 0, KEY_READ | KEY_WRITE, &game);
+        back = e == ERROR_FILE_NOT_FOUND;
+        if (!e) {
+            back = 1;
+            for (int i = 0; i < 2; i++) back &= one_put_back(game, saved, i);
+            RegCloseKey(game);
+        }
     }
     RegCloseKey(saved);
-    if (!busy) RegDeleteKeyW(HKEY_CURRENT_USER, ONE_SAVED_KEY);
+    return back && !RegDeleteKeyW(HKEY_CURRENT_USER, ONE_SAVED_KEY);
 }
-/* before the game starts: what is there is noted first, so that a crash at any point can be put right */
-static void one_set(void)
+/* what is there is noted, then what will be written */
+static int one_note(HKEY game, HKEY saved, int i, const wchar_t *ours)
+{
+    wchar_t old[MAX_PATH];
+    if (one_read(game, one_names[i], old)) { if (!reg_set_str(saved, one_old[i], old)) return 0; }
+    else if (!one_none(game, one_names[i])) return 0;     /* there is one, and it cannot be read */
+    return reg_set_str(saved, one_set_to[i], ours);
+}
+/* before the game starts: what is there is noted first, so that a crash at any point can be put right. 0: the values
+   are not set, and the game must not start */
+static int one_set(void)
 {
     wchar_t ours[2][MAX_PATH];
     HKEY saved, game;
-    one_restore();
+    if (!one_restore()) return 0;
     wfmt(ours[0], MAX_PATH, L"%.2s", g_dir);
     wfmt(ours[1], MAX_PATH, L"%s\\Empire Earth\\", g_dir + 2);
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, ONE_SAVED_KEY, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &saved, NULL)) return;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, ONE_SAVED_KEY, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &saved, NULL)) return 0;
+    int ok = 0;
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, ONE_GAME_KEY, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &game, NULL)) {
-        for (int i = 0; i < 2; i++) {
-            wchar_t old[MAX_PATH];
-            if (one_read(game, one_names[i], old)) reg_set_str(saved, one_old[i], old);
-            reg_set_str(saved, one_set_to[i], ours[i]);
-        }
-        for (int i = 0; i < 2; i++) reg_set_str(game, one_names[i], ours[i]);
+        ok = one_note(game, saved, 0, ours[0]) && one_note(game, saved, 1, ours[1]) &&
+             reg_set_str(game, one_names[0], ours[0]) && reg_set_str(game, one_names[1], ours[1]);
         RegCloseKey(game);
     }
     RegCloseKey(saved);
+    if (!ok) one_restore();
+    return ok;
 }
