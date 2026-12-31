@@ -84,6 +84,15 @@ int main(void)
     frame(t_world, 1, 900000);
     CHECK("  also when its time only jumps on", g_mode == 0);
 
+    /* 3.13.0: the Engineer is a rule of the match, also without a mode */
+    start(0);
+    CHECK("the Engineer is on in its match", eng_on() == eng_available() && s_life == (eng_on() ? L_MATCH : L_NONE));
+    modes_match_over();
+    CHECK("  and off at its end", !eng_on());
+    modes_opened(2); s_random = 1;
+    my_start(NULL, NULL, NULL);
+    CHECK("  a hosted game is played without it", !eng_on());
+
     start(3);
     t_role = 1;
     CHECK("a network game: the map files are the game's own", !redir());

@@ -294,8 +294,11 @@ void text_session_begin(HDC dc);
 /* hud.c */
 /* where the panels of a match are: shares of the screen's width and height. NULL: the interface tables do not say */
 typedef struct { float unit_top, unit_bottom, unit_right, info_right, map_top, map_left, map_x0, map_x1;
-                 float title_left, title_right, bar_bottom, clock_left; } HudLayout;         /* clock_left: what is free in the top bar */
+                 float title_left, title_right, bar_bottom, clock_left, idle_top, idle_right; } HudLayout;   /* clock_left: what is free in the top bar; idle: the bar when nothing is selected */
 const HudLayout *hud_layout(void);
+const RECT *hud_unit_panel(void);        /* the unit panel's place while it is up (something is selected), else NULL */
+int hud_top_bar(void);                   /* the top bar of a match is on the screen */
+void hud_note_title(void);               /* text.c: the age name was drawn in it */
 RECT popup_place(void);                  /* the largest black box the game drew (game pixels): its open list, when one is open */
 int popup_beside(const RECT *r, const RECT *list, RECT part[4]);
 
@@ -418,8 +421,8 @@ void mi_army_release(void);
 void mi_topbar_release(void);
 void mi_army_draw(int W, int H);
 void mi_alert_draw(int W, int H);
-void mi_topbar_draw(void);
-void mi_draw_in_panel(const RECT *b);
+void mi_frame(void);                     /* chooses what is shown over the game's picture; the game's thread, once a frame */
+void mi_show(int W, int H);              /* and shows it in the window */
 void mi_net_frame(void);
 void mi_probe(void);
 void mi_apply_pending(void);             /* a game-speed button */
@@ -429,6 +432,7 @@ int mi_in_match(void);
 double mi_match_seconds(void);
 int mi_last_attack(float p[3], double *t);
 int mi_selected_units(float (*out)[5], int max);
+int mi_selected_object(void);                             /* object ID of what is selected, 0: nothing */
 int mi_camera(float M[12]);
 int mi_click(void);                      /* a click on the match information (speed buttons) */
 int mi_alert_click(int gx, int gy);
@@ -439,12 +443,16 @@ void modes_release(void);
 void modes_frame(void);
 void modes_draw(void);
 void modes_match_over(void);
+int modes_page_choice(void);             /* -1: modes are off */
+void modes_page_set(int c, int random);  /* page_setup.c */
 void modes_opened(int ctx);              /* 1 single player, 2 host, 3 join */
 int modes_click(int gx, int gy);         /* the Mode list on the game setup screen */
 int modes_note_text(const char *s, int x, int y, int w, int h);
 /* vanilla.c */
 void vanilla_early(void);                /* the cursor's speed and the camera's angle, before the game uses them */
 void vanilla_frame(void);
+/* editor.c */
+void editor_early(void);                 /* the Scenario Editor on the whole screen, before the game opens it */
 /* computer.c */
 void cp_frame(int in_match);
 void cp_match_starts(int sp, int mode);
@@ -453,6 +461,7 @@ void graphs_frame(void);
 void graphs_release(void);
 int graphs_player_count(void);
 int graphs_capture(void);
+int graphs_statistics(void);              /* the game shows its Post Game Statistics */
 void graphs_click(float wx, float wy);
 void graphs_key(int dik);
 int graphs_button_click(int gx, int gy);

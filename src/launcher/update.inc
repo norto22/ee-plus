@@ -1,10 +1,11 @@
 /* update.inc - EE+ 3.9: the launcher looks for a newer EE+ on GitHub.
  *
- * At every start (in the background) the launcher asks GitHub for the latest release of EEP_UPDATE_REPO. If its
- * version (the release's tag, "v4.0" or "4.0") is newer than this one, the status line says so in gold; a click
- * downloads the release's "EE Plus Setup.exe" and its signature ("....exe.sig") into a new temporary folder, checks
+ * At every start (in the background), and on "Check for updates", the launcher asks GitHub for the latest release of
+ * EEP_UPDATE_REPO. If its version (the release's tag, "v4.0" or "4.0") is newer than this one and its own list of files
+ * names both "EE Plus Setup.exe" and its signature ("....exe.sig"), the status line says so in gold; a click shows the
+ * version, size, date and notes (update_window.inc). "Update now" downloads the two into a new temporary folder, checks
  * them, starts Setup and closes the launcher (Setup replaces the launcher, finds every copy of the game again and
- * starts the launcher when it is done).
+ * starts the launcher when it is done). An address is never guessed: when no list can be read, nothing is offered.
  * 3.11: only a Setup signed with the release key runs (update_allow; tools/release/sign_setup.py signs). [Update]
  * Check=0 turns the check off; a program built with EEP_UPDATE_ON 0 never looks. Nothing is sent but the request
  * itself, without a login: GitHub only answers it when the repository is public.
@@ -25,6 +26,18 @@ static volatile LONG g_update;            /* 0 nothing, 1 a newer version, 2 dow
 static wchar_t g_upd_tag[32], g_upd_url[1024];     /* the version offered, and the address of its Setup */
 static volatile LONG g_upd_pct = -1;
 static int g_upd_bad;                     /* the download was refused (update_allow) */
+/* what the last look found: a Setup to install, a newer version without one, no newer version, no answer */
+enum { LOOK_NONE, LOOK_READY, LOOK_NOT_READY, LOOK_SAME, LOOK_NO_ANSWER };
+static volatile LONG g_upd_look, g_checking;
+static int g_upd_asked;                   /* the player asked for this look */
+#define NOTES_MAX 65536                   /* the release's notes: at most 64 KB are read */
+static wchar_t g_upd_notes[NOTES_MAX], g_upd_date[11];
+static unsigned long long g_upd_size;     /* of Setup, in bytes; 0: not known */
+/* the two requests go through these, so the tests can answer them */
+#ifndef UPD_GET
+#define UPD_GET(url, out, n) https_get(url, out, n, NULL)
+#define UPD_LOCATION https_location
+#endif
 
 /* one HTTPS GET (follows GitHub's redirects to its download host); into *out (malloc), or to a file */
 static int https_get(const wchar_t *url, char **out, DWORD *outn, HANDLE file)
@@ -131,7 +144,50 @@ static int newer(const wchar_t *a, const wchar_t *b)
     return 0;
 }
 
-/* the value of "key":"..." after p (no escapes in the parts used) */
+/* four hex digits, or -1 */
+static long hex4(const char *p)
+{
+    long v = 0;
+    for (int i = 0; i < 4; i++) {
+        int c = (unsigned char)p[i];
+        int d = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
+        if (d < 0) return -1;
+        v = v * 16 + d;
+    }
+    return v;
+}
+/* one character of a JSON text at *q, as UTF-8 into c (0 to 4 bytes: the ones a plain text has no use for are left out) */
+static int json_char(const char **q, char c[4])
+{
+    const char *p = *q;
+    long u = (unsigned char)*p++;
+    if (u == '\\' && *p) {
+        char e = *p++;
+        u = e == 'n' ? '\n' : e == 't' ? '\t' : e == 'b' || e == 'f' || e == 'r' ? 0 : (unsigned char)e;
+        if (e == 'u') {
+            u = hex4(p);
+            if (u < 0) { *q = p; return 0; }
+            p += 4;
+            if (u >= 0xd800 && u < 0xe000) {                  /* two halves of one character */
+                long low = u < 0xdc00 && p[0] == '\\' && p[1] == 'u' ? hex4(p + 2) : -1;
+                if (low >= 0xdc00 && low < 0xe000) { u = 0x10000 + ((u - 0xd800) << 10) + (low - 0xdc00); p += 6; }
+                else u = 0xfffd;
+            }
+        }
+        *q = p;
+        if (u < 32 && u != '\n' && u != '\t') return 0;
+        if (u < 0x80) { c[0] = (char)u; return 1; }
+        int n = u < 0x800 ? 2 : u < 0x10000 ? 3 : 4;
+        for (int i = n - 1; i > 0; i--, u >>= 6) c[i] = (char)(0x80 | (u & 63));
+        c[0] = (char)((0xff00 >> n & 0xff) | u);
+        return n;
+    }
+    *q = p;
+    if (u < 32) return 0;
+    c[0] = (char)u;                                           /* UTF-8 as it is */
+    return 1;
+}
+/* the value of "key":"..." after p, escapes decoded, cut to n bytes between two characters; where it ends, or NULL */
 static const char *json_str(const char *p, const char *key, char *out, int n)
 {
     char k[64];
@@ -142,76 +198,133 @@ static const char *json_str(const char *p, const char *key, char *out, int n)
     while (*q == ' ' || *q == ':') q++;
     if (*q != '"') return NULL;
     q++;
-    int i = 0;
-    while (*q && *q != '"' && i < n - 1) out[i++] = *q++;
+    int i = 0, full = 0;
+    while (*q && *q != '"') {
+        char c[4];
+        int l = json_char(&q, c);
+        if (!full && i + l < n) { memcpy(out + i, c, (size_t)l); i += l; }
+        else if (l) full = 1;
+    }
+    if (full) {                                               /* the cut may be inside a character of UTF-8 */
+        int lead = i;
+        while (lead > 0 && (out[lead - 1] & 0xc0) == 0x80) lead--;
+        if (lead > 0 && (unsigned char)out[lead - 1] >= 0xc0) {
+            unsigned char b = (unsigned char)out[lead - 1];
+            if (i - lead + 1 < (b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : 2)) i = lead - 1;
+        }
+    }
     out[i] = 0;
     return q;
 }
 
-/* GitHub's answer: the release's version and the address of its Setup; 0 when one of them is not there */
-static int update_release(const char *body)
+/* "Setup" and ".exe" in the address of a file, whatever the letter case */
+static int is_setup(const char *url)
 {
-    char tag[64] = "", dl[1024] = "";
-    json_str(body, "tag_name", tag, sizeof tag);
-    for (const char *p = body; (p = json_str(p, "browser_download_url", dl, sizeof dl)); ) {
-        size_t l = strlen(dl);
-        char low[1024];
-        for (size_t i = 0; i <= l; i++) low[i] = (char)tolower((unsigned char)dl[i]);
-        if (l > 4 && !strcmp(low + l - 4, ".exe") && strstr(low, "setup")) break;
-        dl[0] = 0;
-    }
-    if (!tag[0] || strncmp(dl, "https://", 8)) return 0;
-    widen(CP_UTF8, tag, g_upd_tag, 32);
-    widen(CP_UTF8, dl, g_upd_url, 1024);
-    return 1;
+    char low[1024];
+    size_t l = strlen(url);
+    if (l < 4 || l >= sizeof low) return 0;
+    for (size_t i = 0; i <= l; i++) low[i] = (char)tolower((unsigned char)url[i]);
+    return !strcmp(low + l - 4, ".exe") && strstr(low, "setup") != NULL;
+}
+/* is this file, with ".sig" behind it, in the release's list too? */
+static int has_signature(const char *body, const char *exe)
+{
+    char url[1024], sig[1030];
+    snprintf(sig, sizeof sig, "%s.sig", exe);
+    for (const char *p = body; (p = json_str(p, "browser_download_url", url, sizeof url)) != NULL; )
+        if (!strcmp(url, sig)) return 1;
+    return 0;
 }
 
-static DWORD WINAPI update_thread(void *arg)
+/* GitHub's answer: the release's version, and Setup's address when the release also has its signature */
+static int update_release(const char *body)
+{
+    static char notes[NOTES_MAX];
+    char tag[64] = "", exe[1024] = "", url[1024], date[32] = "";
+    unsigned long long size = 0;
+    if (!json_str(body, "tag_name", tag, sizeof tag) || !tag[0]) return LOOK_NO_ANSWER;
+    widen(CP_UTF8, tag, g_upd_tag, 32);
+    for (const char *p = body, *next; (next = json_str(p, "browser_download_url", url, sizeof url)) != NULL; p = next) {
+        if (!is_setup(url)) continue;
+        strcpy(exe, url);
+        for (const char *s = p; (s = strstr(s, "\"size\":")) != NULL && s < next; s += 7) size = strtoull(s + 7, NULL, 10);
+        break;
+    }
+    if (strncmp(exe, "https://", 8) || !has_signature(body, exe)) return LOOK_NOT_READY;
+    widen(CP_UTF8, exe, g_upd_url, 1024);
+    g_upd_size = size;
+    if (json_str(body, "published_at", date, sizeof date)) widen(CP_UTF8, date, g_upd_date, 11);
+    if (json_str(body, "body", notes, sizeof notes) && !MultiByteToWideChar(CP_UTF8, 0, notes, -1, g_upd_notes, NOTES_MAX)) g_upd_notes[0] = 0;
+    return LOOK_READY;
+}
+
+/* the address of the file in the list of a release's page whose name fits, or "" */
+static void page_file(const char *body, int (*fits)(const char *, const char *), const char *what, char *out, int n)
+{
+    out[0] = 0;
+    for (const char *p = body; (p = strstr(p, "/releases/download/")) != NULL; p++) {
+        const char *h = p, *e = strchr(p, '"');
+        while (h > body && h[-1] != '"') h--;               /* the whole href: /owner/name/releases/download/... */
+        if (!e || h[0] != '/' || e - h >= n - 20) continue;
+        char url[1024];
+        snprintf(url, sizeof url, "https://github.com%.*s", (int)(e - h), h);
+        if (fits(url, what)) { snprintf(out, n, "%s", url); return; }
+    }
+}
+static int fits_setup(const char *url, const char *unused) { return is_setup(url); }
+static int fits_whole(const char *url, const char *want) { return !strcmp(url, want); }
+
+/* GitHub's page of the release's files, when the API does not answer (its hourly limit) */
+static int update_page(const char *body)
+{
+    char exe[1024], want[1030], sig[1040];
+    page_file(body, fits_setup, NULL, exe, sizeof exe);
+    snprintf(want, sizeof want, "%s.sig", exe);
+    page_file(body, fits_whole, want, sig, sizeof sig);
+    if (!exe[0] || !sig[0]) return LOOK_NOT_READY;
+    widen(CP_UTF8, exe, g_upd_url, 1024);
+    return LOOK_READY;
+}
+
+static int update_look(void)
 {
     static const wchar_t repo[] = EEP_UPDATE_REPO;
-    wchar_t url[256];
+    wchar_t url[256], loc[1024];
     char *body = NULL;
     DWORD n = 0;
+    g_upd_url[0] = 0; g_upd_notes[0] = 0; g_upd_date[0] = 0; g_upd_size = 0;
     wfmt(url, 256, L"https://api.github.com/repos/%s/releases/latest", repo);
-    if (https_get(url, &body, &n, NULL)) {      /* the release's own list of files */
-        int ok = update_release(body);
+    if (UPD_GET(url, &body, &n)) {
+        int r = update_release(body);
         free(body);
-        if (!ok) return 0;
-    } else {                                    /* GitHub's hourly API limit: the release page's address names the tag */
-        wchar_t loc[1024];
-        wfmt(url, 256, L"https://github.com/%s/releases/latest", repo);
-        if (!https_location(url, loc, 1024)) return 0;
-        const wchar_t *t = wcsstr(loc, L"/releases/tag/");
-        if (!t) return 0;
-        wfmt(g_upd_tag, 32, L"%s", t + 14);
-        wfmt(g_upd_url, 1024, L"https://github.com/%s/releases/download/%s/" EEP_W(EEP_SETUP_ASSET), repo, g_upd_tag);
-        wfmt(url, 256, L"https://github.com/%s/releases/expanded_assets/%s", repo, g_upd_tag);
-        if (https_get(url, &body, &n, NULL)) {  /* the release's list of files, as GitHub's page shows it */
-            for (char *p = body; (p = strstr(p, "/releases/download/")); p++) {
-                char *e = strchr(p, '"');
-                if (!e || e - p > 600) continue;
-                char low[640];
-                int l = (int)(e - p);
-                for (int i = 0; i < l; i++) low[i] = (char)tolower((unsigned char)p[i]);
-                low[l] = 0;
-                if (l > 4 && !strcmp(low + l - 4, ".exe") && strstr(low, "setup")) {
-                    char *h = p;
-                    while (h > body && h[-1] != '"') h--;           /* the whole href: /owner/name/releases/download/... */
-                    char full[1024];
-                    snprintf(full, sizeof full, "https://github.com%.*s", (int)(e - h), h);
-                    if (h[0] == '/') widen(CP_UTF8, full, g_upd_url, 1024);
-                    break;
-                }
-            }
-            free(body);
-        }
+        if (r != LOOK_NO_ANSWER) return newer(g_upd_tag, EEP_W(EEP_VERSION)) ? r : LOOK_SAME;
     }
-    if (!newer(g_upd_tag, EEP_W(EEP_VERSION))) return 0;
-    InterlockedExchange(&g_update, 1);          /* the window may not be there yet: it looks too once it is */
+    /* the release page's address names the tag, and its list of files says what is there */
+    wfmt(url, 256, L"https://github.com/%s/releases/latest", repo);
+    if (!UPD_LOCATION(url, loc, 1024)) return LOOK_NO_ANSWER;
+    const wchar_t *t = wcsstr(loc, L"/releases/tag/");
+    if (!t || !wcspbrk(t + 14, L"0123456789")) return LOOK_NO_ANSWER;
+    wfmt(g_upd_tag, 32, L"%s", t + 14);
+    if (!newer(g_upd_tag, EEP_W(EEP_VERSION))) return LOOK_SAME;
+    wfmt(url, 256, L"https://github.com/%s/releases/expanded_assets/%s", repo, g_upd_tag);
+    if (!UPD_GET(url, &body, &n)) return LOOK_NO_ANSWER;
+    int r = update_page(body);
+    free(body);
+    return r;
+}
+
+static DWORD WINAPI update_thread(void *unused)
+{
+    int r = update_look();
+    InterlockedExchange(&g_upd_look, r);
+    if (r == LOOK_READY) InterlockedExchange(&g_update, 1);   /* the window may not be there yet: it looks too once it is */
+    InterlockedExchange(&g_checking, 0);
     MemoryBarrier();
     if (g_wnd) PostMessageW(g_wnd, WM_EEP_UPDATE, 0, 0);
     return 0;
 }
+
+static void up_open(void);                 /* update_window.inc */
 
 static int g_update_click(void) { return g_update == 1 || g_update == 3; }
 
@@ -251,6 +364,7 @@ static void update_check(void)
 {
     if (!EEP_UPDATE_ON || !ini_int(L"Update", L"Check", 1) || g_from_game) return;
     update_cleanup();
+    g_checking = 1;
     HANDLE t = CreateThread(NULL, 0, update_thread, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }
@@ -354,17 +468,44 @@ static DWORD WINAPI download_thread(void *arg)
     return 0;
 }
 
-static void update_status(void)
+/* the version offered, without the tag's "v" */
+static const wchar_t *update_version(void) { return g_upd_tag[0] == L'v' || g_upd_tag[0] == L'V' ? g_upd_tag + 1 : g_upd_tag; }
+
+/* what there is to say about updates, or "" */
+static void update_line(wchar_t *out, int n)
 {
-    if (g_repair) return;                       /* a repair comes first; the footer then has the update (button 6) */
-    const wchar_t *v = g_upd_tag[0] == L'v' || g_upd_tag[0] == L'V' ? g_upd_tag + 1 : g_upd_tag;
-    if (g_update == 1) wfmt(g_status, 256, EEP_W(EEP_NAME) L" %s is out: click here to update", v);
+    const wchar_t *v = update_version();
+    out[0] = 0;
+    if (g_update == 1) wfmt(out, n, EEP_W(EEP_NAME) L" %s is out: click here to update", v);
     else if (g_update == 2) {
         LONG p = g_upd_pct;
-        if (p >= 0) wfmt(g_status, 256, L"Downloading " EEP_W(EEP_NAME) L" %s...  %ld%%", v, (long)p);
-        else wfmt(g_status, 256, L"Downloading " EEP_W(EEP_NAME) L" %s...", v);
-    } else if (g_update == 3) wfmt(g_status, 256, g_upd_bad ? L"The download is not a genuine " EEP_W(EEP_NAME) L" Setup and was deleted: click to try again" :
-                                    L"The download did not work: click here to try again");
+        if (p >= 0) wfmt(out, n, L"Downloading " EEP_W(EEP_NAME) L" %s...  %ld%%", v, (long)p);
+        else wfmt(out, n, L"Downloading " EEP_W(EEP_NAME) L" %s...", v);
+    } else if (g_update == 3) wfmt(out, n, g_upd_bad ? L"The download is not a genuine " EEP_W(EEP_NAME) L" Setup and was deleted: click to try again" :
+                                   L"The download did not work: click here to try again");
+    else if (g_checking) wfmt(out, n, L"Checking for updates...");
+    else if (g_upd_look == LOOK_NOT_READY) wfmt(out, n, EEP_W(EEP_NAME) L" %s is announced, but its Setup is not ready yet", v);
+    else if (g_upd_look == LOOK_NO_ANSWER) wfmt(out, n, L"Could not check for updates: GitHub did not answer");
+    else if (g_upd_look == LOOK_SAME && g_upd_asked) wfmt(out, n, L"You have the newest " EEP_W(EEP_NAME) L" (" EEP_W(EEP_VERSION) L")");
+}
+static void update_status(void)
+{
+    wchar_t line[256];
+    if (g_repair) return;                       /* a repair comes first; the footer then has the update (button 6) */
+    update_line(line, 256);
+    /* a look of its own does not take the place of other news */
+    if (line[0] && (g_update || g_checking || g_upd_asked || !g_status[0])) wcscpy(g_status, line);
+}
+
+/* "Check for updates": asks GitHub now, also with Check=0 */
+static void update_ask(void)
+{
+    if (!EEP_UPDATE_ON || InterlockedExchange(&g_checking, 1)) return;
+    g_upd_asked = 1;
+    InterlockedExchange(&g_upd_look, LOOK_NONE);
+    update_status();
+    HANDLE t = CreateThread(NULL, 0, update_thread, NULL, 0, NULL);
+    if (t) CloseHandle(t); else InterlockedExchange(&g_checking, 0);
 }
 
 static void update_now(HWND h)
@@ -398,6 +539,7 @@ static void update_message(HWND h)
         update_cleanup();
         InterlockedExchange(&g_update, 3);
     }
+    if (g_update == 1 && g_upd_asked && !g_page) { g_upd_asked = 0; up_open(); }     /* the player is waiting for it */
     if (g_update == 3) KillTimer(h, 77);
     update_status();
     InvalidateRect(h, NULL, FALSE);

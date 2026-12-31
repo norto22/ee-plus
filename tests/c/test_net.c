@@ -38,8 +38,10 @@ static int t_recv(SOCKET s, char *b, int n, int f) { return is_udp(s) ? t_recvfr
 #undef select
 #undef recvfrom
 #undef recv
+#include "../../src/renderer/limits.c"
 #include "check.h"
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r);
+#include "limits_fake.h"
 
 /* ---- the made-up router: it listens on every 127.x address */
 enum { R_OK, R_404, R_SLOW, R_SILENT };
@@ -305,6 +307,55 @@ static void test_roles(void)
     s_nsock = 0; s_lost = 0;
 }
 
+/* ---- the data check number with the larger limits */
+static BYTE t_cs_code[8] = { 0xa3, 0x68, 0x98, 0x91, 0x00 };
+static DWORD t_number;
+static void cs_fresh(void) { s_cs_state = 0; s_cs_written = s_cs_plain = s_cs_delta = s_cs_last = 0; eep_cs_hits = 0; eep_cs_delta = 0; }
+static DWORD max_now(void) { return rec(26)[5]; }
+static void test_data_check(void)
+{
+    char p[MAX_PATH], db[MAX_PATH];
+    s_cs_code = t_cs_code; s_cs_number = &t_number; s_cs_image = 0;
+    test_folder();
+    fake_game(0); cs_fresh(); t_number = 1000000;
+    net_settle(0);
+    CHECK("switch off: the data check number is today's", t_number == 1000000);
+    fake_game(1); cs_fresh(); t_number = 1000000;
+    checksum_fix();
+    CHECK("not settled: no marker", t_number == 1000000);
+    limits_settle(0); checksum_fix(); checksum_fix();
+    CHECK("both limits set: the number is marked once, also without menu files", t_number == 1000000 + LIMITS_MARK);
+    t_number = 2000000; checksum_fix();
+    CHECK("  also when the game makes its number again", t_number == 2000000 + LIMITS_MARK);
+    fake_game(1); cs_fresh(); eep_cs_hits = 1; eep_cs_delta = 10; t_number = 999990;
+    limits_settle(0); checksum_fix(); checksum_fix();
+    CHECK("put right at the start: the marker comes on top", t_number == 999990 + LIMITS_MARK);
+    snprintf(db, sizeof db, "%s\\Data", g_dir); CreateDirectoryA(db, NULL);
+    snprintf(db, sizeof db, "%s\\Data\\Db", g_dir); CreateDirectoryA(db, NULL);
+    snprintf(p, sizeof p, "%s\\dbui_t.dat", db);
+    FILE *f = fopen(p, "wb"); fputc(10, f); fclose(f);
+    fake_game(1); cs_fresh(); t_number = 1000000;
+    limits_settle(0); checksum_fix(); checksum_fix();
+    CHECK("with menu files: they are taken out and the marker added", t_number == 1000000 - 10 + LIMITS_MARK);
+    DeleteFileA(p);
+    RemoveDirectoryA(db);
+    snprintf(db, sizeof db, "%s\\Data", g_dir); RemoveDirectoryA(db);
+
+    fake_game(1); cs_fresh(); t_number = 1000000;
+    mode_seen(1);
+    CHECK("single player does not force it", limits_number(5) == 5);
+    mode_seen(2);
+    CHECK("hosting settles the limits and the number first", max_now() == 2000 && t_number == 1000000 + LIMITS_MARK);
+    fake_game(1); cs_fresh(); t_number = 1000000; t_begin = t_end = 0;
+    mode_seen(3);
+    CHECK("joining without the table: no effect and no marker", t_number == 1000000 && limits_settle(0) == LIM_NONE);
+    fake_game(1); cs_fresh(); t_number = 1000000; t_stuck = &rec(22)[4]; t_once = &rec(26)[5];
+    mode_seen(2);
+    CHECK("half set: the number matches nobody", t_number >= 0xe0000000u);
+    test_folder_gone();
+    g_dir[0] = 0;
+}
+
 int main(void)
 {
     Url u;
@@ -345,5 +396,6 @@ int main(void)
     router_start();
     test_search();
     test_ports();
+    test_data_check();
     return g_failed;
 }

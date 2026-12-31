@@ -28,8 +28,8 @@ GEN  = $(BUILD)/gen
 INC  = -I$(GEN) -I$(NAMES_IN) -Isrc
 WARN = -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type
 
-RENDERER_C = $(addprefix src/renderer/, eeplus_renderer.c dd_main.c d3d_device.c trace.c hud.c popup.c minimap.c canvas.c text.c shadow.c msaa.c post.c panel.c \
-	matchinfo.c net.c lang.c graphs.c diag.c techtree.c discord.c gamemodes.c computer.c vanilla.c)
+RENDERER_C = $(addprefix src/renderer/, eeplus_renderer.c build.c dd_main.c d3d_device.c trace.c hud.c rings.c popup.c minimap.c canvas.c text.c shadow.c msaa.c post.c panel.c \
+	matchinfo.c net.c lang.c graphs.c diag.c techtree.c discord.c gamemodes.c computer.c computer_war.c computer_war_choose.c computer_war_read.c vanilla.c editor.c editor_draw.c editor_form.c editor_place.c page.c page_forms.c page_hide.c page_engine.c page_words.c page_text.c page_ground.c page_parts.c page_field.c page_list.c page_pointer.c page_keys.c page_arrows.c page_window.c page_ctl.c page_menu.c civ_game.c civ_bonus.c page_civ.c page_civ_files.c page_civ_look.c page_saves.c page_save_work.c page_settings.c page_settings_rows.c page_game.c page_brief.c page_loading.c page_setup.c page_setup_map.c wiki_data.c wiki_search.c wiki_words.c wiki_store.c wiki_list.c wiki_facts.c wiki_view.c page_wiki.c campaign_file.c data_packed.c campaigns.c campaign_view.c campaign_way.c page_campaigns.c limits.c army.c army_game.c army_orders.c army_run.c army_give.c army_enemy.c army_hold.c army_hooks.c army_keys.c army_panel.c army_input.c resource.c resource_source.c resource_tip.c engineer.c music.c) src/third_party/blast.c
 LAUNCHER_C = src/launcher/launcher.c src/third_party/blast.c
 HEADERS    = $(NAMES_IN)/product.h src/version.h src/look.h src/look_grain.h
 DLL        = $(BUILD)/$(call name,EEP_DLL)
@@ -37,8 +37,8 @@ DLL        = $(BUILD)/$(call name,EEP_DLL)
 LAUNCHER   = $(BUILD)/$(call name,EEP_LAUNCHER_EXE)
 SETUP     ?= $(BUILD)/$(call name,EEP_FILE_NAME) Setup.exe
 
-.PHONY: all data package setup release check clean tree-check paths-check names-check look-check docs-check \
-	package-test setup-check install-test test test-python test-c lint lint-baseline prove-checks game-smoke bench shader-check
+.PHONY: all data package setup release check suites clean tree-check paths-check names-check look-check docs-check \
+	package-test setup-check install-test test test-python test-c c-tests lint lint-baseline prove-checks game-smoke match-smoke trial-onegame bench shader-check
 
 all: $(DLL) $(BUILD)/launcher.done
 
@@ -55,7 +55,7 @@ $(GEN)/shaders.h: $(wildcard src/renderer/shaders/*) tools/ci/shaders.py
 
 $(DLL): $(RENDERER_C) $(wildcard src/renderer/*.h) $(GEN)/shaders.h $(GEN)/eeplus_renderer.def $(HEADERS) Makefile
 	$(CC) -O2 $(WARN) -Wno-missing-field-initializers -std=gnu11 $(INC) -shared -o $@ $(RENDERER_C) $(GEN)/eeplus_renderer.def \
-		-ld3d11 -ldxguid -lgdi32 -luser32 -lwinmm -lws2_32 -static-libgcc -s
+		-ld3d11 -ldxguid -lgdi32 -luser32 -lwinmm -lws2_32 -lole32 -static-libgcc -s
 
 $(GEN)/launcher.res: src/launcher/launcher.rc $(GEN)/launcher.manifest src/launcher/eeplus.ico $(HEADERS) Makefile
 	$(WINDRES) $(INC) -Isrc/launcher $< -O coff -o $@
@@ -101,8 +101,9 @@ shader-check: $(DLL)
 test: test-python test-c
 test-python:
 	EEP_DATS=tests/fixtures/dats $(PYTHON) -m pytest -q -p no:cacheprovider tests/python
-test-c: $(GEN)/shaders.h shader-check
-	$(PYTHON) tools/ci/run_c_tests.py $(RENDERER_C)
+test-c: shader-check c-tests
+c-tests: $(GEN)/shaders.h
+	ONLY="$(ONLY)" $(PYTHON) tools/ci/run_c_tests.py $(RENDERER_C)
 prove-checks:
 	$(PYTHON) tools/ci/prove_checks.py
 lint-baseline:
@@ -111,12 +112,21 @@ lint:
 	$(PYTHON) tools/ci/lint.py
 game-smoke: all
 	$(PYTHON) tools/ci/game_smoke.py
+# a random map in a running match, with pictures; and A30's trial of one game. Both need the game (BUILDING.md)
+match-smoke: all
+	$(PYTHON) tools/ci/match_smoke.py
+trial-onegame: all
+	$(PYTHON) tools/ci/trial_onegame.py
 # four jobs of every match, timed in 3.10.0 and now
 bench: $(GEN)/shaders.h
 	$(PYTHON) tools/ci/bench.py
 
 ifdef EEP_IN_IMAGE
-check: tree-check paths-check names-check look-check docs-check all setup-check install-test test lint prove-checks
+suites: tree-check paths-check names-check look-check docs-check all setup-check install-test test lint
+# two suites at a time; prove-checks copies the tree, so it waits until nothing writes there
+check:
+	$(MAKE) -j2 --output-sync=target suites
+	$(MAKE) prove-checks
 else
 check:
 	tools/ci/pierre.sh check

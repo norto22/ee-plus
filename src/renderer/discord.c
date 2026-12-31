@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "game.h"
 
 
 static HANDLE s_pipe = INVALID_HANDLE_VALUE;
@@ -97,7 +98,7 @@ static DWORD WINAPI discord_thread(LPVOID p)
             start = (long long)time(NULL) - (long long)(sec > 0 ? sec : 0);
         }
         char details[192], state[192];
-        if (in && g_epoch >= 1 && g_epoch <= 14) {
+        if (in && g_epoch >= 1 && g_epoch <= EE_AGES) {
             wchar_t an[64];
             techtree_age_name(g_epoch, an, 64);
             json_utf8(an, details, sizeof details);

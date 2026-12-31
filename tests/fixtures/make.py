@@ -63,8 +63,22 @@ def package_data(out):
             write(f'{d}/Empire Earth.exe', b'MZ made up: must never reach the package')
     for n in ('ingamebackground_01a', 'ingamebackground_05b', TEX + 'topbuttons'):
         sst(f'{out}/art/{n}.sst')
+    for sc in package.SCREENS:                              # The Art of Conquest's own: the same kinds of file
+        wide = NAMES['EEP_TEX_WIDE_PREFIX'] if sc == '3440x1440' else TEX
+        for hud in package.HUDS:
+            for f in package.DB:
+                write(f'{out}/aoc/screen/{sc}/{hud}/Data/db/{f}', database(wide))
+            for n in ('bkg_title_1_1', 'civbuilder_back_1_1'):
+                sst(f'{out}/aoc/screen/{sc}/{hud}/Data/Textures/{wide}{n}.sst')
+    sst(f'{out}/aoc/art/ingamebackground_01a.sst')
+    write(f'{out}/aoc/art/ingamebackground_01a.tga', b'made up')
+    write(f'{out}/aoc/hd/crate.tga', b'made up')
+    write(f'{out}/aoc/own.txt', b'crate.tga\nmars_water_1_1.sst\nbkg_title_1_1.tga\n')
     sst(f'{out}/hd/men_archer.sst')
     write(f"{out}/buttons/0badcafe{NAMES['EEP_HD_EXT']}", b'made up')
     techtree.write(techs(), f'{out}/original-dbtechtree.dat')
     rules_mod.engineer_rules(f'{out}/original-dbtechtree.dat', f'{out}/rules/dbtechtree.dat')
     make_modes.make(f'{out}/modes', MAPS)
+    for n in package.WIKI:
+        write(f'{out}/wiki/{n}', b'made up')
+        write(f'{out}/aoc/wiki/{n}', b'made up')

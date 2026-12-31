@@ -81,7 +81,7 @@ Var OtherDir
 Var UseSteam
 Var UseGog
 Var UseNeo
-Var AocSteam   ; 3.9: The Art of Conquest next to each of them: the ${EEP_RENDERER_NAME} only
+Var AocSteam   ; 3.9: The Art of Conquest next to each of them
 Var AocGog
 Var AocNeo
 Var UseAoc
@@ -101,9 +101,16 @@ Var HDWas
 Var New        ; 1 = ${EEP_NAME} was not in this folder before
 Var Foreign    ; a chosen folder that holds ${EEP_FOREIGN_NAME} ("" if none)
 Var ForeignSign  ; what was found there
+Var UseOne     ; 3.13.0 (#104): make the one game
+Var OneDir     ; its folder
+Var OneEE      ; the copies it is made from: Steam's, else GOG's ("" = not both games)
+Var OneAoc
+Var OneMB
+Var ChkOne
+Var TxtOne
 
 !define MUI_WELCOMEPAGE_TITLE "${EEP_TITLE} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs ${EEP_TITLE} in one go - into your Steam and GOG games and into NeoEE's copy for online play, whichever you have (The Art of Conquest gets the new graphics):$\r$\n$\r$\n\
+!define MUI_WELCOMEPAGE_TEXT "This installs ${EEP_TITLE} in one go - into your Steam and GOG games and into NeoEE's copy for online play, whichever you have (The Art of Conquest too):$\r$\n$\r$\n\
   - New menus and HUD, sharp at 1440p and 4K$\r$\n\
   - Modern Direct3D 11 graphics: shadows, smooth edges, better water and weather$\r$\n\
   - A launcher, in-game settings (F12) and a report after every match$\r$\n$\r$\n\
@@ -112,6 +119,7 @@ Var ForeignSign  ; what was found there
 !insertmacro MUI_PAGE_WELCOME
 
 Page custom OptionsShow OptionsLeave
+Page custom OneShow OneLeave
 
 !insertmacro MUI_PAGE_INSTFILES
 
@@ -410,6 +418,7 @@ Function .onInit
   StrCpy $HudWas $Hud
   StrCpy $ScreenWas $Screen
   StrCpy $HDWas $HD
+  Call OneWas
 
   ; /CHECK: only look for ${EEP_FOREIGN_NAME} in the folders found; /S: look before anything is written.
   ; Exit codes: 0 done, 2 ${EEP_FOREIGN_NAME} found (nothing changed), 3 no game found, 4 stopped half-way
@@ -538,7 +547,7 @@ Function AocLabel
     StrCpy $R6 "The Art of Conquest: not found next to Empire Earth"
   ${Else}
     StrCpy $R6 $R6 "" 2
-    StrCpy $R6 "The Art of Conquest ($R6): the new graphics only"
+    StrCpy $R6 "The Art of Conquest ($R6)"
   ${EndIf}
 FunctionEnd
 
@@ -610,11 +619,27 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+Function NextButton
+  ; the options page is the last one unless both games are there for the one game's page
+  Call OnePair
+  GetDlgItem $0 $HWNDPARENT 1
+  ${If} $OneEE == ""
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:&Install"
+  ${Else}
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:&Next >"
+  ${EndIf}
+FunctionEnd
+
 Function OptionsShow
   ${If} "$SteamDir$GogDir$NeoDir" == ""
     !insertmacro MUI_HEADER_TEXT "Ready to install" "Setup did not find Empire Earth by itself: click $\"Find the game...$\" and choose Empire Earth.exe."
   ${Else}
-    !insertmacro MUI_HEADER_TEXT "Ready to install" "Setup found your Empire Earth. Click Install - everything can be changed later in the launcher."
+    Call OnePair
+    ${If} $OneEE == ""
+      !insertmacro MUI_HEADER_TEXT "Ready to install" "Setup found your Empire Earth. Click Install - everything can be changed later in the launcher."
+    ${Else}
+      !insertmacro MUI_HEADER_TEXT "Ready to install" "Setup found your Empire Earth. Everything can be changed later in the launcher."
+    ${EndIf}
   ${EndIf}
   nsDialogs::Create 1018
   Pop $0
@@ -688,6 +713,7 @@ Function OptionsShow
   ${If} $Dgv == 1
     ${NSD_Check} $ChkDgv
   ${EndIf}
+  Call NextButton
   nsDialogs::Show
 FunctionEnd
 
@@ -722,7 +748,7 @@ Function UseFolder
     MessageBox MB_ICONEXCLAMATION "There is no $\"Empire Earth.exe$\" in$\r$\n$R7$\r$\n$\r$\nChoose the folder Empire Earth is installed in (Steam: usually ...\steamapps\common\Empire Earth Gold Edition\Empire Earth; GOG: usually C:\GOG Games\Empire Earth or ...\Empire Earth Gold)."
     Return
     aoc:
-    ; 3.9: The Art of Conquest gets the ${EEP_RENDERER_NAME} (its own line)
+    ; The Art of Conquest has a line of its own
     StrCpy $R6 "$R7"
     IfFileExists "$R7\EE-AOC.exe" +2
       StrCpy $R6 "$R7\Empire Earth - The Art of Conquest"
@@ -826,6 +852,148 @@ Function OptionsLeave
   ${EndIf}
 FunctionEnd
 
+!macro Tool FILE
+  CopyFiles /SILENT "${FILE}" "$INSTDIR\${EEP_TOOLS_DIR}"
+!macroend
+
+; ------------------------------------------------------------------ the one game (3.13.0, #104)
+Function OneWas
+  ; an earlier one game is renewed; /ONEGAME=<folder> makes one in a silent run too
+  StrCpy $UseOne 0
+  StrCpy $OneDir "C:\Games\${EEP_FILE_NAME} One Game"
+  ReadRegStr $0 HKLM "${UNKEY}OneGame" "InstallLocation"
+  ${If} $0 != ""
+    StrCpy $OneDir $0
+    StrCpy $UseOne 1
+  ${EndIf}
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/ONEGAME=" $1
+  ${IfNot} ${Errors}
+    StrCpy $OneDir $1
+    StrCpy $UseOne 1
+  ${EndIf}
+FunctionEnd
+
+Function OnePair
+  ; both games of one edition, Steam's first
+  StrCpy $OneEE ""
+  StrCpy $OneAoc ""
+  ${If} $SteamDir != ""
+  ${AndIf} $AocSteam != ""
+    StrCpy $OneEE $SteamDir
+    StrCpy $OneAoc $AocSteam
+  ${ElseIf} $GogDir != ""
+  ${AndIf} $AocGog != ""
+    StrCpy $OneEE $GogDir
+    StrCpy $OneAoc $AocGog
+  ${EndIf}
+FunctionEnd
+
+Function OneSize
+  ; about how many MB it takes: The Art of Conquest, Empire Earth's data and its campaigns once more
+  ${GetSize} "$OneAoc" "/S=0M" $OneMB $1 $2
+  ${GetSize} "$OneEE\Data" "/S=0M" $0 $1 $2
+  IntOp $OneMB $OneMB + $0
+  ${GetSize} "$OneEE\Data\Campaigns" "/S=0M" $0 $1 $2
+  IntOp $OneMB $OneMB + $0
+  IntOp $OneMB $OneMB + 100
+FunctionEnd
+
+Function OneShow
+  Call OnePair
+  ${If} $OneEE == ""
+    Abort                                             ; not both games: no page
+  ${EndIf}
+  Call OneSize
+  !insertmacro MUI_HEADER_TEXT "The one game (optional)" "All eight campaigns in one game."
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateLabel} 0 0 100% 30u "Setup can also make one game that has all eight campaigns: The Art of Conquest with Empire Earth's four. Both are copied from your own games into a new folder. Your two games stay as they are."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 38u 100% 11u "Make the one game  (it needs about $OneMB MB of free disk space)"
+  Pop $ChkOne
+  ${If} $UseOne == 1
+    ${NSD_Check} $ChkOne
+  ${EndIf}
+  ${NSD_CreateLabel} 0 58u 26u 10u "Folder:"
+  Pop $0
+  ${NSD_CreateText} 30u 56u 68% 12u "$OneDir"
+  Pop $TxtOne
+  ${NSD_CreateBrowseButton} 82% 55u 18% 13u "Browse..."
+  Pop $0
+  ${NSD_OnClick} $0 BrowseOne
+  ${NSD_CreateLabel} 0 78u 100% 40u "To play it, choose $\"The one game$\" at the top of the launcher, then Play Campaign and Custom Campaign.$\r$\n$\r$\nThe folder must be new or empty. Removing the one game later keeps your saved games."
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function BrowseOne
+  nsDialogs::SelectFolderDialog "A new or empty folder for the one game" "$OneDir"
+  Pop $0
+  ${If} $0 != "error"
+    ${NSD_SetText} $TxtOne $0
+  ${EndIf}
+FunctionEnd
+
+Function OneLeave
+  ${NSD_GetState} $ChkOne $UseOne
+  ${NSD_GetText} $TxtOne $OneDir
+  ${If} $UseOne != 1
+    Return
+  ${EndIf}
+  ; the same check the installation makes, before anything is written
+  SetOutPath "$PLUGINSDIR\one"
+  File "${PKG}\${EEP_FILE_PREFIX}onegame.ps1"
+  File "${PKG}\${EEP_FILE_PREFIX}uninstall.ps1"
+  SetOutPath "$TEMP"
+  nsExec::ExecToStack '${POWERSHELL} "$PLUGINSDIR\one\${EEP_FILE_PREFIX}onegame.ps1" -GameDir "$OneDir" -EmpireEarth "$OneEE" -Conquest "$OneAoc" -CheckOnly'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION "The one game cannot be made there:$\r$\n$\r$\n$1"
+    Abort
+  ${EndIf}
+FunctionEnd
+
+!macro OneScript ARGS
+  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}onegame.ps1" -GameDir "$INSTDIR" -EmpireEarth "$OneEE" -Conquest "$OneAoc" ${ARGS}'
+  Pop $0
+!macroend
+
+Function MakeOneGame
+  Call OnePair
+  ${If} $UseOne != 1
+  ${OrIf} $OneEE == ""
+    Return
+  ${EndIf}
+  StrCpy $INSTDIR $OneDir
+  StrCpy $UnKey "${UNKEY}OneGame"
+  StrCpy $UnName "${EEP_TITLE} - the one game"
+  DetailPrint "The one game: checking $INSTDIR..."
+  ; first the checks and the record of the folder: nothing is written into a folder that is refused
+  !insertmacro OneScript "-Prepare"
+  ${If} $0 != 0
+    DetailPrint "The one game was not made (error $0): the list above says why."
+    IntOp $Failed $Failed + 1
+    Return
+  ${EndIf}
+  ; then the uninstaller, so that a copy that stops half-way can be removed
+  CreateDirectory "$INSTDIR\${EEP_TOOLS_DIR}"
+  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}onegame.ps1"
+  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}uninstall.ps1"
+  !insertmacro Tool "$PLUGINSDIR\pkg\README.txt"
+  Call AddApp
+  WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 620000
+  !insertmacro OneScript ""
+  ${If} $0 != 0
+    DetailPrint "The one game is not finished (error $0): run Setup again to continue."
+    IntOp $Failed $Failed + 1
+    Return
+  ${EndIf}
+  Call Installed
+FunctionEnd
+
 ; ------------------------------------------------------------------ install
 Section "Install"
   SetDetailsPrint both
@@ -866,6 +1034,7 @@ Section "Install"
       Call InstallAoc
     ${EndIf}
   ${EndIf}
+  Call MakeOneGame
   SetOutPath "$TEMP"
   ${If} $Failed > 0
     MessageBox MB_ICONSTOP "The installation did not finish in $Failed folder(s). The list says where it stopped.$\r$\nYour own files are safe: run Setup again to continue, or remove ${EEP_NAME} in Windows Settings > Apps." /SD IDOK
@@ -895,7 +1064,11 @@ Section "Install"
     StrCpy $FinText "$FinText$\r$\n  - Empire Earth in $OtherDir"
   ${EndIf}
   ${If} $UseAoc == 1
-    StrCpy $FinText "$FinText$\r$\n  - The Art of Conquest: the new graphics"
+    StrCpy $FinText "$FinText$\r$\n  - The Art of Conquest"
+  ${EndIf}
+  ${If} $UseOne == 1
+  ${AndIf} $OneEE != ""
+    StrCpy $FinText "$FinText$\r$\n  - The one game: all eight campaigns"
   ${EndIf}
   StrCpy $FinText "$FinText$\r$\n$\r$\nIn a game, F12 opens the ${EEP_NAME} settings.$Warn"
 SectionEnd
@@ -964,10 +1137,6 @@ Function NotInstalled
     ${EndIf}
   ${EndIf}
 FunctionEnd
-
-!macro Tool FILE
-  CopyFiles /SILENT "${FILE}" "$INSTDIR\${EEP_TOOLS_DIR}"
-!macroend
 
 Function InstallOne
   StrCpy $R1 "${EEP_TITLE}"
@@ -1050,8 +1219,8 @@ Function Installed
 FunctionEnd
 
 Function InstallAoc
-  ; 3.9: The Art of Conquest: the ${EEP_RENDERER_NAME} only (${EEP_FILE_PREFIX}aoc.ps1), with its own uninstaller
-  DetailPrint "The Art of Conquest: adding the ${EEP_RENDERER_NAME} in $INSTDIR..."
+  ; The Art of Conquest: ${EEP_FILE_PREFIX}aoc.ps1, with its own uninstaller
+  DetailPrint "The Art of Conquest: installing into $INSTDIR..."
   StrCpy $R1 "${EEP_TITLE} Renderer"
   StrCpy $R2 "AoC"
   Call AppsKey
@@ -1064,9 +1233,22 @@ Function InstallAoc
   !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}uninstall.ps1"
   !insertmacro Tool "$PLUGINSDIR\pkg\README.txt"
   Call AddApp
-  WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 2000
+  WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 200000
+  ; its own saved sizes stay, unless the player changed them on the page
+  StrCpy $1 ""
+  ${If} $New == 1
+  ${OrIf} $Hud != $HudWas
+    StrCpy $1 "-HudSize $Hud"
+  ${EndIf}
+  ${If} $New == 1
+  ${OrIf} $Screen != $ScreenWas
+    StrCpy $1 "$1 -Screen $Screen"
+  ${EndIf}
+  ${If} $HD != 1
+    StrCpy $1 "$1 -NoHD"
+  ${EndIf}
   again:
-  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$INSTDIR"'
+  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$INSTDIR" $1'
   Pop $0
   Call AskAgain
   StrCmp $R5 "yes" again
@@ -1105,6 +1287,7 @@ Function un.onInit
   ${If} $R1 == "${EEP_TOOLS_DIR}"
     ${If} ${FileExists} "$INSTDIR\${EEP_FILE_PREFIX}uninstall.ps1"
     ${OrIf} ${FileExists} "$INSTDIR\${EEP_FILE_PREFIX}aoc.ps1"
+    ${OrIf} ${FileExists} "$INSTDIR\${EEP_FILE_PREFIX}onegame.ps1"
       Return
     ${EndIf}
   ${EndIf}
@@ -1126,7 +1309,10 @@ Section "Uninstall"
   SetDetailsPrint both
   ; the uninstaller lives in <game>\${EEP_TOOLS_DIR}
   ${GetParent} "$INSTDIR" $R0
-  ${If} ${FileExists} "$R0\EE-AOC.exe"
+  ${If} ${FileExists} "$INSTDIR\${EEP_FILE_PREFIX}onegame.ps1"
+    ; 3.13.0: the one game: what Setup made goes, saved games and the player's own files stay
+    StrCpy $R1 '"$INSTDIR\${EEP_FILE_PREFIX}onegame.ps1" -GameDir "$R0" -Uninstall'
+  ${ElseIf} ${FileExists} "$R0\EE-AOC.exe"
   ${AndIf} ${FileExists} "$INSTDIR\${EEP_FILE_PREFIX}aoc.ps1"
     ; 3.9: The Art of Conquest had the ${EEP_RENDERER_NAME} only
     StrCpy $R1 '"$INSTDIR\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$R0" -Uninstall'
@@ -1159,6 +1345,8 @@ Section "Uninstall"
   Call un.WriteLog
   SetOutPath "$TEMP"
   RMDir /r "$INSTDIR"
+  RMDir "$R0"                                         ; the one game's folder, when nothing of the player's is in it
+  !insertmacro DropApp "OneGame"
   !insertmacro DropApp ""
   !insertmacro DropApp "${EEP_EDITION_STEAM}"
   !insertmacro DropApp "NeoEE"

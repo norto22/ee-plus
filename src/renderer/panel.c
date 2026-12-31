@@ -13,6 +13,10 @@
  */
 #define DIRECTINPUT_VERSION 0x0700
 #include "canvas.h"
+#include "army_cmd.h" /* 3.13.0: army commands and Esc */
+#include "army_input.h"
+#include "page.h"     /* EE+ pages: they take keys and buttons while one is up */
+#include "panel_api.h" /* EE+ pages: the panel's options on the Settings page */
 #include <dinput.h>
 #include <stdlib.h>
 
@@ -99,7 +103,8 @@ static BYTE s_kstate[256];              /* last keyboard state seen with GetDevi
 static int s_mbtn;
 static int capturing(void) { return s_open || graphs_capture() || techtree_capture(); }
 static int home_was;
-static int ui_click(void) { return modes_click(g_cursor_x, g_cursor_y) || mi_click() || graphs_button_click(g_cursor_x, g_cursor_y) || mi_alert_click(g_cursor_x, g_cursor_y); }
+static int game_click(void) { return modes_click(g_cursor_x, g_cursor_y) || mi_click() || graphs_button_click(g_cursor_x, g_cursor_y) || mi_alert_click(g_cursor_x, g_cursor_y); }
+static int ui_click(void) { return game_click() || army_click(g_cursor_x, g_cursor_y); }   /* 3.13.0: the army buttons */
 static int s_eat_up, s_eat_state;
 
 static CRITICAL_SECTION s_qcs;
@@ -124,6 +129,35 @@ static int q_pop(void)
     if (s_qt != s_qh) { v = s_q[s_qt & 63]; s_qt = (s_qt + 1) & 63; }
     LeaveCriticalSection(&s_qcs);
     return v;
+}
+
+/* EE+ pages: the pointer's movements still reach the game (its own cursor is used), keys and buttons do not.
+   In the queue: 0x1001 / 0x1002 are a wheel step up / down */
+static void page_input(int v)
+{
+    if (v == 0x1000) page_click();
+    else if (v == 0x1001 || v == 0x1002) page_wheel(v == 0x1001 ? 1 : -1);
+    else page_key(v);
+}
+static void page_mouse(DIMOUSESTATE *m, int down)
+{
+    if (down) q_push(0x1000);
+    if (m->lZ) q_push(m->lZ > 0 ? 0x1001 : 0x1002);
+    s_eat_state = (m->rgbButtons[0] & 0x80) != 0;          /* held over the page's closing: still not the game's */
+    m->rgbButtons[0] = m->rgbButtons[1] = m->rgbButtons[2] = 0;
+    m->lZ = 0;
+}
+/* 1: the game gets this event */
+static int page_mouse_event(const DIDEVICEOBJECTDATA *e)
+{
+    int down = (e->dwData & 0x80) != 0;
+    if (e->dwOfs == DIMOFS_X || e->dwOfs == DIMOFS_Y) return 1;
+    if (e->dwOfs == DIMOFS_Z) { if (e->dwData) q_push((LONG)e->dwData > 0 ? 0x1001 : 0x1002); return 0; }
+    if (e->dwOfs == DIMOFS_BUTTON0) {
+        if (down) q_push(0x1000);
+        s_eat_up = down;
+    }
+    return 0;
 }
 
 static int blocking(void) { return capturing() || ee_now() < s_block_until; }
@@ -156,47 +190,122 @@ static int dev_type(void *d)
 
 static int vt_index(void *d) { void **vt = *(void ***)d; return vt == s_vt[1] ? 1 : 0; }
 
+/* 3.13.0: Esc and the army command keys (army.c), in each of the input paths, while no EE+ window is up */
+static int ours_up(void) { return capturing() || page_capture(); }
+/* the keys that open something of EE+'s, whatever is up: 3.13.0 adds F1, the wiki */
+static int own_key(int dik)
+{
+    if (dik == DIK_F1) return wiki_ready();
+    return dik && (dik == DIK_F12 || dik == techtree_key_code(NULL));
+}
+/* 3.9: Home looks at the last attack (only kept from the game while an alert is up) */
+static void home_state(BYTE *k)
+{
+    static int home_eat;
+    if ((k[DIK_HOME] & 0x80) && !home_was && !capturing()) home_eat = mi_alert_key();
+    home_was = k[DIK_HOME] & 0x80;
+    if (!home_was) home_eat = 0;
+    if (home_eat) k[DIK_HOME] = 0;
+}
+/* a key that was down while a page or the panel was up is not the game's until it is let go: the Enter that closes a page
+   opened the chat */
+static void held_keys(BYTE *k, int ours)
+{
+    static BYTE eat[256];
+    for (int i = 1; i < 256; i++) {
+        eat[i] = (k[i] & 0x80) && (ours || eat[i]);
+        if (eat[i]) k[i] = 0;
+    }
+}
+static void keyboard_state(BYTE *k)
+{
+    s_kbd_seen = 1;
+    InterlockedIncrement(&g_diag_key_reads);
+    for (int i = 1; i < 256; i++) {
+        int own = own_key(i);
+        if ((k[i] & 0x80) && !(s_kstate[i] & 0x80) && (own || ours_up())) q_push(i);
+        s_kstate[i] = k[i];
+        if (own) k[i] = 0;
+    }
+    home_state(k);
+    held_keys(k, ours_up());
+    if (!ours_up()) army_keys_state(k);                    /* 3.13.0 */
+    if (blocking() || page_capture()) memset(k, 0, 256);
+}
+static void mouse_state(DIMOUSESTATE *m, DWORD cb)
+{
+    int b = m->rgbButtons[0] & 0x80, pressed = b && !s_mbtn;
+    s_mouse_seen = 1;
+    InterlockedIncrement(&g_diag_mouse_reads);
+    if (pressed) InterlockedIncrement(&g_diag_clicks);
+    if (capturing()) {
+        InterlockedExchangeAdd(&s_mdx, m->lX); InterlockedExchangeAdd(&s_mdy, m->lY);
+        if (pressed) q_push(0x1000);
+    } else if (page_capture()) page_mouse(m, pressed);
+    else if (pressed && ui_click()) s_eat_state = 1;
+    if (!b) s_eat_state = 0;
+    if (s_eat_state) m->rgbButtons[0] = 0;
+    army_mouse_state(m, pressed && !s_eat_state && !capturing());      /* 3.13.0 */
+    if (pressed && (s_eat_state || blocking())) InterlockedIncrement(&g_diag_clicks_kept);
+    s_mbtn = b;
+    if (blocking()) memset(m, 0, cb);
+}
 static HRESULT WINAPI hk_gds(void *d, DWORD cb, void *data)
 {
     HRESULT hr = o_gds[vt_index(d)](d, cb, data);
     if (FAILED(hr) || !data) return hr;
-    if (cb == 256) {                                   /* keyboard */
-        BYTE *k = data;
-        s_kbd_seen = 1;
-        InterlockedIncrement(&g_diag_key_reads);
-        for (int i = 1; i < 256; i++) {
-            if ((k[i] & 0x80) && !(s_kstate[i] & 0x80) && (capturing() || i == DIK_F12 || i == techtree_key_code(NULL))) q_push(i);
-            s_kstate[i] = k[i];
-        }
-        k[DIK_F12] = 0;
-        if (techtree_key_code(NULL)) k[techtree_key_code(NULL)] = 0;
-        {   /* 3.9: Home looks at the last attack (only kept from the game while an alert is up) */
-            static int home_eat;
-            if ((k[DIK_HOME] & 0x80) && !home_was && !capturing()) home_eat = mi_alert_key();
-            home_was = k[DIK_HOME] & 0x80;
-            if (!home_was) home_eat = 0;
-            if (home_eat) k[DIK_HOME] = 0;
-        }
-        if (blocking()) memset(data, 0, cb);
-    } else if (cb == sizeof(DIMOUSESTATE) || cb == sizeof(DIMOUSESTATE2)) {
-        DIMOUSESTATE *m = data;
-        s_mouse_seen = 1;
-        int b = m->rgbButtons[0] & 0x80;
-        InterlockedIncrement(&g_diag_mouse_reads);
-        if (b && !s_mbtn) InterlockedIncrement(&g_diag_clicks);
-        if (capturing()) {
-            InterlockedExchangeAdd(&s_mdx, m->lX); InterlockedExchangeAdd(&s_mdy, m->lY);
-            if (b && !s_mbtn) q_push(0x1000);
-        } else if (b && !s_mbtn && ui_click()) s_eat_state = 1;
-        if (!b) s_eat_state = 0;
-        if (s_eat_state) m->rgbButtons[0] = 0;
-        if (b && (s_eat_state || blocking()) && !(s_mbtn)) InterlockedIncrement(&g_diag_clicks_kept);
-        s_mbtn = b;
-        if (blocking()) memset(data, 0, cb);
-    }
+    if (cb == 256) keyboard_state(data);
+    else if (cb == sizeof(DIMOUSESTATE) || cb == sizeof(DIMOUSESTATE2)) mouse_state(data, cb);
     return hr;
 }
 
+/* one event of the keyboard or the mouse; 1: the game gets it */
+static int home_event(int down, int keep)
+{
+    static int eat;
+    if (down) eat = mi_alert_key();
+    keep = keep && !eat;
+    if (!down) eat = 0;
+    return keep;
+}
+static int key_event(DIDEVICEOBJECTDATA *e, int keep)
+{
+    int dik = (int)e->dwOfs, down = (e->dwData & 0x80) != 0, own = own_key(dik);
+    s_kbd_seen = 1;
+    if (own) {
+        if (down) q_push(dik);
+        return 0;
+    }
+    if (dik == DIK_HOME && !capturing()) return home_event(down, keep);
+    if (!ours_up()) return army_key_event(e, keep);        /* 3.13.0 */
+    if (down) q_push(dik);
+    return keep && (capturing() || !down);                 /* releases pass: no dik stays held */
+}
+static int panel_mouse_event(const DIDEVICEOBJECTDATA *e, int keep)     /* the panel's own pointer */
+{
+    if (e->dwOfs == DIMOFS_X) InterlockedExchangeAdd(&s_mdx, (LONG)e->dwData);
+    else if (e->dwOfs == DIMOFS_Y) InterlockedExchangeAdd(&s_mdy, (LONG)e->dwData);
+    else if (e->dwOfs == DIMOFS_BUTTON0 && (e->dwData & 0x80)) q_push(0x1000);
+    return keep;
+}
+static int button_event(DIDEVICEOBJECTDATA *e, int keep)   /* 3.2: the speed buttons in the unit panel */
+{
+    int down = (e->dwData & 0x80) != 0;
+    if (down ? ui_click() : s_eat_up) { s_eat_up = down; return 0; }
+    army_button_event(e);                                  /* 3.13.0 */
+    return keep;
+}
+static int mouse_event_of(DIDEVICEOBJECTDATA *e, int keep)
+{
+    int pressed = e->dwOfs == DIMOFS_BUTTON0 && (e->dwData & 0x80);
+    s_mouse_seen = 1;
+    if (capturing()) keep = panel_mouse_event(e, keep);
+    else if (page_capture()) keep = keep && page_mouse_event(e);
+    else if (e->dwOfs == DIMOFS_BUTTON0) keep = button_event(e, keep);
+    if (pressed) InterlockedIncrement(&g_diag_clicks);
+    if (pressed && !keep) InterlockedIncrement(&g_diag_clicks_kept);
+    return keep;
+}
 static HRESULT WINAPI hk_gdd(void *d, DWORD cb, DIDEVICEOBJECTDATA *od, DWORD *inout, DWORD fl)
 {
     HRESULT hr = o_gdd[vt_index(d)](d, cb, od, inout, fl);
@@ -208,35 +317,11 @@ static HRESULT WINAPI hk_gdd(void *d, DWORD cb, DIDEVICEOBJECTDATA *od, DWORD *i
     for (DWORD i = 0; i < n; i++) {
         DIDEVICEOBJECTDATA *e = (DIDEVICEOBJECTDATA *)(base + (size_t)i * cb);
         int keep = !blocking();
-        if (t == 2) {
-            s_kbd_seen = 1;
-            if (e->dwOfs == DIK_F12) { if (e->dwData & 0x80) q_push(DIK_F12); keep = 0; }
-            else if (techtree_key_code(NULL) && e->dwOfs == (DWORD)techtree_key_code(NULL)) { if (e->dwData & 0x80) q_push((int)e->dwOfs); keep = 0; }
-            else if (e->dwOfs == DIK_HOME && !capturing()) {
-                static int eat;
-                if (e->dwData & 0x80) { eat = mi_alert_key(); if (eat) keep = 0; }
-                else if (eat) { keep = 0; eat = 0; }
-            }
-            else if (capturing() && (e->dwData & 0x80)) q_push((int)e->dwOfs);
-        } else if (t == 1) {
-            s_mouse_seen = 1;
-            if (capturing()) {
-                if (e->dwOfs == DIMOFS_X) InterlockedExchangeAdd(&s_mdx, (LONG)e->dwData);
-                else if (e->dwOfs == DIMOFS_Y) InterlockedExchangeAdd(&s_mdy, (LONG)e->dwData);
-                else if (e->dwOfs == DIMOFS_BUTTON0 && (e->dwData & 0x80)) q_push(0x1000);
-            } else if (e->dwOfs == DIMOFS_BUTTON0) {          /* 3.2: the speed buttons in the unit panel */
-                if ((e->dwData & 0x80) && ui_click()) { keep = 0; s_eat_up = 1; }
-                else if (!(e->dwData & 0x80) && s_eat_up) { keep = 0; s_eat_up = 0; }
-            }
-        }
-        if (t == 1 && e->dwOfs == DIMOFS_BUTTON0 && (e->dwData & 0x80)) {
-            InterlockedIncrement(&g_diag_clicks);
-            if (!keep) InterlockedIncrement(&g_diag_clicks_kept);
-        }
-        if (keep) {
-            if (w != i) memcpy(base + (size_t)w * cb, e, cb);
-            w++;
-        }
+        if (t == 2) keep = key_event(e, keep);
+        else if (t == 1) keep = mouse_event_of(e, keep);
+        if (!keep) continue;
+        if (w != i) memcpy(base + (size_t)w * cb, e, cb);
+        w++;
     }
     *inout = w;
     return hr;
@@ -245,29 +330,55 @@ static HRESULT WINAPI hk_gdd(void *d, DWORD cb, DIDEVICEOBJECTDATA *od, DWORD *i
 /* the window's messages: a quick key press can fall between two DirectInput polls at a low frame
    rate, the message queue keeps it. While the panel is open the game gets no key or mouse messages. */
 static HHOOK s_msg_hook;
+static int is_key_message(UINT m)
+{
+    switch (m) {
+    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_CHAR: return 1;
+    default: return 0;
+    }
+}
+/* the key of a message when it opens something of EE+'s, 0: it does not */
+static int own_message(const MSG *m)
+{
+    int ttvk = 0, ttk = techtree_key_code(&ttvk);
+    if (m->message == WM_CHAR) return 0;
+    if (m->wParam == VK_F12) return DIK_F12;
+    if (m->wParam == VK_F1 && wiki_ready()) return DIK_F1;
+    return ttk && (int)m->wParam == ttvk ? ttk : 0;
+}
+static void key_message(MSG *m)
+{
+    int sc = (int)((m->lParam >> 16) & 0xff) | ((m->lParam >> 24) & 1 ? 0x80 : 0);
+    int down = m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN, own = own_message(m);
+    if (own) {
+        if (down && !(m->lParam & 0x40000000)) q_push(own);
+        m->message = WM_NULL;
+    } else if (ours_up() || ee_now() < s_block_until) {
+        if (down && sc) q_push(sc);
+        s_kbd_seen = 1;
+        m->message = WM_NULL;
+    } else army_message(m, sc, down);                          /* 3.13.0 */
+}
+static void mouse_message(MSG *m)
+{
+    if (capturing() && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST) {
+        if (m->message == WM_LBUTTONDOWN) q_push(0x1000);
+        m->message = WM_NULL;
+    } else if (page_capture() && m->message > WM_MOUSEMOVE && m->message <= WM_MOUSELAST) {   /* EE+ pages */
+        if (m->message == WM_LBUTTONDOWN || m->message == WM_LBUTTONDBLCLK) q_push(0x1000);
+        if (m->message == WM_MOUSEWHEEL && !s_mouse_seen) q_push((short)HIWORD(m->wParam) > 0 ? 0x1001 : 0x1002);
+        m->message = WM_NULL;
+    } else if (m->message == WM_LBUTTONDOWN && !s_eat_up && !s_eat_state && ui_click()) {
+        m->message = WM_NULL;                                 /* 3.2: a speed button (when the game reads clicks this way) */
+    } else army_message(m, 0, 0);                             /* 3.13.0 */
+}
 static LRESULT CALLBACK msg_hook(int code, WPARAM wp, LPARAM lp)
 {
     if (code == HC_ACTION && wp == PM_REMOVE && lp) {
         MSG *m = (MSG *)lp;
         if (m->message == WM_LBUTTONDOWN) InterlockedIncrement(&g_diag_msg_clicks);
-        if (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN || m->message == WM_KEYUP || m->message == WM_SYSKEYUP ||
-            m->message == WM_CHAR) {
-            int sc = (int)((m->lParam >> 16) & 0xff) | ((m->lParam >> 24) & 1 ? 0x80 : 0);
-            int down = m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN;
-            int ttvk = 0, ttk = techtree_key_code(&ttvk);
-            if (m->wParam == VK_F12 && m->message != WM_CHAR) { if (down && !(m->lParam & 0x40000000)) q_push(DIK_F12); m->message = WM_NULL; }
-            else if (ttk && (int)m->wParam == ttvk && m->message != WM_CHAR) { if (down && !(m->lParam & 0x40000000)) q_push(ttk); m->message = WM_NULL; }
-            else if (capturing() || ee_now() < s_block_until) {
-                if (down && sc) q_push(sc);
-                s_kbd_seen = 1;
-                m->message = WM_NULL;
-            }
-        } else if (capturing() && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST) {
-            if (m->message == WM_LBUTTONDOWN) q_push(0x1000);
-            m->message = WM_NULL;
-        } else if (m->message == WM_LBUTTONDOWN && !s_eat_up && !s_eat_state && ui_click()) {
-            m->message = WM_NULL;                             /* 3.2: a speed button (when the game reads clicks this way) */
-        }
+        if (is_key_message(m->message)) key_message(m);
+        else mouse_message(m);
     }
     return CallNextHookEx(s_msg_hook, code, wp, lp);
 }
@@ -778,83 +889,98 @@ static int async_edge(int vk, int *state)
 
 static double s_last_click;
 
-void panel_poll(void)
+/* a click on whatever of EE+'s is up: the panel, the tech tree or the match report */
+static void click_ours(void)
 {
-    static int inited, st_f12, st_esc, st_up, st_down, st_left, st_right, st_ret, st_lb;
+    if (!capturing() || ee_now() - s_last_click <= 120.0) return;
+    s_last_click = ee_now();
+    if (s_open) click();
+    else if (techtree_capture()) techtree_click(s_cx, s_cy);
+    else graphs_click(s_cx, s_cy);
+}
+/* one key or click out of the queue, to the uppermost thing that is up */
+static void queued(int v)
+{
+    int tt = techtree_key_code(NULL);
+    if (v == DIK_F1 && !capturing() && wiki_key()) return;                      /* 3.13.0 */
+    if (page_capture() && !capturing() && v != DIK_F12) page_input(v);          /* EE+ pages */
+    else if (v == 0x1000) click_ours();
+    else if (s_open || v == DIK_F12) key(v);
+    else if (tt && v == tt && !graphs_capture()) techtree_toggle();
+    else if (techtree_capture()) techtree_key(v);
+    else if (graphs_capture()) graphs_key(v);
+    else key(v);
+}
+/* what waits for the game's window, or needs to be done once */
+static void input_ready(void)
+{
+    static int inited;
     if (!inited) {
         inited = 1;
         InitializeCriticalSection(&s_qcs);
         s_qcs_ok = 1;
         hook_dinput();
     }
-    if (!s_msg_hook && g_panel_hwnd) {
-        DWORD tid = GetWindowThreadProcessId(g_panel_hwnd, NULL);
-        s_msg_hook = SetWindowsHookExA(WH_GETMESSAGE, msg_hook, NULL, tid);
-        ee_log("settings panel: window message hook %s", s_msg_hook ? "ready" : "failed");
+    if (s_msg_hook || !g_panel_hwnd) return;
+    DWORD tid = GetWindowThreadProcessId(g_panel_hwnd, NULL);
+    s_msg_hook = SetWindowsHookExA(WH_GETMESSAGE, msg_hook, NULL, tid);
+    ee_log("settings panel: window message hook %s", s_msg_hook ? "ready" : "failed");
+}
+/* the keys as Windows has them, for a game whose keyboard has not been seen */
+static void windows_keys(void)
+{
+    static const struct { int vk, dik; } own[6] = { { VK_ESCAPE, DIK_ESCAPE }, { VK_UP, DIK_UP }, { VK_DOWN, DIK_DOWN },
+                                                    { VK_LEFT, DIK_LEFT }, { VK_RIGHT, DIK_RIGHT }, { VK_RETURN, DIK_RETURN } };
+    static int st_f12, st_tt, st_own[6];
+    int vk = 0;
+    if (GetForegroundWindow() != g_panel_hwnd && g_panel_hwnd) return;
+    if (async_edge(VK_F12, &st_f12)) toggle();
+    if (s_kbd_seen) return;
+    if (techtree_key_code(&vk) && async_edge(vk, &st_tt) && !s_open) techtree_toggle();
+    for (int i = 0; s_open && i < 6; i++) if (async_edge(own[i].vk, &st_own[i])) key(own[i].dik);
+}
+static int windows_cursor(POINT *c) { return g_panel_hwnd && GetCursorPos(c) && ScreenToClient(g_panel_hwnd, c); }
+/* the match report opens and closes by itself: its cursor starts where the game's cursor is */
+static void cursor_start(void)
+{
+    POINT c;
+    if (G.rt_w && g_game_dst.right > g_game_dst.left) {
+        s_cx = g_game_dst.left + g_cursor_x * (float)(g_game_dst.right - g_game_dst.left) / G.rt_w;
+        s_cy = g_game_dst.top + g_cursor_y * (float)(g_game_dst.bottom - g_game_dst.top) / G.rt_h;
     }
-    /* keys */
-    int v;
-    while ((v = q_pop()) >= 0) {
-        if (v == 0x1000) {
-            if (s_open && ee_now() - s_last_click > 120.0) {
-                s_last_click = ee_now();
-                click();
-            } else if (!s_open && techtree_capture() && ee_now() - s_last_click > 120.0) {
-                s_last_click = ee_now();
-                techtree_click(s_cx, s_cy);
-            } else if (!s_open && graphs_capture() && ee_now() - s_last_click > 120.0) {
-                s_last_click = ee_now();
-                graphs_click(s_cx, s_cy);
-            }
-        } else if (!s_open && !graphs_capture() && v == techtree_key_code(NULL) && v) techtree_toggle();
-        else if (!s_open && techtree_capture() && v != DIK_F12) techtree_key(v);
-        else if (!s_open && graphs_capture() && v != DIK_F12) graphs_key(v);
-        else key(v);
+    if (windows_cursor(&c)) s_last_sys = c;
+    s_mdx = s_mdy = 0;
+}
+/* the cursor: the Windows cursor when it moves, otherwise the DirectInput movement */
+static void cursor_move(void)
+{
+    LONG dx = InterlockedExchange(&s_mdx, 0), dy = InterlockedExchange(&s_mdy, 0);
+    POINT c;
+    int seen = windows_cursor(&c);
+    if (seen && (c.x != s_last_sys.x || c.y != s_last_sys.y)) {
+        s_cx = (float)c.x; s_cy = (float)c.y;
+    } else {
+        float sp = fmaxf(G.sc_h / 1440.0f * 1.25f, 1);
+        s_cx += dx * sp; s_cy += dy * sp;
     }
-    if (GetForegroundWindow() == g_panel_hwnd || !g_panel_hwnd) {
-        if (async_edge(VK_F12, &st_f12)) toggle();
-        { static int st_tt; int vk = 0; if (techtree_key_code(&vk) && !s_kbd_seen && async_edge(vk, &st_tt) && !s_open) techtree_toggle(); }
-        if (s_open && !s_kbd_seen) {
-            if (async_edge(VK_ESCAPE, &st_esc)) key(DIK_ESCAPE);
-            if (async_edge(VK_UP, &st_up)) key(DIK_UP);
-            if (async_edge(VK_DOWN, &st_down)) key(DIK_DOWN);
-            if (async_edge(VK_LEFT, &st_left)) key(DIK_LEFT);
-            if (async_edge(VK_RIGHT, &st_right)) key(DIK_RIGHT);
-            if (async_edge(VK_RETURN, &st_ret)) key(DIK_RETURN);
-        }
-    }
-    /* the match report opens and closes by itself: its cursor starts where the game's cursor is, and the game
-       gets no input for a moment after it closes (the click on Continue stays out of the game) */
-    static int was_cap;
+    if (seen) s_last_sys = c;
+    s_cx = fmaxf(fminf(s_cx, (float)(G.sc_w - 1)), 0);
+    s_cy = fmaxf(fminf(s_cy, (float)(G.sc_h - 1)), 0);
+}
+void panel_poll(void)
+{
+    static int was_cap, st_lb;
+    input_ready();
+    for (int v; (v = q_pop()) >= 0;) queued(v);
+    windows_keys();
+    page_frame();                           /* EE+ pages: which one is up, and its picture */
     int cap = capturing();
-    if (cap && !was_cap && !s_open) {
-        if (G.rt_w && g_game_dst.right > g_game_dst.left) {
-            s_cx = g_game_dst.left + g_cursor_x * (float)(g_game_dst.right - g_game_dst.left) / G.rt_w;
-            s_cy = g_game_dst.top + g_cursor_y * (float)(g_game_dst.bottom - g_game_dst.top) / G.rt_h;
-        }
-        if (g_panel_hwnd) { POINT c; if (GetCursorPos(&c) && ScreenToClient(g_panel_hwnd, &c)) s_last_sys = c; }
-        s_mdx = s_mdy = 0;
-    }
+    if (cap && !was_cap && !s_open) cursor_start();
+    /* the game gets no input for a moment after it closes (the click on Continue stays out of the game) */
     if (!cap && was_cap) s_block_until = ee_now() + 300.0;
     was_cap = cap;
     if (!cap) return;
-    /* the cursor: the Windows cursor when it moves, otherwise the DirectInput movement */
-    LONG dx = InterlockedExchange(&s_mdx, 0), dy = InterlockedExchange(&s_mdy, 0);
-    POINT c;
-    int sys_moved = 0;
-    if (g_panel_hwnd && GetCursorPos(&c) && ScreenToClient(g_panel_hwnd, &c)) {
-        if (c.x != s_last_sys.x || c.y != s_last_sys.y) { sys_moved = 1; s_cx = (float)c.x; s_cy = (float)c.y; }
-        s_last_sys = c;
-    }
-    if (!sys_moved) {
-        float sp = G.sc_h / 1440.0f * 1.25f;
-        if (sp < 1) sp = 1;
-        s_cx += dx * sp; s_cy += dy * sp;
-    }
-    if (s_cx < 0) s_cx = 0;
-    if (s_cy < 0) s_cy = 0;
-    if (s_cx > G.sc_w - 1) s_cx = (float)(G.sc_w - 1);
-    if (s_cy > G.sc_h - 1) s_cy = (float)(G.sc_h - 1);
+    cursor_move();
     if (!s_mouse_seen && async_edge(VK_LBUTTON, &st_lb)) q_push(0x1000);
 }
 
@@ -903,3 +1029,46 @@ void panel_draw(int W, int H)
     }
     draw_cursor(W, H);
 }
+
+/* ------------------------------------------------------------------ EE+ pages: the options on the Settings page */
+int panel_option(int r, const wchar_t **label, const wchar_t *const **choice, int *chosen)
+{
+    if (r < 0 || r >= P_ROWS) return 0;
+    *label = rows[r].label;
+    *choice = (const wchar_t *const *)rows[r].opt;
+    *chosen = s_sel[r];
+    return rows[r].n;
+}
+void panel_option_choose(int r, int o) { if (r >= 0 && r < P_ROWS) choose(r, o); }
+int panel_switch(int k, const wchar_t **label)
+{
+    if (k < 0 || k >= NCHIP) return -1;
+    *label = chips[k].label;
+    return s_chip[k];
+}
+void panel_switch_flip(int k) { choose(P_CHIPS, k); }
+static struct { int sel[P_ROWS], chip[NCHIP], base; float k[NCHIP], epoch, bloom, haze; int fps, msaa, shadows, map, soft; } s_before;
+void panel_settings_open(void)
+{
+    sync_from_cfg();
+    memcpy(s_before.sel, s_sel, sizeof s_sel);
+    memcpy(s_before.chip, s_chip, sizeof s_chip);
+    memcpy(s_before.k, s_chip_k, sizeof s_chip_k);
+    s_before.base = s_preset_base;
+    s_before.epoch = s_epoch; s_before.bloom = s_bloom; s_before.haze = s_haze;
+    s_before.fps = cfg.fps_limit; s_before.msaa = cfg.msaa; s_before.shadows = cfg.shadows;
+    s_before.map = cfg.shadow_map; s_before.soft = cfg.shadow_soft;
+}
+void panel_settings_keep(void) { save_settings(); }
+void panel_settings_drop(void)
+{
+    memcpy(s_sel, s_before.sel, sizeof s_sel);
+    memcpy(s_chip, s_before.chip, sizeof s_chip);
+    memcpy(s_chip_k, s_before.k, sizeof s_chip_k);
+    s_preset_base = s_before.base;
+    s_epoch = s_before.epoch; s_bloom = s_before.bloom; s_haze = s_before.haze;
+    cfg.shadow_map = s_before.map; cfg.shadow_soft = s_before.soft;
+    apply_to_cfg();
+    cfg.fps_limit = s_before.fps;                         /* a limit that is none of the row's stays the file's */
+}
+void panel_settings_default(void) { restore_defaults(); }

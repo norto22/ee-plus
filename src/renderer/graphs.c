@@ -21,8 +21,8 @@
  *
  * When the game opens its Post Game Statistics (the EEUIEPGSEOpen event), the match report opens
  * over it. "Game statistics" and Continue show the game's own pages; a GRAPHS button in the top-right
- * corner brings the report back. GOG / Gold exe only (the code is checked); [Renderer] MatchReport=0
- * turns it off.
+ * corner brings the report back. GOG / Gold exe and The Art of Conquest's (the code is checked; the
+ * addresses here are Empire Earth's, AT() gives the running program's); [Renderer] MatchReport=0 turns it off.
  */
 #include "canvas.h"
 #include "game.h"
@@ -65,15 +65,18 @@ static int check_build(void)
     if (s_ok >= 0) return s_ok;
     BYTE *base = (BYTE *)GetModuleHandleA(NULL);
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
-    s_ok = nt->OptionalHeader.ImageBase == 0x400000 && nt->OptionalHeader.SizeOfImage >= 0x682000 &&
-           *(WORD *)0x5463e3 == 0x05d9 && *(DWORD *)0x5463e5 == 0x9183c0 &&                 /* F11 clock */
-           *(DWORD *)0x834f88 == 0x5d342a && *(DWORD *)0x834f74 == 0x5d4dd8 &&             /* PGS open / close */
-           *(DWORD *)0x835618 == 0x5d3143 &&                                                 /* PGS exit */
-           *(DWORD *)0x5d53e4 == 0x0378c069 &&                                               /* final data */
-           *(DWORD *)0x5d3143 == 0x83ec8b55 && *(WORD *)0x5d3147 == 0x7cec;              /* Exit: no use of its arguments */                                                   /* final data */
+    const struct { DWORD at, is, bits; } want[] = {
+        { AT(0x5463e3), 0x05d9, 0xffff }, { AT(0x5463e5), AT(0x9183c0), ~0u },          /* F11 clock */
+        { AT(0x834f88), AT(0x5d342a), ~0u }, { AT(0x834f74), AT(0x5d4dd8), ~0u },       /* PGS open / close */
+        { AT(0x835618), AT(0x5d3143), ~0u },                                            /* PGS exit */
+        { AT(0x5d53e4), 0x0378c069, ~0u },                                              /* final data */
+        { AT(0x5d3143), 0x83ec8b55, ~0u }, { AT(0x5d3147), 0x7cec, 0xffff },            /* Exit: no use of its arguments */
+    };
+    s_ok = nt->OptionalHeader.ImageBase == 0x400000 && nt->OptionalHeader.SizeOfImage >= PICK(0x682000, 0x67b000);
+    for (size_t k = 0; s_ok && k < sizeof want / sizeof want[0]; k++) s_ok = (*(DWORD *)want[k].at & want[k].bits) == want[k].is;
     char ini[MAX_PATH];
     snprintf(ini, sizeof ini, "%s\\" EEP_INI, g_dir);
-    if (!GetPrivateProfileIntA("Renderer", "MatchReport", 1, ini)) s_ok = 0;
+    s_ok &= GetPrivateProfileIntA("Renderer", "MatchReport", 1, ini) != 0;
     ee_log("match report: %s", s_ok ? "on" : "off (MatchReport=0 or another game build)");
     return s_ok;
 }
@@ -97,7 +100,7 @@ static int hist_at(BYTE *st, int k, float ms)         /* the value a history had
 static BYTE *player(int p)
 {
     BYTE *pl = ee_readable((void *)(EE_PLAYERS + 4 * p), 4) ? *(BYTE **)(EE_PLAYERS + 4 * p) : NULL;
-    return pl && ee_readable(pl, 0xb10) ? pl : NULL;
+    return pl && ee_readable(pl, EE_PLAYER_SIZE) ? pl : NULL;
 }
 
 /* the game's score at this moment (as 0x52f853 works it out at the end) */
@@ -116,6 +119,8 @@ static void score(const BYTE *pl, float ms, int *v)
     v[V_SOC] = 10 * v[V_CITIZENS] + 2 * v[V_RESEARCH] + 100 * heroes + 500 * v[V_WONDER];
     n = hist(st, 12, &e);
     int base = n > 1 ? e[2] : 0, age = 0;
+    for (int k = 0; k < n && e[2 * k + 1] < 1000; k++)       /* a scenario's later ages, given at its start, are no advances */
+        if (e[2 * k] > base) base = e[2 * k];
     for (int k = 0; k < n; k++) {
         if (e[2 * k + 1] > ms) break;
         unsigned a = (unsigned)e[2 * k] < (unsigned)base ? (unsigned)base : (unsigned)e[2 * k];
@@ -194,7 +199,27 @@ static void backfill(void)
     ee_log("match report: a saved game from %.0f s: army, citizens and ages before it from the game's history", first.t / 1000);
 }
 
+/* 0 where the game counts the first age as an advance too (some campaign scenarios) */
+static void note_start_age(int epoch, int advanced)
+{
+    int a = epoch - advanced;
+    if (a >= 0 && a <= EE_AGES) s_start_age = a;
+}
+/* the match ended between two samples */
+static void last_sample(void)
+{
+    if (!s_ns || s_ns >= MAXS || s_last_ms <= s_samp[s_ns - 1].t) return;
+    if (ee_readable((void *)EE_WORLD, 4) && *(void **)EE_WORLD == s_last_world && take_sample(s_last_ms)) return;
+    s_samp[s_ns] = s_samp[s_ns - 1];
+    s_samp[s_ns++].t = s_last_ms;
+}
+
 void graphs_init(void);
+static void my_start_age(void)
+{
+    BYTE *me = g_epoch > 0 && s_ns && s_me > 0 && s_me < NP ? player(s_me) : NULL;
+    if (me) note_start_age(g_epoch, stat_of(me + EE_STATS, SERIES[V_AGES]));
+}
 void graphs_frame(void)                  /* every frame (backend_present) */
 {
     if (!check_build()) return;
@@ -231,41 +256,66 @@ void graphs_frame(void)                  /* every frame (backend_present) */
             backfill();
         }
     }
-    if (g_epoch > 0 && s_ns && s_me > 0 && s_me < NP) {
-        int a = g_epoch - s_samp[s_ns - 1].v[s_me][V_AGES];
-        if (a >= 1 && a <= 14) s_start_age = a;
-    }
+    my_start_age();
 }
 
 /* the game's final numbers, when its Post Game Statistics open (a copy of every player's statistics) */
+enum { FINAL_SIZE = 0x378, FINAL_MAX = 32 };
+static int fin(const BYTE *o, int at) { return *(const int *)(o + at); }
+/* an entry that is a player: some scenarios have one that is none, with a score of 2147483647 and no parts */
+static int final_ok(const BYTE *o)
+{
+    long long parts = (long long)fin(o, 0x358) + fin(o, 0x350) + fin(o, 0x354) + fin(o, 0x35c);
+    return *(const DWORD *)o == AT(0x82c8c8) && fin(o, 0x34c) == parts;
+}
+static int final_is(const BYTE *o, int p)
+{
+    const char *nm = *(const char *const *)(o + 8);
+    char t[32] = "";
+    int k = 0;
+    while (k < 31 && ee_readable(nm + k, 1) && (BYTE)nm[k] >= ' ') { t[k] = nm[k]; k++; }
+    t[k] = 0;
+    return (s_present >> p & 1) && !(s_fin_have >> p & 1) && s_stid[p] == fin(o, 0x0c) && !strcmp(s_name[p], t);
+}
+static void take_final(const BYTE *o, int p)
+{
+    s_fin_have |= 1u << p;
+    s_fin_score[p] = fin(o, 0x34c);
+    s_fin_lost[p] = o[0x362];
+    int *last = s_ns ? s_samp[s_ns - 1].v[p] : NULL;
+    ee_log("match report: final player %d: score %d (military %d, economy %d, age %d, society %d) lost %d; recorded %d (%d %d %d %d)",
+           p, s_fin_score[p], fin(o, 0x358), fin(o, 0x350), fin(o, 0x354), fin(o, 0x35c), s_fin_lost[p],
+           last ? last[V_SCORE] : 0, last ? last[V_MIL] : 0, last ? last[V_ECO] : 0, last ? last[V_AGESC] : 0, last ? last[V_SOC] : 0);
+    if (!last) return;
+    last[V_MIL] = fin(o, 0x358); last[V_ECO] = fin(o, 0x350);
+    last[V_AGESC] = fin(o, 0x354); last[V_SOC] = fin(o, 0x35c); last[V_SCORE] = s_fin_score[p];
+}
+/* several players can have one name ("Computer"): the nearest recorded score decides, the best pair first */
+static int nearest_final(const BYTE *bg, int n, unsigned used, int *player)       /* -1: none is left */
+{
+    long long best = -1;
+    int at = -1;
+    for (int k = 0; k < n * NP; k++) {
+        const BYTE *o = bg + k / NP * FINAL_SIZE;
+        int p = k % NP;
+        if (!p || (used >> k / NP & 1) || !final_ok(o) || !final_is(o, p)) continue;
+        long long off = llabs((long long)fin(o, 0x34c) - (s_ns ? s_samp[s_ns - 1].v[p][V_SCORE] : 0));
+        if (best < 0 || off < best) { best = off; at = k / NP; *player = p; }
+    }
+    return at;
+}
+static void give_final(const BYTE *bg, int n)
+{
+    unsigned used = 0;
+    int p = 0;
+    for (int i; (i = nearest_final(bg, n, used, &p)) >= 0; used |= 1u << i) take_final(bg + i * FINAL_SIZE, p);
+}
 static void read_final(void)
 {
-    BYTE *bg = *(BYTE **)0x9183dc, *en = *(BYTE **)0x9183e0;
-    if (!ee_readable(bg, 4) || en <= bg || (en - bg) % 0x378 || !ee_readable(bg, (size_t)(en - bg))) return;
-    int n = (int)((en - bg) / 0x378);
-    for (int i = 0; i < n; i++) {
-        BYTE *o = bg + i * 0x378;
-        if (*(DWORD *)o != 0x82c8c8) continue;
-        const char *nm = *(const char **)(o + 8);
-        char t[32] = "";
-        if (ee_readable(nm, 1)) { int k = 0; while (k < 31 && ee_readable(nm + k, 1) && (BYTE)nm[k] >= ' ') { t[k] = nm[k]; k++; } t[k] = 0; }
-        int found = 0;
-        for (int p = 1; p < NP && !found; p++)
-            if ((s_present >> p & 1) && !(s_fin_have >> p & 1) && s_stid[p] == *(int *)(o + 0x0c) && !strcmp(s_name[p], t)) {
-                s_fin_have |= 1u << p;
-                s_fin_score[p] = *(int *)(o + 0x34c);
-                s_fin_lost[p] = *(BYTE *)(o + 0x362);
-                int *last = s_ns ? s_samp[s_ns - 1].v[p] : NULL;
-                ee_log("match report: final player %d: score %d (military %d, economy %d, age %d, society %d) lost %d; recorded %d (%d %d %d %d)",
-                       p, s_fin_score[p], *(int *)(o + 0x358), *(int *)(o + 0x350), *(int *)(o + 0x354), *(int *)(o + 0x35c), s_fin_lost[p],
-                       last ? last[V_SCORE] : 0, last ? last[V_MIL] : 0, last ? last[V_ECO] : 0, last ? last[V_AGESC] : 0, last ? last[V_SOC] : 0);
-                if (last) {
-                    last[V_MIL] = *(int *)(o + 0x358); last[V_ECO] = *(int *)(o + 0x350);
-                    last[V_AGESC] = *(int *)(o + 0x354); last[V_SOC] = *(int *)(o + 0x35c); last[V_SCORE] = s_fin_score[p];
-                }
-                found = 1;
-            }
-    }
+    const BYTE *bg = *(BYTE **)AT(0x9183dc), *en = *(BYTE **)AT(0x9183e0);
+    if (!ee_readable(bg, 4) || en <= bg || (en - bg) % FINAL_SIZE || !ee_readable(bg, (size_t)(en - bg))) return;
+    int n = (int)((en - bg) / FINAL_SIZE);
+    give_final(bg, n < FINAL_MAX ? n : FINAL_MAX);
     s_final = 1;
 }
 
@@ -291,6 +341,7 @@ static RECT s_brect;                    /* the GRAPHS button on the window */
                      /* 1: the report's own fonts are loaded */
 
 int graphs_capture(void) { return s_open; }
+int graphs_statistics(void) { return s_pgs; }
 
 /* a value of a chart at a sample; 0 = not known there (before a saved game was loaded) */
 static int value_of(int chart, int p, const Sample *S, float *out)
@@ -336,14 +387,14 @@ static int final_score(int p)
 /* player colours: the game's colour of each slot, dark enough for parchment, and a dash pattern each */
 static const DWORD PCOL[NP] = { 0x7a7a7a, 0x1d3f9c, 0xa3271c, 0x1f7a34, 0x96700c, 0x117d80, 0x78339a, 0x5d6066, 0xb35712 };
 static const int DASH[NP][4] = { { 0 }, { 0 }, { 14, 7 }, { 4, 6 }, { 16, 6, 4, 6 }, { 10, 4 }, { 2, 5 }, { 18, 5 }, { 6, 3, 2, 3 } };
-static const DWORD AGECOL[15] = { 0, 0xb9a283, 0xa9a698, 0xc07f3f, 0xb58d3c, 0x98908a, 0x9aa386, 0xc7a263, 0xc58a72, 0xa28c78, 0x9aa06f,
-                                  0x8b9a7c, 0x93a3ab, 0x86a5b5, 0xa7b3b8 };
-static const wchar_t *AGENAME[15] = { L"", L"Prehistoric", L"Stone", L"Copper", L"Bronze", L"Dark", L"Middle", L"Renaissance",
-                                      L"Imperial", L"Industrial", L"WWI", L"WWII", L"Modern", L"Digital", L"Nano" };
-static const wchar_t *AGEFULL[15] = { L"", L"Prehistoric Age", L"Stone Age", L"Copper Age", L"Bronze Age", L"Dark Age", L"Middle Ages",
+static const DWORD AGECOL[16] = { 0, 0xb9a283, 0xa9a698, 0xc07f3f, 0xb58d3c, 0x98908a, 0x9aa386, 0xc7a263, 0xc58a72, 0xa28c78, 0x9aa06f,
+                                  0x8b9a7c, 0x93a3ab, 0x86a5b5, 0xa7b3b8, 0x9d9ac2 };
+static const wchar_t *AGENAME[16] = { L"", L"Prehistoric", L"Stone", L"Copper", L"Bronze", L"Dark", L"Middle", L"Renaissance",
+                                      L"Imperial", L"Industrial", L"WWI", L"WWII", L"Modern", L"Digital", L"Nano", L"Space" };
+static const wchar_t *AGEFULL[16] = { L"", L"Prehistoric Age", L"Stone Age", L"Copper Age", L"Bronze Age", L"Dark Age", L"Middle Ages",
                                       L"Renaissance", L"Imperial Age", L"Industrial Age", L"World War I", L"World War II", L"Modern Age",
-                                      L"Digital Age", L"Nano Age" };
-static int age_of(int ages_advanced) { int a = s_start_age + ages_advanced; return a < 1 ? 1 : a > 14 ? 14 : a; }
+                                      L"Digital Age", L"Nano Age", L"Space Age" };
+static int age_of(int ages_advanced) { int a = s_start_age + ages_advanced; return a < 1 ? 1 : a > EE_AGES ? EE_AGES : a; }
 
 static void player_name(int p, wchar_t *out, int n)
 {
@@ -512,6 +563,32 @@ static void time_axis(HDC dc, float s, HFONT f, const Box *b)
     }
 }
 
+/* the players' names at the lines' right ends (y, sorted from the top): each its own line of text, all within lo..hi */
+#define NAME_STEP 26.0f
+static void push_apart(float *y, int n, float lo, float hi)
+{
+    for (int i = 0; i < n; i++) y[i] = fmaxf(y[i], i ? y[i - 1] + NAME_STEP : lo);
+    for (int i = n - 1; i >= 0; i--) y[i] = fminf(y[i], i < n - 1 ? y[i + 1] - NAME_STEP : hi);
+}
+/* the width of a text in logical pixels, in the font f made for the scale s */
+static float wide_of(HDC dc, float s, HFONT f, const wchar_t *t)
+{
+    SIZE z = { 0, 0 };
+    HGDIOBJ before = SelectObject(dc, f);
+    GetTextExtentPoint32W(dc, t, (int)wcslen(t), &z);
+    SelectObject(dc, before);
+    return z.cx / s;
+}
+/* a player's name in a place w wide: in the font as given, smaller when it is too long (down to two thirds; then
+   DT_END_ELLIPSIS cuts it). px = the font's size; the caller deletes the font */
+static HFONT name_font(HDC dc, float s, float px, float w, const wchar_t *nm)
+{
+    HFONT f = mkfont(px * s, 1, F_UI);
+    float have = wide_of(dc, s, f, nm);
+    if (have <= w) return f;
+    DeleteObject(f);
+    return mkfont(px * s * fmaxf(w / have * 0.97f, 0.66f), 1, F_UI);
+}
 static void draw_line_chart(HDC dc, float s, HFONT f_ax, HFONT f_lab, int chart)
 {
     const Box *b = &s_chart[chart];
@@ -568,11 +645,16 @@ static void draw_line_chart(HDC dc, float s, HFONT f_ax, HFONT f_lab, int chart)
         }
     /* names at the right end, pushed apart so they never overlap */
     for (int i = 1; i < ne; i++) for (int j = i; j > 0 && ends[j].y < ends[j - 1].y; j--) { typeof(ends[0]) t = ends[j]; ends[j] = ends[j - 1]; ends[j - 1] = t; }
-    for (int i = 1; i < ne; i++) if (ends[i].y - ends[i - 1].y < 26) ends[i].y = ends[i - 1].y + 26;
+    float at[NP];
+    for (int i = 0; i < ne; i++) at[i] = ends[i].y;
+    push_apart(at, ne, b->y, b->y + b->h + 16);
     for (int i = 0; i < ne; i++) {
         wchar_t nm[48];
         player_name(ends[i].p, nm, 48);
-        txt(dc, s, f_lab, C(PCOL[ends[i].p]), b->x + b->w + 14, ends[i].y - 14, 160, 28, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm, 0);
+        HFONT f = name_font(dc, s, 20, 160, nm);
+        txt(dc, s, f, C(PCOL[ends[i].p]), b->x + b->w + 14, at[i] - 14, 160, 28, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS, nm, 0);
+        SelectObject(dc, f_lab);
+        DeleteObject(f);
     }
 #undef VY
 }
@@ -591,7 +673,7 @@ static void draw_age_blocks(const Look *l, HFONT f, int p, float y0, float h)
         float x0 = tx(b, s_samp[i].t), wide = tx(b, j < last ? s_samp[j].t : end) - x0;
         if (wide < 2) continue;
         look_raised(l, (Place){ x0 + 1, y0, wide - 2, h }, off ? 0xd6c9a4 : AGECOL[age], 12);
-        if (!off && wide > wcslen(AGENAME[age]) * 10 + 20)
+        if (!off && wide_of(l->dc, l->s, f, AGENAME[age]) + 18 <= wide)
             txt(l->dc, l->s, f, C(LOOK_INK), x0 + 10, y0, wide - 12, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER, AGENAME[age], 0);
     }
 }
@@ -616,7 +698,10 @@ static void draw_ages(const Look *l, const AgeFonts *f)
         wchar_t nm[48];
         player_name(p, nm, 48);
         swatch(dc, s, p, b->x - 182, y0 + h / 2, 26, 4);
-        txt(dc, s, f->name, s_off >> p & 1 ? C(0x9a8f74) : C(PCOL[p]), b->x - 148, y0, 140, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, nm, 0);
+        HFONT fit = name_font(dc, s, 20, 140, nm);
+        txt(dc, s, fit, s_off >> p & 1 ? C(0x9a8f74) : C(PCOL[p]), b->x - 148, y0, 140, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, nm, 0);
+        SelectObject(dc, f->name);
+        DeleteObject(fit);
         draw_age_blocks(l, f->age, p, y0, h);
         if (out_time(p) >= 0) txt(dc, s, f->axis, C(0x57503c), tx(b, end_of(p)) + 8, y0, 120, h, DT_LEFT | DT_SINGLELINE | DT_VCENTER, L"defeated", 0);
         y0 += lane;
@@ -661,17 +746,28 @@ static void paint_player(const Look *l, int p, HFONT f_name, HFONT f_small, HFON
     if (o >= 0) { wchar_t t[24]; fmt_time(o, t, 24); _snwprintf(out, 40, narrow ? L"Out %s" : L"Defeated at %s", t); }
     const wchar_t *age = s_ns ? AGEFULL[age_of(s_samp[s_ns - 1].v[p][V_AGES])] : L"";
     UINT left = DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, right = DT_RIGHT | DT_SINGLELINE | DT_VCENTER;
+    HFONT fit = name_font(l->dc, s, 28, narrow ? w : w - 180, nm);
+    look_text(l, (Ink){ fit, ink }, (Place){ x, b->y + (narrow ? 10 : 18), narrow ? w : w - 180, narrow ? 32 : 36 }, left, nm);
+    SelectObject(l->dc, f_name);
+    DeleteObject(fit);
     if (narrow) {
-        look_text(l, (Ink){ f_name, ink }, (Place){ x, b->y + 10, w, 32 }, left, nm);
         look_text(l, (Ink){ f_small, ink }, (Place){ x, b->y + 42, w, 26 }, left, age);
         look_text(l, (Ink){ f_name, ink }, (Place){ x, b->y + 70, w, 30 }, left, v);
         look_text(l, (Ink){ f_small, ink }, (Place){ x + 60, b->y + 72, w - 60, 26 }, right, out);
     } else {
-        look_text(l, (Ink){ f_name, ink }, (Place){ x, b->y + 18, w - 180, 36 }, left, nm);
         look_text(l, (Ink){ f_small, ink }, (Place){ x, b->y + 60, w - 220, 28 }, left, age);
         look_text(l, (Ink){ f_big, ink }, (Place){ x + w - 180, b->y + 16, 180, 40 }, right, v);
         look_text(l, (Ink){ f_small, ink }, (Place){ x + w - 240, b->y + 60, 240, 28 }, right, out);
     }
+}
+/* where the line beside the title starts: after it, however wide its font draws it */
+static float after_title(HDC dc, HFONT f_title, float s)
+{
+    SIZE title = { 0, 0 };
+    HGDIOBJ before = SelectObject(dc, f_title);
+    GetTextExtentPoint32W(dc, L"Match report", 12, &title);
+    SelectObject(dc, before);
+    return fmaxf(470, 64 + title.cx / s + 40);
 }
 static void paint_header(const Look *l)
 {
@@ -688,7 +784,8 @@ static void paint_header(const Look *l)
     if (res) look_text(l, (Ink){ f_title, res > 0 ? LOOK_INK : LOOK_RED }, (Place){ LW - 64 - 900, 10, 900, 88 }, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, res > 0 ? L"Victory" : L"Defeat");
     _snwprintf(line, 160, L"%d player%s, %s%s%s", s_np, s_np == 1 ? L"" : L"s", tm, res ? L". " : L"", res ? me : L"");
     if (res) wcsncat(line, res > 0 ? L" won the match" : L" lost the match", 159 - wcslen(line));
-    look_text(l, (Ink){ f_small, LOOK_INK }, (Place){ 470, 26, 1100, 64 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, line);
+    float after = after_title(l->dc, f_title, s);
+    look_text(l, (Ink){ f_small, LOOK_INK }, (Place){ after, 26, LW - 64 - 420 - after, 64 }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, line);
     DeleteObject(f_title); DeleteObject(f_small);
 }
 
@@ -834,6 +931,7 @@ static void opened(void)
     s_pgs = 1;
     s_out_ns = -1;
     modes_match_over();
+    last_sample();
     read_final();
     if (s_ns >= 2 && s_present) { s_open = 1; s_hidden_shown = 0; s_off = 0; s_mil = 0; s_eco = 0; s_hash = 1; }
     ee_log("match report: the game's statistics opened (%d samples from %.0f to %.0f s, %d players)%s", s_ns, s_ns ? s_samp[0].t / 1000 : 0.0,
@@ -864,9 +962,9 @@ void graphs_init(void)
 {
     static int done;
     if (done++ || !check_build()) return;
-    hook_slot(0x834f88, (void *)my_open, &o_open);
-    hook_slot(0x834f74, (void *)my_close, &o_close);
-    hook_slot(0x835618, (void *)my_exit, &o_exit);
+    hook_slot(AT(0x834f88), (void *)my_open, &o_open);
+    hook_slot(AT(0x834f74), (void *)my_close, &o_close);
+    hook_slot(AT(0x835618), (void *)my_exit, &o_exit);
     ee_log("match report: ready");
 }
 

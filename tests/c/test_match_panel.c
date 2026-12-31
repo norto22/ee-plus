@@ -36,6 +36,15 @@ int main(void)
     CHECK("a file that cannot be read is not replaced", !stored && strstr(text(p), "x=10") && strstr(text(p), "z=3"));
     DeleteFileA(p);
 
+    BYTE k[256] = { 0 };
+    k[DIK_RETURN] = k[DIK_LSHIFT] = 0x80; held_keys(k, 1);
+    CHECK("keys pressed while a page is up are not the game's", !k[DIK_RETURN] && !k[DIK_LSHIFT]);
+    k[DIK_RETURN] = k[DIK_A] = 0x80; held_keys(k, 0);
+    CHECK("  nor the Enter that closed it, while it is held", !k[DIK_RETURN] && k[DIK_A]);
+    k[DIK_RETURN] = 0; held_keys(k, 0);
+    k[DIK_RETURN] = 0x80; held_keys(k, 0);
+    CHECK("  pressed anew it is the game's", k[DIK_RETURN]);
+
     cfg.shadows = 1; cfg.shadow_map = 3072; cfg.shadow_soft = 0; cfg.post = 1;
     sync_from_cfg();
     s_sel[P_COUNTER] ^= 1;

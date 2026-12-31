@@ -3,6 +3,7 @@
  * formats, the window and presenting. See d3d11_backend.h for the overview.
  */
 #include "canvas.h"
+#include "page.h"     /* EE+ pages */
 #include <mmsystem.h>
 #include <dxgi1_5.h>
 #include <stddef.h>
@@ -259,6 +260,7 @@ static void release_rt(void)
     SAFE_RELEASE(G.dsv); SAFE_RELEASE(G.ds); SAFE_RELEASE(G.staging);
     fps_release();
     panel_release();
+    page_release();
     mi_release();
     mi_army_release();
     mi_topbar_release();
@@ -337,6 +339,50 @@ static void window_rect(HWND hwnd)
 
 /* each window keeps its own window procedure, as a property: the game may change windows and come back to one */
 #define OLD_PROC EEP_FILE_PREFIX "old_window_procedure"
+/* The title bar and the system menu wait for the mouse in a loop of Windows' own, and the game draws and sends nothing
+   meanwhile: other players wait, and the game may stop for good. In a match the bar's buttons work when they are let go,
+   and nothing starts that loop. 1: handled here */
+static int on_title_bar(WPARAM wp) { return wp == HTCAPTION || wp == HTSYSMENU; }
+static int on_bar_button(WPARAM wp) { return wp == HTMINBUTTON || wp == HTCLOSE; }
+static int menu_command(WPARAM wp)
+{
+    WPARAM c = wp & 0xfff0;
+    return c == SC_MOVE || c == SC_SIZE || c == SC_MOUSEMENU || c == SC_KEYMENU;
+}
+static int window_loop(HWND h, UINT m, WPARAM wp)
+{
+    int ours = 0;
+    if (m == WM_NCLBUTTONDOWN || m == WM_NCLBUTTONDBLCLK) {
+        ours = on_title_bar(wp) || on_bar_button(wp);
+        if (ours) SetForegroundWindow(h);
+    } else if (m == WM_NCLBUTTONUP) {
+        ours = on_bar_button(wp);
+        if (ours) PostMessageA(h, WM_SYSCOMMAND, wp == HTCLOSE ? SC_CLOSE : SC_MINIMIZE, 0);
+    } else if (m == WM_NCRBUTTONDOWN || m == WM_NCRBUTTONUP) ours = on_title_bar(wp);
+    else if (m == WM_SYSCOMMAND) ours = menu_command(wp);
+    return ours;
+}
+/* window mode: the game's changes to its window are turned back into the window the player has */
+static void keep_window(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_WINDOWPOSCHANGING && !IsIconic(h)) {
+        WINDOWPOS *p = (WINDOWPOS *)lp;
+        int ow = s_win.right - s_win.left, oh = s_win.bottom - s_win.top;
+        if (!(p->flags & SWP_NOSIZE) && (p->cx != ow || p->cy != oh)) {      /* the game: back to the window */
+            p->x = s_win.left; p->y = s_win.top; p->cx = ow; p->cy = oh;
+            p->flags &= ~SWP_NOMOVE;
+        }
+        if (!(p->flags & SWP_NOZORDER) && p->hwndInsertAfter == HWND_TOPMOST) p->hwndInsertAfter = HWND_NOTOPMOST;
+    } else if (m == WM_EXITSIZEMOVE || (m == WM_MOVE && !IsIconic(h))) {
+        RECT r;
+        if (GetWindowRect(h, &r) && r.right - r.left == s_win.right - s_win.left) s_win = r;   /* moved by the player */
+    } else if (m == WM_STYLECHANGING && wp == (WPARAM)GWL_STYLE) {
+        STYLESTRUCT *ss = (STYLESTRUCT *)lp;                                  /* keep the title bar */
+        ss->styleNew = (ss->styleNew & ~(WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX)) | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    } else if (m == WM_STYLECHANGING && wp == (WPARAM)GWL_EXSTYLE) {
+        ((STYLESTRUCT *)lp)->styleNew &= ~WS_EX_TOPMOST;
+    }
+}
 static LRESULT CALLBACK sub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     WNDPROC old_proc = (WNDPROC)GetPropA(h, OLD_PROC);
@@ -346,23 +392,8 @@ static LRESULT CALLBACK sub_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (G.sub_hwnd == h) G.sub_hwnd = NULL;
     }
     if (cfg.window && G.sub_hwnd == h) {
-        if (m == WM_WINDOWPOSCHANGING && !IsIconic(h)) {
-            WINDOWPOS *p = (WINDOWPOS *)lp;
-            int ow = s_win.right - s_win.left, oh = s_win.bottom - s_win.top;
-            if (!(p->flags & SWP_NOSIZE) && (p->cx != ow || p->cy != oh)) {      /* the game: back to the window */
-                p->x = s_win.left; p->y = s_win.top; p->cx = ow; p->cy = oh;
-                p->flags &= ~SWP_NOMOVE;
-            }
-            if (!(p->flags & SWP_NOZORDER) && p->hwndInsertAfter == HWND_TOPMOST) p->hwndInsertAfter = HWND_NOTOPMOST;
-        } else if (m == WM_EXITSIZEMOVE || (m == WM_MOVE && !IsIconic(h))) {
-            RECT r;
-            if (GetWindowRect(h, &r) && r.right - r.left == s_win.right - s_win.left) s_win = r;   /* moved by the player */
-        } else if (m == WM_STYLECHANGING && wp == (WPARAM)GWL_STYLE) {
-            STYLESTRUCT *ss = (STYLESTRUCT *)lp;                                  /* keep the title bar */
-            ss->styleNew = (ss->styleNew & ~(WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX)) | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        } else if (m == WM_STYLECHANGING && wp == (WPARAM)GWL_EXSTYLE) {
-            ((STYLESTRUCT *)lp)->styleNew &= ~WS_EX_TOPMOST;
-        }
+        if (mi_in_match() && window_loop(h, m, wp)) return 0;
+        keep_window(h, m, wp, lp);
         return CallWindowProcA(old_proc, h, m, wp, lp);
     }
     if (m == WM_WINDOWPOSCHANGING && G.sc_hwnd == h && !IsIconic(h)) {
@@ -595,20 +626,64 @@ static int game_in_front(void)
 }
 
 RECT g_game_dst;
+/* The game draws its mouse pointer into its own picture, under what EE+ puts on the window: what was drawn into the back
+   (0) and the front buffer (1), to draw it once more on top. */
+typedef struct { Surf *s; RECT src, dst; } CursorShot;
+static CursorShot s_cursor[2];
+static ID3D11ShaderResourceView *plain_srv(Surf *s, int keyed);
+static void cursor_again(const CursorShot *c, int W, int H)
+{
+    if (!c->s || c->s->kind != SK_PLAIN || !G.rt_w || !G.rt_h) return;
+    ID3D11ShaderResourceView *v = plain_srv(c->s, c->s->has_ckey);
+    if (!v) return;
+    const RECT *g = &g_game_dst;
+    float fx = (float)(g->right - g->left) / G.rt_w, fy = (float)(g->bottom - g->top) / G.rt_h;
+    RECT d = { g->left + (LONG)(c->dst.left * fx + 0.5f), g->top + (LONG)(c->dst.top * fy + 0.5f),
+               g->left + (LONG)(c->dst.right * fx + 0.5f), g->top + (LONG)(c->dst.bottom * fy + 0.5f) };
+    int same = fx == 1 && fy == 1;
+    quad_draw(v, &d, &c->src, c->s->w, c->s->h, QUAD_GAMMA | QUAD_BLEND | (same ? 0 : QUAD_SMOOTH), W, H, NULL);
+}
+/* 3.5.1: says once per window why nothing is shown */
+static void say_not_shown(void)
+{
+    static HWND said;
+    RECT rc = { 0, 0, 0, 0 };
+    if (said == g_dd->hwnd) return;
+    said = g_dd->hwnd;
+    GetClientRect(g_dd->hwnd, &rc);
+    ee_log("picture not shown: no swap chain on window %p (%ldx%ld, visible %d)", (void *)g_dd->hwnd,
+           rc.right - rc.left, rc.bottom - rc.top, IsWindowVisible(g_dd->hwnd));
+}
+/* what EE+ puts over the game's picture; the pointer goes on top of all that is part of the match */
+static void draw_over(int W, int H, const CursorShot *pointer)
+{
+    if (cfg.fps_counter) fps_overlay(W, H);
+    mi_army_draw(W, H);   /* 3.8 */
+    mi_alert_draw(W, H);                          /* 3.9 */
+    mi_show(W, H);
+    page_draw(W, H);                         /* EE+ pages, under the pointer */
+    cursor_again(pointer, W, H);
+    toast_draw(W, H);                        /* 3.4: notices (router port, game speed set by the host) */
+    panel_draw(W, H);
+}
+/* TraceBlits: what the player sees, with all that EE+ put over the game's picture */
+static void save_window_picture(void)
+{
+    ID3D11Texture2D *shown = NULL;
+    char name[64];
+    if (!trace_blits_now() || G.frames >= (DWORD)cfg.trace_blits + 2) return;
+    if (FAILED(IDXGISwapChain_GetBuffer(G.sc, 0, &IID_ID3D11Texture2D, (void **)&shown))) return;
+    snprintf(name, sizeof name, "dump_tb_%lu.bmp", G.frames);
+    dump_texture(shown, name, 0);
+    ID3D11Texture2D_Release(shown);
+}
 /* game: the game's own thread shows a frame. Its cursor thread (0) only uses a swap chain that is there: making or
    resizing one can need an answer from the window's thread, which may be waiting for the backend's lock. */
 static int show_on_window(ID3D11ShaderResourceView *srv, int interval, int game)
 {
     if (!game && !swapchain_ready(g_dd->hwnd)) return 0;
     if (!ensure_swapchain(g_dd->hwnd)) {
-        static HWND said;                    /* 3.5.1: say once per window why nothing is shown */
-        if (said != g_dd->hwnd) {
-            RECT rc = { 0, 0, 0, 0 };
-            said = g_dd->hwnd;
-            GetClientRect(g_dd->hwnd, &rc);
-            ee_log("picture not shown: no swap chain on window %p (%ldx%ld, visible %d)", (void *)g_dd->hwnd,
-                   rc.right - rc.left, rc.bottom - rc.top, IsWindowVisible(g_dd->hwnd));
-        }
+        say_not_shown();
         return 0;
     }
     float black[4] = { 0, 0, 0, 1 };
@@ -619,11 +694,8 @@ static int show_on_window(ID3D11ShaderResourceView *srv, int interval, int game)
     g_game_dst = dst;                        /* 3.5: for the match report's button over the game's picture */
     ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &G.sc_rtv, NULL);
     quad_draw(srv, &dst, NULL, w, h, flags, W, H, NULL);
-    if (cfg.fps_counter) fps_overlay(W, H);
-    mi_army_draw(W, H);   /* 3.8 */
-    mi_alert_draw(W, H);                          /* 3.9 */
-    toast_draw(W, H);                        /* 3.4: notices (router port, game speed set by the host) */
-    panel_draw(W, H);
+    draw_over(W, H, &s_cursor[game ? 0 : 1]);
+    if (game) save_window_picture();
     ID3D11ShaderResourceView *none[2] = { NULL, NULL };
     ID3D11DeviceContext_PSSetShaderResources(G.ctx, 0, 2, none);
     HRESULT hr = IDXGISwapChain_Present(G.sc, (UINT)interval, interval == 0 && G.sc_tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -686,7 +758,6 @@ void backend_present(int interval)
     TM_BEGIN;
     if (dump_frame_active()) { ee_log("Present"); dump_rt("dump_frame.bmp"); }
     trace_trigger();
-    if (trace_blits_now() && G.frames < (DWORD)cfg.trace_blits + 2) { char nm[64]; snprintf(nm, sizeof nm, "dump_tb_%lu.bmp", G.frames); dump_rt(nm); }
     {   /* TraceCalls=2: frames +100 / +101 are saved drawn the original way (a) and with stage 3 (b) */
         DWORD lf = dump_frame_no();
         if (lf && G.frames == lf + 100) dump_rt("dump_a.bmp");
@@ -695,6 +766,7 @@ void backend_present(int interval)
         if (lf && G.frames == lf + 103) dump_rt("dump_d.bmp");
     }
     fps_count();
+    mi_frame();
     if (!show_on_window(G.rt_srv, interval, 1)) return;
     G.last_present = ee_now();
     TM_END(3);
@@ -760,6 +832,7 @@ static void surf_free_chain(Surf *s)
 {
     while (s) {
         Surf *n = s->next;
+        for (int i = 0; i < 2; i++) if (s_cursor[i].s == s) s_cursor[i].s = NULL;
         if (s->dc && s->kind != SK_BACK) { SelectObject(s->dc, s->old_bmp); DeleteDC(s->dc); }
         if (s->dib) DeleteObject(s->dib);
         SAFE_RELEASE(s->srv);
@@ -1302,6 +1375,38 @@ static DWORD fill_to_bgra(Surf *d, DWORD c)
     return out;
 }
 
+static void fill_depth(void)
+{
+    shadow_flush();
+    if (G.dsv) ID3D11DeviceContext_ClearDepthStencilView(G.ctx, G.dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+    if (G.ms_dsv) ID3D11DeviceContext_ClearDepthStencilView(G.ctx, G.ms_dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+    shadow_lz_clear(NULL);
+}
+/* target: the front or back buffer's; NULL for a surface in memory */
+static void fill_colour(Surf *d, const RECT *dr, DWORD c, ID3D11RenderTargetView *target)
+{
+    if (!target) {
+        if (d->kind != SK_ZBUF) cpu_fill(d, dr, c);
+        return;
+    }
+    DWORD bgra = fill_to_bgra(d, c);
+    float col[4] = { ((bgra >> 16) & 255) / 255.f, ((bgra >> 8) & 255) / 255.f, (bgra & 255) / 255.f, 1.f };
+    RECT D = dr ? *dr : (RECT){ 0, 0, G.rt_w, G.rt_h };
+    if (D.left <= 0 && D.top <= 0 && D.right >= G.rt_w && D.bottom >= G.rt_h) {
+        ID3D11DeviceContext_ClearRenderTargetView(G.ctx, target, col);
+        return;
+    }
+    ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &target, NULL);
+    quad_draw(NULL, &D, NULL, 1, 1, 0, G.rt_w, G.rt_h, col);
+    device_invalidate_rt();
+}
+/* the game draws its mouse pointer as a small picture with a see-through colour */
+static void note_cursor(int to_front, Surf *s, const RECT *sr, const RECT *dr)
+{
+    if (!dr || s->w > 96 || s->h > 96) return;
+    g_cursor_x = dr->left; g_cursor_y = dr->top;
+    s_cursor[to_front] = (CursorShot){ s, sr ? *sr : (RECT){ 0, 0, s->w, s->h }, *dr };
+}
 static HRESULT WINAPI s_Blt(IDirectDrawSurface7 *This, LPRECT dr, IDirectDrawSurface7 *src, LPRECT sr, DWORD flags, LPDDBLTFX fx)
 {
     Surf *d = surf_from(This), *s = surf_from(src);
@@ -1326,30 +1431,9 @@ static HRESULT WINAPI s_Blt(IDirectDrawSurface7 *This, LPRECT dr, IDirectDrawSur
     ID3D11RenderTargetView *trtv = to_front ? G.fr_rtv : G.rtv;
     int src_front = s && s->kind == SK_PRIMARY && s->next && G.fr;
     if (!G.rt && (to_rt || (s && s->kind == SK_BACK))) { UNLOCK(); return DD_OK; }      /* no picture: a lost card, or no video memory */
-    if (flags & DDBLT_COLORFILL) {
-        DWORD c = fx ? fx->dwFillColor : 0;
-        if (to_rt) {
-            DWORD bgra = fill_to_bgra(d, c);
-            float col[4] = { ((bgra >> 16) & 255) / 255.f, ((bgra >> 8) & 255) / 255.f, (bgra & 255) / 255.f, 1.f };
-            RECT D = dr ? *dr : (RECT){ 0, 0, G.rt_w, G.rt_h };
-            if (!dr || (D.left <= 0 && D.top <= 0 && D.right >= G.rt_w && D.bottom >= G.rt_h)) {
-                ID3D11DeviceContext_ClearRenderTargetView(G.ctx, trtv, col);
-            } else {
-                ID3D11DeviceContext_OMSetRenderTargets(G.ctx, 1, &trtv, NULL);
-                quad_draw(NULL, &D, NULL, 1, 1, 0, G.rt_w, G.rt_h, col);
-                device_invalidate_rt();
-            }
-        } else if (d->kind != SK_ZBUF) {
-            cpu_fill(d, dr, c);
-        }
-        UNLOCK();
-        return DD_OK;
-    }
-    if (flags & DDBLT_DEPTHFILL) {
-        shadow_flush();
-        if (G.dsv) ID3D11DeviceContext_ClearDepthStencilView(G.ctx, G.dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
-        if (G.ms_dsv) ID3D11DeviceContext_ClearDepthStencilView(G.ctx, G.ms_dsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
-        shadow_lz_clear(NULL);
+    if (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) {
+        if (flags & DDBLT_COLORFILL) fill_colour(d, dr, fx ? fx->dwFillColor : 0, to_rt ? trtv : NULL);
+        else fill_depth();
         UNLOCK();
         return DD_OK;
     }
@@ -1391,9 +1475,7 @@ static HRESULT WINAPI s_Blt(IDirectDrawSurface7 *This, LPRECT dr, IDirectDrawSur
     }
     if (to_rt) { gpu_blit_to_rt(trtv, dr, s, sr, (flags & DDBLT_KEYSRC) != 0, own); TM_END((flags & DDBLT_KEYSRC) ? 7 : 4); }
     else { cpu_blit(d, dr, s, sr, (flags & DDBLT_KEYSRC) != 0); TM_END(5); }
-    if ((flags & DDBLT_KEYSRC) && (to_front || d->kind == SK_BACK) && dr && s->w <= 96 && s->h <= 96) {
-        g_cursor_x = dr->left; g_cursor_y = dr->top;
-    }
+    if ((flags & DDBLT_KEYSRC) && to_rt) note_cursor(to_front, s, sr, dr);
     if (to_front && (flags & DDBLT_KEYSRC)) show_front();      /* the cursor thread drew the cursor */
     UNLOCK();
     return DD_OK;
@@ -1472,6 +1554,7 @@ static HRESULT WINAPI s_Flip(IDirectDrawSurface7 *This, IDirectDrawSurface7 *tar
         ID3D11Texture2D *t = G.rt; G.rt = G.fr; G.fr = t;
         ID3D11RenderTargetView *v = G.rtv; G.rtv = G.fr_rtv; G.fr_rtv = v;
         ID3D11ShaderResourceView *r = G.rt_srv; G.rt_srv = G.fr_srv; G.fr_srv = r;
+        s_cursor[1] = s_cursor[0]; s_cursor[0].s = NULL;
         device_invalidate_rt();
     }
     UNLOCK();
@@ -2078,7 +2161,7 @@ static HRESULT WINAPI d_DuplicateSurface(IDirectDraw7 *This, IDirectDrawSurface7
 
 static const int std_modes[][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1152, 864 }, { 1280, 720 }, { 1280, 960 },
     { 1280, 1024 }, { 1366, 768 }, { 1600, 900 }, { 1600, 1200 }, { 1680, 1050 }, { 1920, 1080 }, { 1920, 1200 },
-    { 2560, 1080 }, { 2560, 1440 }, { 2560, 1600 }, { 3440, 1440 }, { 3840, 2160 } };
+    { 2560, 1080 }, { 2580, 1080 }, { 2560, 1440 }, { 2560, 1600 }, { 3440, 1440 }, { 3840, 2160 } };
 
 static HRESULT WINAPI d_EnumDisplayModes(IDirectDraw7 *This, DWORD flags, LPDDSURFACEDESC2 filt, LPVOID ctx, LPDDENUMMODESCALLBACK2 cb)
 {
@@ -2272,6 +2355,7 @@ static void release_device(void)
 {
     ID3D11DeviceContext_ClearState(G.ctx);
     release_rt();
+    page_device_release();
     device_release();
     text_device_release();
     shadow_device_release();

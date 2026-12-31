@@ -1,5 +1,6 @@
 """A throw-away Windows for the checks: a Wine folder of its own on a screen of its own."""
 import os
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -14,13 +15,16 @@ class Box:
     def __init__(self, work, size='1920x1200', card=False):
         """card: draw with the NVIDIA card (DXVK, Vulkan) instead of in software. Its driver does not draw on this
         screen: use the renderer's own picture then, not picture()"""
+        # without a limit (Docker's default) a stray read above 2 GB makes the stack grow over all of the game's upper memory:
+        # the next thing that asks for memory, mostly Direct3D, then crashes
+        resource.setrlimit(resource.RLIMIT_STACK, (8 << 20, resource.getrlimit(resource.RLIMIT_STACK)[1]))
         self.work = work
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work)
         self.screen = subprocess.Popen(['Xvfb', '-displayfd', '1', '-screen', '0', f'{size}x24', '-nolisten', 'tcp'],
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.env = {**os.environ, 'DISPLAY': ':' + self.screen.stdout.readline().strip(), 'WINEPREFIX': os.path.join(work, 'wine'),
-                    'WINEDEBUG': '-all', 'WINEDLLOVERRIDES': 'mscoree,mshtml=', 'LIBGL_ALWAYS_SOFTWARE': '1'}
+                    'WINEDEBUG': '-all', 'WINEDLLOVERRIDES': 'mscoree,mshtml=;winedbg.exe=d', 'LIBGL_ALWAYS_SOFTWARE': '1'}
         with Box.lock:                                      # a new Wine folder takes half a minute: the first one is copied
             if not Box.fresh:
                 Box.fresh = os.path.join(tempfile.mkdtemp(), 'wine')

@@ -61,9 +61,9 @@ LOOK_FN void look_fill(const Look *l, Place p, DWORD c, int grain)
     for (int i = 0; i < 256; i++) tone[i] = look_shade(c, (i - 128) * grain / 128);
     GdiFlush();
     for (int py = r.top; py < r.bottom; py++) {
-        DWORD *row = l->px + (size_t)py * l->w;
+        DWORD *across = l->px + (size_t)py * l->w;
         const signed char *line = g + ((int)((long long)py * step >> 16) & 255) * 256;
-        for (int at_x = r.left; at_x < r.right; at_x++) row[at_x] = tone[line[(int)((long long)at_x * step >> 16) & 255] + 128];
+        for (int at_x = r.left; at_x < r.right; at_x++) across[at_x] = tone[line[(int)((long long)at_x * step >> 16) & 255] + 128];
     }
 }
 LOOK_FN void look_edges(const Look *l, Place p, float t, DWORD top_left, DWORD bottom_right)
@@ -132,9 +132,9 @@ LOOK_FN void look_trim(const Look *l, float x, float y, float w)
     RECT r = look_rect(l, (Place){ x, y + 3, w, 10 });
     float tooth = 10 * l->s;
     for (int py = r.top; py < r.bottom; py++) {
-        float wide = (float)(py - r.top + 1) / (float)(r.bottom - r.top) * tooth / 2;
+        float half = (float)(py - r.top + 1) / (float)(r.bottom - r.top) * tooth / 2;
         for (int at_x = r.left; at_x < r.right; at_x++)
-            if (fabsf(fmodf((float)at_x, tooth) - tooth / 2) <= wide) l->px[(size_t)py * l->w + at_x] = LOOK_EDGE_HI;
+            if (fabsf(fmodf((float)at_x, tooth) - tooth / 2) <= half) l->px[(size_t)py * l->w + at_x] = LOOK_EDGE_HI;
     }
     look_fill(l, (Place){ x, y + 14, w, 1 }, LOOK_EDGE_HI, 0);
     look_fill(l, (Place){ x, y + 15, w, 1 }, LOOK_LINE, 0);
@@ -142,8 +142,8 @@ LOOK_FN void look_trim(const Look *l, float x, float y, float w)
 /* the oval button from its edge inwards */
 LOOK_FN DWORD look_oval_tone(float in, int hover)
 {
-    static const struct { float to; DWORD c; } ring[] = { { 1.5f, LOOK_LINE }, { 3.5f, LOOK_SILVER_LO }, { 6, LOOK_SILVER }, { 7.5f, LOOK_SILVER_LO } };
-    for (int i = 0; i < 4; i++) if (in < ring[i].to) return ring[i].c;
+    static const struct { float to; DWORD c; } edge[] = { { 1.5f, LOOK_LINE }, { 3.5f, LOOK_SILVER_LO }, { 6, LOOK_SILVER }, { 7.5f, LOOK_SILVER_LO } };
+    for (int i = 0; i < 4; i++) if (in < edge[i].to) return edge[i].c;
     return hover ? LOOK_SUNK : LOOK_OVAL;
 }
 /* a scroll around this point; way 1 or -1: which side it opens to */

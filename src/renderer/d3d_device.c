@@ -985,7 +985,6 @@ void device_draw(Dev *d, D3DPRIMITIVETYPE pt, DWORD fvf, const BYTE *v, int stri
     ID3D11DeviceContext_IASetPrimitiveTopology(G.ctx, topo(pt));
     if (nidx) ID3D11DeviceContext_DrawIndexed(G.ctx, (UINT)nidx, (UINT)(io / 2), base);
     else if (!fan) ID3D11DeviceContext_Draw(G.ctx, (UINT)nv, (UINT)base);
-    hud_after_draw(d);
     d->alpha_mul = 0;
     if (!persp || !G.lz_rtv) return;             /* stage 3: record receivers, casters and the sun */
     int lit = d->rs[D3DRENDERSTATE_LIGHTING] != 0;

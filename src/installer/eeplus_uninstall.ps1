@@ -18,13 +18,23 @@ function Test-Admin {
     try { return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
     catch { return $false }
 }
-# 3.5: NeoEE is its own copy of the game; its Empire Earth.exe keeps its settings under Software\Neo\Empire Earth
+# Each edition's program keeps its settings under a key of its own (NeoEE's; Steam's The Art of Conquest has Mad Doc's):
+# the program file names it, so it is read there and never guessed from the folder.
+function Get-UsualKey([string]$exePath) {        # the name for a program that holds no known one
+    if ((Split-Path $exePath -Leaf) -ine 'EE-AOC.exe') { return 'HKCU:\Software\SSSI\Empire Earth' }
+    if (Test-Path -LiteralPath (Join-Path (Split-Path $exePath -Parent) 'neoee.dll')) { return 'HKCU:\Software\Neo\Art of Conquest' }
+    return 'HKCU:\Software\SSSI\Art of Conquest'
+}
 function Get-GameKey([string]$exePath) {
+    # Steam's The Art of Conquest also names Empire Earth's key, to find Empire Earth: its own comes first
+    $known = if ((Split-Path $exePath -Leaf) -ieq 'EE-AOC.exe') {
+        'HKCU:\Software\Neo\Art of Conquest', ('HKCU:' + '\Software\Mad Doc Software\EE-AOC'), 'HKCU:\Software\SSSI\Art of Conquest'
+    } else { 'HKCU:\Software\Neo\Empire Earth', 'HKCU:\Software\SSSI\Empire Earth' }
     try {
         $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Get-FullPath $exePath)))
-        if ($t.Contains("Software\Neo\Empire Earth`0")) { return 'HKCU:\Software\Neo\Empire Earth' }
+        foreach ($k in $known) { if ($t.Contains($k.Substring(6) + "`0")) { return $k } }
     } catch { }
-    return 'HKCU:\Software\SSSI\Empire Earth'
+    return Get-UsualKey $exePath
 }
 # which copy of the game this is: NeoEE's, Steam's (in a "steamapps" folder) or any other (EE: GOG, CD).
 # Setup and the launcher tell them apart in the same way.
@@ -218,7 +228,7 @@ function Get-CopyKeys {
     if (-not (Test-Admin)) { $k += 'HKCU:\@EEP_REG_KEY@\Copies' }       # an administrator does not go by a user's own list
     return $k
 }
-$copyNames = 'EE', 'Steam', 'NeoEE', 'AoC', 'SteamAoC', 'NeoAoC'
+$copyNames = 'EE', 'Steam', 'NeoEE', 'AoC', 'SteamAoC', 'NeoAoC', 'OneGame'
 function Test-SameFolder([string]$a, [string]$b) { return $a.TrimEnd('\', '/') -ieq $b.TrimEnd('\', '/') }
 function Add-Copy([string]$name, [string]$dir) {
     foreach ($k in "$(Get-MachineKey)\Copies", 'HKCU:\@EEP_REG_KEY@\Copies') {

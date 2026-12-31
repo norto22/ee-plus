@@ -13,12 +13,13 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from art import SCREENS, double_coords  # noqa: E402
+from art import AOC_SCREENS, SCREENS, conquest, double_coords, picture, plain, texture_file, unpacked  # noqa: E402
+from civ_font import civ_font  # noqa: E402
 from dropdowns import DROPDOWN, dropdown_fonts, size_dropdowns  # noqa: E402
+from editor_ground import editor_ground  # noqa: E402
 from eedb import DB  # noqa: E402
 from paths import need  # noqa: E402
 from product import NAMES  # noqa: E402
-from sst import sst_to_image  # noqa: E402
 from sstwrite import write_tiles  # noqa: E402
 
 TEX, TEX_WIDE, TEX_STEM = NAMES['EEP_TEX_PREFIX'], NAMES['EEP_TEX_WIDE_PREFIX'], NAMES['EEP_TEX_STEM']
@@ -51,16 +52,23 @@ def set_screen(w, h):
         BG_PREFIX = TEX_WIDE if w / h > 16 / 9 else '%s%dx%d_' % (TEX_STEM, w, h)
 
 
-def is_fullscreen_back(r):
+def covers_the_screen(form):
+    """no place of its own (all 0), or one from edge to edge; the game menu is a form in the middle of the screen"""
+    return form is None or not (form[6] or form[7]) or (form[6] <= 0.001 and form[7] >= 0.999)
+
+
+def is_fullscreen_back(r, forms):
+    """forms: the forms by their number. The first kind of ground goes from edge to edge of its form."""
     anchors = tuple(r[17:21])
     if anchors == (0, 3, 0, 3):
-        return True
+        return covers_the_screen(forms.get(r[11]))
     return anchors == (4, 4, 4, 4) and r[2] <= 0.001 and r[3] >= 0.999 and r[4] <= 0.001 and r[5] >= 0.999
 
 
 def load_atlas(name, cols, rows, max_x, max_y):
     from PIL import Image
-    tiles = [[sst_to_image(f'{need("EEP_UNPACKED")}/{name}_{rr}_{cc}.sst')[1] for cc in range(1, cols + 1)]
+    stem = name.replace('\\', '/').rpartition('textures/')[2]
+    tiles = [[picture(f'{stem}_{rr}_{cc}') for cc in range(1, cols + 1)]
              for rr in range(1, rows + 1)]
     tw, th = tiles[0][0].size
     img = Image.new('RGB', (cols * tw, rows * th))
@@ -71,38 +79,47 @@ def load_atlas(name, cols, rows, max_x, max_y):
 
 
 def in_game(key):
-    return 'demo outro' not in key and os.path.exists(f"{need('EEP_UNPACKED')}/{key.replace(chr(92), '/')}_1_1.sst")
+    stem = key.replace(chr(92), '/').rpartition('textures/')[2]
+    return 'demo outro' not in key and os.path.exists(texture_file(f'{stem}_1_1'))
 
 
 def all_there(done, only):
-    missing = sorted(k for k in SCREENS if k not in done and (not only or k in only))
+    screens = AOC_SCREENS if conquest() else SCREENS
+    missing = sorted(k for k in screens if k not in done and (not only or k in only))
     if missing:
         raise SystemExit('missing menu backgrounds (is EEP_UNPACKED complete?): ' + ', '.join(missing))
 
 
-def build_backgrounds(back, out, only=None, preview_dir=None):
+def wide_picture(atlas, r, out, preview_dir):
+    """the background's picture for this screen, written as tiles: its name, columns, rows, width and height"""
     from widescreen import widescreen
+    src = plain(atlas.lower().replace('\\', '/'))
+    name = BG_PREFIX + os.path.basename(src).replace(' ', '_')
+    img = load_atlas(src, r[21], r[22], r[15], r[14])
+    wide = widescreen(img)
+    if preview_dir:
+        wide.resize((1280, 720)).save(f'{preview_dir}/{name}.png')
+    cols, rows = write_tiles(wide, f'{out}/Data/Textures', name)
+    print(f'  background {atlas} {img.size} -> {name} {cols}x{rows} tiles')
+    end = '.sst' if atlas.lower().endswith('.sst') else ''
+    return 'textures\\' + name + end, cols, rows, wide.width, wide.height
+
+
+def build_backgrounds(back, forms, out, only=None, preview_dir=None):
+    by_number = {f[3]: f for f in forms.records()}
     done, skipped = {}, {}
     for r in back.records():
         atlas = DB.s(r[1])
-        if not atlas or not is_fullscreen_back(r) or r[21] <= 0 or r[22] <= 0 or r[15] <= 0:
+        if not atlas or min(r[21], r[22], r[15]) <= 0 or not is_fullscreen_back(r, by_number):
             continue                     # tiled border styles (EEGenericBack etc.) stay as they are
-        key = atlas.lower()
+        key = plain(atlas.lower())
         if only and key not in only:
             continue
         if not in_game(key):
             skipped[key] = atlas         # demo-only screens are never shown in the full game
             continue
         if key not in done:
-            src = key.replace('\\', '/')
-            name = BG_PREFIX + os.path.basename(src).replace(' ', '_')
-            img = load_atlas(src, r[21], r[22], r[15], r[14])
-            wide = widescreen(img)
-            if preview_dir:
-                wide.resize((1280, 720)).save(f'{preview_dir}/{name}.png')
-            cols, rows = write_tiles(wide, f'{out}/Data/Textures', name)
-            done[key] = ('textures\\' + name, cols, rows, wide.width, wide.height)
-            print(f'  background {atlas} {img.size} -> {name} {cols}x{rows} tiles')
+            done[key] = wide_picture(atlas, r, out, preview_dir)
         newname, cols, rows, aw, ah = done[key]
         r[1] = DB.mk(newname)
         r[12], r[13], r[14], r[15] = 0, 0, ah, aw      # the art's own size (2560x1440 for every 16:9 screen)
@@ -123,6 +140,7 @@ def video_lists(ctrls):
 
 def squeeze_ui(back, ctrls, forms):
     n = 0
+    by_number = {f[3]: f for f in forms.records()}
     for r in ctrls.records():
         if r[20] <= 0 or r[20] == INGAME_FORM:      # the interface of a match: layout_hud
             continue
@@ -136,7 +154,7 @@ def squeeze_ui(back, ctrls, forms):
         if r[6] or r[7]:
             r[6], r[7] = sq(r[6]), sq(r[7])
     for r in back.records():
-        if DB.s(r[1]) and not is_fullscreen_back(r) and tuple(r[17:21]) == (4, 4, 4, 4) and not DB.s(r[0]).startswith('SRM'):
+        if DB.s(r[1]) and not is_fullscreen_back(r, by_number) and tuple(r[17:21]) == (4, 4, 4, 4) and not DB.s(r[0]).startswith('SRM'):
             r[4], r[5] = sq(r[4]), sq(r[5])
     print(f'  squeezed {n} controls to a centred 4:3 area')
 
@@ -383,15 +401,16 @@ def main():
     print(f'  screen {sw}x{sh}: menus squeezed to {SQUEEZE:.3f}, fonts x{FONT_SCALE:.3f}')
     out = a.out
     os.makedirs(f'{out}/Data/db', exist_ok=True)
-    back = DB(f'{need("EEP_UNPACKED")}/db/dbuiback.dat')
-    ctrls = DB(f'{need("EEP_UNPACKED")}/db/dbuicontrols.dat')
-    forms = DB(f'{need("EEP_UNPACKED")}/db/dbuiforms.dat')
-    fonts = DB(f'{need("EEP_UNPACKED")}/db/dbuifonts.dat')
+    back = DB(unpacked('db/dbuiback.dat'))
+    ctrls = DB(unpacked('db/dbuicontrols.dat'))
+    forms = DB(unpacked('db/dbuiforms.dat'))
+    fonts = DB(unpacked('db/dbuifonts.dat'))
     if SCREEN_W / SCREEN_H > 16 / 9 + 0.01:
         import widescreen
         widescreen.W = SCREEN_W * 1440 // SCREEN_H                    # the ultrawide backgrounds
     if not a.no_backgrounds:
-        build_backgrounds(back, out, set(a.only) if a.only else None, a.preview)
+        build_backgrounds(back, forms, out, set(a.only) if a.only else None, a.preview)
+    editor_ground(f'{out}/Data/Textures/{TEX}edstone.sst')
     n = double_coords(back, ctrls, TEX)
     print(f'  {n} places in the art doubled (src/art.py makes it)')
     squeeze_ui(back, ctrls, forms)
@@ -399,6 +418,7 @@ def main():
     size_dropdowns(ctrls)
     layout_hud(back, ctrls, a.hud)
     scale_fonts(fonts, ctrls, a.hud)
+    civ_font(fonts, ctrls, a.hud if conquest() else 0.0)
     dropdown_fonts(fonts, ctrls, forms, SCREEN_H)
     queue_font(fonts, ctrls)                            # 3.9
     if a.hd:

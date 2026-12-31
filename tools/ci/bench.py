@@ -15,7 +15,7 @@ OUT = os.path.join(ROOT, 'build', 'bench')
 OLD = os.path.join(ROOT, 'build', 'scratch', 'old', 'renderer')
 NEW = os.path.join(ROOT, 'src', 'renderer')
 CC = ['i686-w64-mingw32-gcc', '-std=gnu11', '-O2', '-w', '-static-libgcc']
-LIBS = ['-ld3d11', '-ldxguid', '-lgdi32', '-luser32', '-lwinmm', '-lws2_32']
+LIBS = ['-ld3d11', '-ldxguid', '-lgdi32', '-luser32', '-lwinmm', '-lws2_32', '-lole32']
 # the program made from tools/ci/bench: the renderer's file it includes, the macro that names that file, its shaders
 # (units needs memory at the game's addresses: see tests/c/no_shaders)
 PROGRAMS = {'units': ('matchinfo.c', 'MATCHINFO', 'tests/c/no_shaders'), 'picture': ('dd_main.c', 'DD_MAIN', 'build/gen')}

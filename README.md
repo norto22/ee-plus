@@ -1,27 +1,28 @@
 <p align="center"><img src="docs/images/hero.jpg" alt="A Bronze Age harbour with the new water and lighting" width="100%"></p>
 
-<h1 align="center">EE+ 3.12.0</h1>
+<h1 align="center">EE+ 3.13.0</h1>
 
 <p align="center"><b>A fan-made remaster of Empire Earth (2001)</b><br>
 A new DirectX 11 renderer, the original interface made sharp for widescreen and 4K, and tools for your matches.</p>
 
-EE+ is built on version 3.10.0 of [Empire Earth Re-Vision](docs/upstream/RELEASE_NOTES_4.0.md) by Muatasim Al Zadjali (MIT License). The [changelog](CHANGELOG.md) goes on to that project's version 4.0, but **the source of the versions after 3.10.0 is not in this repository**: what they added (the Random Map, Briefing and online pages, the wiki, both games in one folder) is not part of EE+.
+EE+ is built on version 3.10.0 of [Empire Earth Re-Vision](docs/upstream/RELEASE_NOTES_4.0.md) by Muatasim Al Zadjali (MIT License). The [changelog](CHANGELOG.md) goes on to that project's version 4.0, but **the source of the versions after 3.10.0 is not in this repository**: what EE+ has of the same kind (the wiki, the new pages) was written again.
 
 ## What it is
 
 EE+ keeps the original game and its rules. It changes how the game looks and feels on a modern PC.
 
-The interface is the original one: every menu, panel and button is the game's own art, twice as sharp and laid out for wide screens, and the panels of a match still change with the ages. The mouse moves the same distance on every screen, set by the game's own slider, and the camera looks down as steeply as it did in 2001.
+The interface is the original one: every menu, panel and button is the game's own art, twice as sharp and laid out for wide screens, and the panels of a match still change with the ages. The menus are laid out anew with the same stone and parchment. The mouse moves the same distance on every screen, set by the game's own slider, and the camera looks down as steeply as it did in 2001.
 
 | | |
 |---|---|
-| <img src="docs/images/renderer.jpg" width="440"> | **A new renderer.** DirectX 11 instead of DirectDraw, no wrapper needed. Sun shadows, ambient occlusion, per-pixel lighting, moving water with reflections, snow and rain that change the ground, wind in the trees, cloud shadows, fire light and anti-aliasing. The Art of Conquest gets the renderer too. |
-| <img src="docs/images/match-info.png" width="440"> | **In a match.** The match time and what the next age needs, statistics, idle citizens, an army overview, attack alerts (Home to look), selection rings, a tech tree on F11, one-click game speed, and F12 for the graphics settings. |
+| <img src="docs/images/renderer.jpg" width="440"> | **A new renderer.** DirectX 11 instead of DirectDraw, no wrapper needed. Sun shadows, ambient occlusion, per-pixel lighting, moving water with reflections, snow and rain that change the ground, wind in the trees, cloud shadows, fire light and anti-aliasing. The Art of Conquest gets it too, with the same menus, pages and match tools. |
+| <img src="docs/images/match-info.png" width="440"> | **In a match.** The match time and what the next age needs, statistics, idle citizens, an army overview, attack alerts (Home to look), selection rings, army commands (Attack Move, Guard, Follow, Hold Fire), a tech tree on F11, one-click game speed, and F12 for the graphics settings. |
+| <img src="docs/images/wiki.jpg" width="440"> | **The wiki.** Every unit, building, technology, hero and bonus from the game's own data: price, values, and what it is strong and weak against. From the main menu, or F1 in a match for what is selected. |
 | <img src="docs/images/match-report.jpg" width="440"> | **The match report.** Every player's score, age and result when a match ends, with graphs of score, ages, military and economy over the whole match. |
 | <img src="docs/images/online.jpg" width="440"> | **Online play.** EE+ installs on [NeoEE](https://www.neoee.net/)'s copy of the game as well. When you host, it asks your router to open the game's ports. Players with any screen or HUD size can play together. |
 | <img src="docs/images/launcher.png" width="440"> | **The launcher.** Screen and HUD size, quality presets and a frame-rate limit before you play, and a problem report when something goes wrong. |
 
-Menus, HUD and text are made for 1920×1080, 2560×1440, 3440×1440 and 3840×2160. **Game modes** for single-player random maps: Standard, Fast Start, Nomad and Regicide, with smarter computer players. The German campaign's **Engineer** is optional.
+Menus, HUD and text are made for 1920×1080, 2560×1440, 3440×1440 and 3840×2160. **Game modes** for single-player random maps: Standard, Fast Start, Nomad and Regicide, with smarter computer players that fight each other as well as you. The German campaign's **Engineer** is chosen for each single-player match, and larger limits (2000 units, 10 citizens on one resource) can be turned on.
 
 ## Install
 

@@ -134,19 +134,22 @@ $dgOld = Join-Path $backup 'dgvoodoo_installed.txt'
 if (Test-Path -LiteralPath $dgOld) { foreach ($n in 'DDraw.dll', 'D3DImm.dll', 'dgVoodoo.conf') { [void]$manifest.Add($n) } }
 Write-Lines $manifestPath ($manifest | Sort-Object)
 Remove-One $dgOld
+# 3.13.0: the Engineer is chosen for each match. The rules file its switch put in the game's data goes, and another mod's
+# that was there before comes back
+$rulesRel = 'Data\db\dbtechtree.dat'
+$act = Join-Path $GameDir $rulesRel
+if (Test-Path -LiteralPath $act) {
+    $mine = @((Join-Path $GameDir '@EEP_DIR@\rules\dbtechtree.dat')) + @($todo | Where-Object { $_.rel -ieq '@EEP_DIR@\rules\dbtechtree.dat' } | ForEach-Object { $_.from }) |
+        Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Sha $_ }
+    if ((Get-Sha $act) -in $mine) {
+        $bk = Join-Path $backup "files\$rulesRel"
+        if ((Test-Path -LiteralPath $bk) -and (Test-Original $GameDir $rulesRel $bk)) { Copy-One $bk $act } else { Remove-One $act }
+    }
+}
 $script:iniKept = -1
 $copied = 0
 foreach ($f in $todo) {
     $rel = $f.rel; $dst = $f.to; $there = Test-Path -LiteralPath $dst
-    if ($rel -ieq 'Data\db\dbtechtree.dat') {
-        if ($wasDone -and $manifest.Contains($rel) -and -not $there) { continue }                 # Engineer switched off in the launcher: keep it off
-        if ($neo -and -not ($manifest.Contains($rel) -and $there)) {                              # NeoEE: the Engineer starts off (online players' rules)
-            # another mod's rules file is kept for the uninstaller: the launcher copies the Engineer's over it
-            $mine = @($f.from, (Join-Path $GameDir '@EEP_DIR@\rules\dbtechtree.dat')) | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Sha $_ }
-            if ($there -and (Get-Sha $dst) -notin $mine) { [void](Save-Original $GameDir $rel $dst (Join-Path $backup "files\$rel")) }
-            continue
-        }
-    }
     if ($neo -and $rel -ieq 'WONLobby.cfg') { continue }                                          # NeoEE: its own lobby servers (titan.neoee.net) stay
     if ($rel -ieq '@EEP_INI@' -and $there -and $manifest.Contains($rel)) {
         $merged = Merge-Ini $f.from $dst                                                          # our own settings file from before: keep its values
@@ -160,10 +163,11 @@ foreach ($f in $todo) {
     if ($copied % 400 -eq 0) { Say "  copied $copied files..." }
 }
 # 3.12.0: the pictures, fonts and lobby skin of the navy look that this version no longer has: the game's own come back
+# (3.13.0: also the five eegeneric pictures, the old blue frames and buttons, and the nine eep_ pictures of the old match screen)
 $now = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
 foreach ($f in $todo) { [void]$now.Add($f.rel) }
 foreach ($rel in @($manifest)) {
-    if ($now.Contains($rel) -or $rel -notmatch '^(@EEP_DIR@\\(fonts|civ)\\.+|Data\\(WONLobby Resources\\(_LobbySkin\.cfg|Images\\[^\\]+)|Textures\\(uicontrols|ingamebackground_\w+|@EEP_TEX_STEM@\w*)\.sst))$') { continue }
+    if ($now.Contains($rel) -or $rel -notmatch '^(@EEP_DIR@\\(fonts|civ)\\.+|Data\\(db\\dbtechtree\.dat|WONLobby Resources\\(_LobbySkin\.cfg|Images\\[^\\]+)|Textures\\(uicontrols|ingamebackground_\w+|eegeneric(back|button)2?(_gold)?|eep_(topbar|hud|ring|civbuttons_0[12]|scenario_(map|history|movie|cancel))|@EEP_TEX_STEM@\w*)\.sst))$') { continue }
     $bk = Join-Path $backup "files\$rel"
     $dst = Join-Path $GameDir $rel
     if (Test-Path -LiteralPath $bk) { Copy-One $bk $dst; continue }

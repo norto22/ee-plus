@@ -27,8 +27,8 @@ CASES = (
     ('a misspelled folder in an install script', 'src/installer/eeplus_install.ps1', "$here 'files-hd'", "$here 'file-hd'", 'names-check', r'eeplus_install\.ps1 looks for "file-hd"'),
     ('a mistake in a shader', 'src/renderer/shaders/ffp.hlsl', 'float4 ps_minimap(QO i) : SV_Target {', 'float4 ps_minimap(QO i) : SV_Target { return not_there;', 'all',
      r'ffp\.hlsl.*not_there'),
-    ('a router reply that names another address', 'src/renderer/net.c', 'else if (!OWN(b.host))', 'else if (0)', 'test-c', r'FAIL  URLBase with another address is refused'),
-    ('an update that is not signed by EE+', 'src/launcher/update.inc', '|| !signature_ok(key, mh, sb)', '', 'test-c', r"FAIL  another key's signature: refused"),
+    ('a router reply that names another address', 'src/renderer/net.c', 'else if (!OWN(b.host))', 'else if (0)', 'test-c ONLY=net', r'FAIL  URLBase with another address is refused'),
+    ('an update that is not signed by EE+', 'src/launcher/update.inc', '|| !signature_ok(key, mh, sb)', '', 'test-c ONLY=launcher', r"FAIL  another key's signature: refused"),
     ('an archive name that leaves the folder', 'src/ssa.py', "p.strip(' .') == ''", "p == ''", 'test-python', r'FAILED tests/python/test_ssa\.py::test_a_name_that_leaves_the_folder'),
     ('an uninstaller that leaves the exe patched', 'src/installer/eeplus_uninstall.ps1', 'if ($Undo) { $from = $p[2]; $to = $p[1] }', 'if ($Undo) { $from = $p[1] }', 'install-test ONLY=round_trip',
      r'round_trip.*Empire Earth\.exe is changed'),
@@ -41,7 +41,9 @@ def not_needed(folder, names):
     if folder == ROOT:
         return [n for n in names if n in ('.git', '.claude', 'out')]
     if folder == BUILD:
-        return [n for n in names if n in ('scratch', 'smoke', 'data', 'package-test', 'try', 'pkg', 'release', 'bench') or 'Setup' in n]
+        return [n for n in names if n in ('scratch', 'smoke', 'data', 'package-test', 'try', 'pkg', 'release', 'bench', 'match') or 'Setup' in n]
+    if folder == os.path.join(BUILD, 'tests'):
+        return [n for n in names if n.endswith('.bmp')]     # the pages' pictures, up to 20 MB each
     return []
 
 
@@ -55,7 +57,9 @@ def broken(case):
         return f'{what}: "{text.strip()}" is no longer in {path}: change the case in prove_checks.py'
     with open(os.path.join(copy, path), 'w', encoding='utf-8', newline='') as f:
         f.write(source.replace(text, replacement, 1))
-    p = subprocess.run(['make', *target.split()], cwd=copy, env={**os.environ, 'WINEPREFIX': copy + ' wine'}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    p = subprocess.run(['make', *target.split()], cwd=copy, env={**os.environ, 'MAKEFLAGS': '', 'WINEPREFIX': copy + ' wine'}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for used in (copy, copy + ' wine'):                    # the build server has them in memory
+        shutil.rmtree(used, ignore_errors=True)
     line = next((x for x in p.stdout.splitlines() if re.search(says, x)), None)
     if p.returncode == 0 or not line:
         return f'{what}: make {target} ended with {p.returncode} and did not name it:\n{p.stdout[-1500:]}'
@@ -64,7 +68,7 @@ def broken(case):
 
 
 def main():
-    shutil.rmtree(SCRATCH, ignore_errors=True)
+    shutil.rmtree(os.path.dirname(SCRATCH), ignore_errors=True)     # with what the other checks left: the build server has it in memory
     if os.path.exists(os.path.join(ROOT, '.git')):         # the copies have no git: they read this list of the tree's files
         subprocess.run([sys.executable, 'tools/ci/checks.py', 'list'], cwd=ROOT, check=True)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:

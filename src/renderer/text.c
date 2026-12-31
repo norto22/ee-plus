@@ -12,6 +12,7 @@
  * almost nothing. Layout is unchanged: positions and widths still come from the game's own fonts.
  */
 #include "d3d11_backend.h"
+#include "army_cmd.h"
 #include <stddef.h>
 
 typedef BOOL (WINAPI *exto_a_fn)(HDC, int, int, UINT, const RECT *, LPCSTR, UINT, const INT *);
@@ -284,7 +285,6 @@ static int on_tfill(const RECT *c)
     return 0;
 }
 
-static int title_seen;                  /* 3.9.6: the age name was drawn in this DC session */
 static int modes_seen;                  /* 3.9.8: the game setup screen's "Game Unit Limit" was drawn */
 
 /* 3.10.1: the chat. The game draws a player's name at the left edge of the chat window, then the message on the same
@@ -364,12 +364,13 @@ static BOOL draw_text(HDC dc, int x, int y, UINT opts, const RECT *rc, const voi
     else if (ta & TA_RIGHT) cx = x - adv;
     if ((ta & TA_BASELINE) == TA_BASELINE) cy = y - tm.tmAscent;
     else if (ta & TA_BOTTOM) cy = y - tm.tmHeight;
-    if (title) { mi_note_title(cx, cy, adv, tm.tmHeight); title_seen = 1; }
+    if (title) { mi_note_title(cx, cy, adv, tm.tmHeight); hud_note_title(); }
     if (n >= 4 && n < 24 && y > G.rt_h / 12) { /* 3.9.8: the game setup screen's labels (gamemodes.c, the Mode list) */
         char a[32];
         if (wide) { int k = WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)str, (int)n, a, 31, NULL, NULL); a[k > 0 ? k : 0] = 0; }
         else { memcpy(a, str, n); a[n] = 0; }
         if (modes_note_text(a, cx, cy, adv, tm.tmHeight)) modes_seen = 1;
+        army_note_text(a);        /* 3.13.0: the chat line is open (Esc) */
     }
     RECT clip = { 0, 0, G.rt_w, G.rt_h }, cb;
     int cbt = GetClipBox(dc, &cb);
@@ -457,7 +458,6 @@ void text_session_begin(HDC dc)
     nverts = 0;
     ntfill = 0;
     session_dark = 0;
-    title_seen = 0;
     modes_seen = 0;
     active = cfg.text_mode != 0 && atlas_init();
 }
@@ -465,15 +465,9 @@ void text_session_begin(HDC dc)
 void text_session_end(void)
 {
     active = 0;
-    if (title_seen || modes_seen) {    /* 3.9.6: the top bar's match time and next-age tooltip, over this text;
-                                          3.9.8: the Mode list on the game setup screen */
-        text_flush();
-        if (title_seen) mi_topbar_draw();
-        if (modes_seen) modes_draw();
-        title_seen = modes_seen = 0;
-        return;
-    }
     text_flush();
+    if (modes_seen) modes_draw();      /* 3.9.8: the Mode list on the game setup screen, over this text */
+    modes_seen = 0;
 }
 static void text_flush(void)
 {

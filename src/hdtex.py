@@ -11,7 +11,7 @@ import os
 import re
 import struct
 import sys
-from PIL import ImageFilter
+from PIL import Image, ImageFilter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eedb import DB  # noqa: E402
@@ -38,9 +38,19 @@ TERRAIN_BASES = ['asphalt_1', 'bcrackedmud_1', 'basegrass_1', 'bricks_1', 'cliff
                  'tcrackedmud_1', 'techplates_1', 'underwater_1', 'water_ocean', 'gwildgrass_1', 'dwildgrass_1',
                  'grasspatch_1', 'overgrowngrass_1', 'desert', 'marsh', 'rock', 'brick', 'side_']
 
+# The Art of Conquest's own families (Mars and space ground, fields, its new units), many of them .tga
+CONQUEST_RE = re.compile(r'^(spc_|barrel|crate|sandbag|farm_|male_medic|gallic_warrior|hu_kwan_do|dauntless|obelisk_button)')
+CONQUEST_GROUND = ('mars_', 'space_', 'spacecliff_', 'cliffedge_', 'water_oceanb')
+
+
+def conquest():
+    """is EEP_UNPACKED The Art of Conquest's own data?"""
+    return os.path.exists(need('EEP_UNPACKED') + '/textures/bkg_title_1_1.tga')
+
+
 def is_terrain(name):
     n = name.lower()
-    return any(n.startswith(b) for b in TERRAIN_BASES)
+    return any(n.startswith(b) for b in TERRAIN_BASES + (list(CONQUEST_GROUND) if conquest() else []))
 
 
 def twice(img, kind='fsrcnn', wrap=False):
@@ -63,33 +73,37 @@ def coord_referenced():
             for k in (1, 2, 3, 4, 5):
                 s = DB.s(r[k]).lower()
                 if s.startswith('textures'):
-                    refs.add(s.split('\\')[-1])
+                    refs.add(s.split('\\')[-1].removesuffix('.sst'))
     b = DB(f'{db}/dbuiback.dat')
     for r in b.records():
         s = DB.s(r[1]).lower()
         if s.startswith('textures'):
-            refs.add(s.split('\\')[-1])
+            refs.add(s.split('\\')[-1].removesuffix('.sst'))
     return refs
 
 
 def is_simple(path):
     """one uncompressed picture of at most 128 x 128: mip-mapped, multi-tile, DDS or JPEG textures stay as they are"""
     with open(path, 'rb') as f:
-        hdr = f.read(15)
+        hdr = f.read(18)
+    if path.endswith('.tga'):                              # uncompressed true colour
+        return hdr[2] == 2 and max(struct.unpack('<HH', hdr[12:16])) <= 128
     return (hdr[0], hdr[14], hdr[1], hdr[2]) == (0, 0, 1, 1) and max(struct.unpack('<II', hdr[6:14])) <= 128
 
 
 def plan():
     tex = need('EEP_UNPACKED') + '/textures'
     refs = coord_referenced()
+    aoc = conquest()
+    kinds = '.tga' if aoc else '.sst'                       # none of its few .sst is a single small picture
     icons, world = [], []
     for f in sorted(os.listdir(tex)):
         name = f[:-4].lower()
-        if not f.endswith('.sst') or SKIP_RE.match(name) or name in refs or not is_simple(os.path.join(tex, f)):
+        if not f.endswith(kinds) or SKIP_RE.match(name) or name in refs or not is_simple(os.path.join(tex, f)):
             continue
         if ICON_RE.match(name):
             icons.append(f)
-        elif WORLD_RE.match(name) or is_terrain(name):
+        elif WORLD_RE.match(name) or is_terrain(name) or (aoc and CONQUEST_RE.match(name)):
             world.append(f)
     return icons, world
 
@@ -106,8 +120,12 @@ def run(out_tex, which=('icons', 'world'), log_every=50, part=(0, 1)):
         jobs += [(f, 'fsrcnn', is_terrain(f)) for f in world]
     jobs = jobs[part[0]::part[1]]
     for i, (f, kind, wrap) in enumerate(jobs):
-        img = sst_to_image(os.path.join(tex, f))[1]
-        write_sst(os.path.join(out_tex, f), twice(img, kind, wrap))
+        path, out = os.path.join(tex, f), os.path.join(out_tex, f)
+        img = Image.open(path) if f.endswith('.tga') else sst_to_image(path)[1]
+        if f.endswith('.tga'):
+            twice(img, kind, wrap).save(out)
+        else:
+            write_sst(out, twice(img, kind, wrap))
         if i % log_every == 0:
             print(f'  [{i + 1}/{len(jobs)}] {f} {img.size} -> 2x ({kind}{", seamless" if wrap else ""})', flush=True)
     return icons, world

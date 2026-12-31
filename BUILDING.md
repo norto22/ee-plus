@@ -27,7 +27,10 @@ Both run in that image on a build server: any machine with Docker that you reach
 | `make install-test` | the install scripts on made-up game folders: install, break off at different moments, repeat, uninstall; every file must be as before. PowerShell 7 with stand-ins for what only Windows has. `ONLY=<test>` runs one of them |
 | `make paths-check`, `make docs-check` | no path of one machine in a script; the files these pages name exist |
 | `make game-smoke` | starts the game in Wine from the launcher, with 3.10.0's programs and with these, and compares: once drawn in software and once by the server's NVIDIA card, if it has one. It also reads in the log that EE+ can tell single player from a network game, with the game modes on and off. Needs an installed `Empire Earth` folder in `/mnt/user/appdata/eeplus-build/game/` on the build server (or in `EEP_GAME`); it is only read |
+| `make match-smoke`, `make trial-onegame` | a real match, and one game from both, with pictures (below) |
 | `make bench` | times the walk over the unit list, the picture under the cursor, the minimap and a thousand draw calls, in 3.10.0 and now, and fails if one of the first three is not faster, or draw calls are clearly slower |
+
+Two checks play the real game on the build server, on one of its graphics cards, and take pictures to look at (`build/match/`). `tools/ci/pierre.sh match-smoke` starts Steam's Empire Earth from the launcher, goes to Single Player, Random Map, Start, and waits until the match's time runs; it takes about five minutes. `EEP_MATCH_SIZE` (3440x1440), `EEP_MATCH_HUD` (100, 115 or 130), `EEP_MATCH_SET` (`Section.Key=value` lines for the settings file, separated by spaces) and `EEP_MATCH_TAG` (the folder's name, for runs side by side) change it. It installs with the project's package and install script when the server has finished interface data (`data-work/out/data` or `match-data/out/data`), else it copies in the programs alone. EE+'s own menu pages are off on the way there. `tools/ci/match_smoke.py` is also a small library for other scripts: `Match` starts a match, presses keys, clicks, drags, takes pictures, traces frames, reads the log and changes settings. `tools/ci/pierre.sh trial-onegame` puts copies of both games in one folder and starts the first mission of Empire Earth's Greek campaign with Steam's The Art of Conquest (issue #104), with a picture before and after a unit is given an order; it takes about 20 minutes.
 
 ## What is where
 
@@ -61,6 +64,8 @@ export EEP_GAME="/path/to/Empire Earth"          # the folder with Empire Earth.
 export EEP_DATS=/path/to/EEEditorData/Vanilla    # from the EE-modders' DB Editor
 export EEP_SR_MODELS=/path/to/models             # EDSR_x2.pb, EDSR_x4.pb, FSRCNN_x2.pb, FSRCNN_x3.pb
 ```
+
+   For The Art of Conquest's menus, HUD and textures, also set `EEP_AOC` to the folder with `EE-AOC.exe`. Without it the package has nothing of The Art of Conquest's data.
 
 2. `make -j8 data`. It unpacks the game's `Data\data.ssa` first (`src/ssa.py`; set `EEP_UNPACKED` if you have a folder with `db/` and `textures/` already) and makes the parts side by side into `out/data`. A finished part is not made again, so it can be stopped and started.
 
