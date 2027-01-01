@@ -3,6 +3,13 @@
 EE+ comes from @EEP_FOREIGN_NAME@ (MIT licence): the credits are at the end.
 For Empire Earth Gold Edition (2001) from Steam or GOG, and NeoEE's copy for online play.
 
+NEW IN v3.13.2 - an antivirus that takes @EEP_NAME@ for something bad
+  - Setup and the launcher no longer do two things that harmful programs do too: start hidden PowerShell windows
+    one after the other, and a hidden command window. A false alarm is now much rarer, but still possible.
+  - Setup says so when an antivirus takes one of its programs away.
+  - Is the launcher gone? Leave the antivirus on, and run the newest Setup again: it brings the launcher back.
+    Your settings, saved games and the backup of the game's files stay.
+
 NEW IN v3.13.0 - new pages, a wiki, army commands, larger limits
   - The menus are laid out anew for wide screens in the game's own stone and parchment: main menu, Single
     Player, Random Map, Saved Games, Campaigns, Civilization Builder, Game Tools, Settings, and the game menu,

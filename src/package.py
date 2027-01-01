@@ -15,6 +15,7 @@ from your own copy of the game (BUILDING.md has the commands):
 Files of the game itself (its exe, its unchanged data) never go in: the installer patches the player's own."""
 import argparse
 import fnmatch
+import hashlib
 import itertools
 import os
 import shutil
@@ -94,6 +95,13 @@ def assemble(build, data, out):
     p.copy(f"{build}/{NAMES['EEP_LAUNCHER_EXE']}", f"files/{NAMES['EEP_LAUNCHER_EXE']}")
     for d in ('files', f'{mod}/repair'):                    # the launcher puts the second one back when the first is gone
         p.copy(f"{build}/{NAMES['EEP_DLL']}", f"{d}/{NAMES['EEP_DLL']}")
+    # what these programs are, so that the scripts notice when an antivirus took one (eeplus_open.ps1)
+    with open(f'{out}/programs.txt', 'w', encoding='utf-8', newline='\r\n') as f:
+        for rel in (NAMES['EEP_LAUNCHER_EXE'], NAMES['EEP_DLL'], f"{NAMES['EEP_DIR']}\\repair\\{NAMES['EEP_DLL']}"):
+            path = os.path.join(out, 'files', *rel.split('\\'))
+            if os.path.isfile(path):
+                with open(path, 'rb') as b:
+                    f.write(f'{hashlib.sha256(b.read()).hexdigest()}\t{rel}\n')
     ini = f"{out}/files/{NAMES['EEP_INI']}"
     stamp_file(f'{HERE}/renderer/eeplus_renderer.ini', ini)
     with open(ini, 'rb') as f:

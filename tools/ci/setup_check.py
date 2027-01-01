@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path[:0] = [HERE, os.path.join(ROOT, 'src')]
 import install_pc  # noqa: E402
 from product import NAMES  # noqa: E402
-from setup_real import PKG, SETUP, STEAM_GAME, UNINSTALL, failures, make_powershell, one_game, real, setup_log, state, steam_and_gog, win  # noqa: E402
+from setup_real import PKG, SETUP, STEAM_GAME, UNINSTALL, failures, make_powershell, one_game, real, setup_log, state, steam_and_gog, taken, win  # noqa: E402
 from winebox import Box  # noqa: E402
 
 OUT = os.path.join(ROOT, 'build', 'smoke')
@@ -114,17 +114,23 @@ def silent(work, name, games, args, want):
 
 
 def setup_source():
-    """what Wine does not show: Windows looks for a bare program name next to Setup first, and Wine has no
-    administrator rights to hand on to the launcher"""
+    """what Wine does not show: Windows looks for a bare program name next to Setup first, and whatever Setup starts
+    itself has its administrator rights. 3.13.2: nor does the launcher do again what Defender took it away for"""
     with open(os.path.join(ROOT, 'src', 'setup', 'setup.nsi'), encoding='utf-8') as f:
         code = [line for line in f if not line.lstrip().startswith(';')]
     bad = [f'setup.nsi starts PowerShell without its full path: {line.strip()[:90]}' for line in code
            if re.search(r'powershell\.exe', re.sub(r'"\$SYSDIR\\WindowsPowerShell\\v1\.0\\powershell\.exe"', '', line), re.I)]
-    starts = [line for line in code if 'ExecShell' in line or re.search(r'\bExec(Wait)?\b', line)]
-    bad += [f'setup.nsi starts a program with administrator rights: {line.strip()[:90]}' for line in starts if '--as-user' not in line]
-    if not starts or not any('powershell.exe' in line for line in code):
+    bad += [f'setup.nsi starts a program with administrator rights: {line.strip()[:90]}' for line in code if re.search(r'\bExec(Wait|Shell\w*)?\b', line)]
+    if not any('powershell.exe' in line for line in code) or not any('open.ps1' in line for line in code):
         bad.append('setup.nsi: nothing was checked, the patterns in setup_check.py no longer match')
-    print(f'{"FAIL" if bad else "ok  "} Setup starts PowerShell by its full path, and the launcher as the player')
+    with open(os.path.join(ROOT, 'build', NAMES['EEP_LAUNCHER_EXE']), 'rb') as f:
+        launcher = f.read()
+    for what in ('CreateProcessWithTokenW', 'CreateProcessAsUserW', 'DuplicateTokenEx', 'cmd.exe', 'icacls', 'powershell'):
+        if what.encode() in launcher or what.encode('utf-16-le') in launcher:
+            bad.append(f'the launcher has "{what}" in it: it does not take another program\'s rights or start a command window')
+    if b'GetNamedSecurityInfoW' not in launcher:
+        bad.append('the launcher does not give the rights to save its settings')
+    print(f'{"FAIL" if bad else "ok  "} Setup starts PowerShell by its full path and no other program; the launcher borrows no rights')
     return bad
 
 
@@ -237,10 +243,16 @@ def main():
              ('a clean Steam copy', {'steam': 'clean'}, ['/S', '/CHECK'], 0),
              ('a clean copy in a second Steam library', {'library': 'clean'}, ['/S', '/CHECK'], 0),
              ('no game at all', {}, ['/S'], 3)]
-    bad = setup_source() + broken_lists(work)               # it measures time: before the others start
+    only = sys.argv[1:]                                     # names of tests for real, to try one alone
+    tests = {t.__name__: t for t in (steam_and_gog, failures, one_game, taken)}
+    if set(only) - set(tests):
+        sys.exit(f'setup-check: no test "{" ".join(set(only) - set(tests))}", there are: {" ".join(tests)}')
+    alone = [t for name, t in tests.items() if not only or name in only]
+    bad = [] if only else setup_source() + broken_lists(work)           # it measures time: before the others start
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        jobs = [pool.submit(pages, work), pool.submit(refusal, work), pool.submit(scripts, work),
-                pool.submit(real, work, steam_and_gog), pool.submit(real, work, failures), pool.submit(real, work, one_game)] + [pool.submit(silent, work, *c) for c in cases]
+        jobs = [pool.submit(real, work, t) for t in alone]
+        if not only:
+            jobs += [pool.submit(f, work) for f in (pages, refusal, scripts)] + [pool.submit(silent, work, *c) for c in cases]
         bad += [line for j in jobs for line in j.result()]
     if bad:
         print('\n'.join(bad))

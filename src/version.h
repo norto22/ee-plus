@@ -3,7 +3,7 @@
 #ifndef EEP_VERSION_H
 #define EEP_VERSION_H
 
-#define EEP_VERSION          "3.13.1"
-#define EEP_VERSION_NUMBERS  3,13,1,0       /* the same, for the .exe file's properties */
+#define EEP_VERSION          "3.13.2"
+#define EEP_VERSION_NUMBERS  3,13,2,0       /* the same, for the .exe file's properties */
 
 #endif

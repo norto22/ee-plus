@@ -184,7 +184,7 @@ def one_half_way(pc):
     ee, aoc = one_sources(pc)
     one = os.path.join(pc.work, 'One')
     shortcuts = pc.shortcuts()
-    one_game(pc, (ee, aoc), one, '-Prepare')
+    one_game(pc, (ee, aoc), one, '-Tools', os.path.join(pc.work, 'no such folder'), want=1)     # stopped before the first file: it is its own now
     os.makedirs(f'{one}/Data/data.ssa/in the way')
     one_game(pc, (ee, aoc), one, want=1)
     pc.check(not os.path.exists(f'{one}/EE-AOC.exe') and not os.path.exists(f'{one}/{NAMES["EEP_LAUNCHER_EXE"]}'), 'half-way: there is a program to start')

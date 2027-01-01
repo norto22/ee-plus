@@ -1,6 +1,8 @@
 """make release (tools/release/stage.sh) and tools/ci/release.sh, in a made-up repository and with a made-up gh:
 which pull requests may become a release, and that none goes out without the Setup made from its source"""
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,7 +33,9 @@ elif a[0] == 'release':
         os.makedirs(files, exist_ok=True)
         for x in a[3:5]:
             shutil.copy(x, files)
-    else:
+    elif '--notes' in a or '--notes-file' in a:
+        if os.path.exists(os.path.join(state, 'swap')):
+            shutil.copy(os.path.join(state, 'swap'), os.path.join(files, sorted(os.listdir(files))[0]))
         with open(body, 'w') as f:
             f.write(a[a.index('--notes') + 1] if '--notes' in a else sys.stdin.read())
 '''
@@ -74,9 +78,11 @@ class Repo:
     def stage(self):
         return self.run('bash', 'tools/release/stage.sh', str(self.setup))
 
-    def release(self, step, title=VERSION, body='- Something new'):
+    def release(self, step, title=VERSION, body='- Something new', clean=None):
+        """clean: the checksum from Defender's look, by default that of the Setup that was staged"""
         (self.state / 'log').unlink(missing_ok=True)
-        code, said = self.run('bash', 'tools/ci/release.sh', step, PR_TITLE=title, PR_BODY=body, MERGED_AS='abc123')
+        clean = hashlib.sha256(self.setup.read_bytes()).hexdigest() if clean is None else clean
+        code, said = self.run('bash', 'tools/ci/release.sh', step, PR_TITLE=title, PR_BODY=body, MERGED_AS='abc123', CLEAN=clean)
         return code, said, (self.state / 'log').read_text() if (self.state / 'log').exists() else ''
 
 
@@ -104,6 +110,34 @@ def test_merging_publishes_the_draft_with_the_title_and_the_description_as_they_
     assert log == f'edit {VERSION} --draft=false --latest --target abc123 --title {VERSION} --notes-file -\n'
     assert (staged.state / 'body').read_text() == body + '\n'
     assert sorted(os.listdir(staged.state / 'files')) == [ASSET, ASSET + '.sig']
+
+
+def test_no_release_of_a_setup_defender_has_not_looked_at(staged):
+    for clean in '', 'of another one', hashlib.sha256(b'').hexdigest():
+        code, said, log = staged.release('publish', clean=clean)
+        assert code == 1 and 'Defender has not looked at this Setup' in said and log == ''
+    looked_at = hashlib.sha256(staged.setup.read_bytes()).hexdigest()
+    staged.setup.write_bytes(staged.setup.read_bytes() + b'made again under the same version')
+    assert staged.stage()[0] == 0
+    code, said, log = staged.release('publish', clean=looked_at)
+    assert code == 1 and 'Defender has not looked at this Setup' in said and log == ''
+    assert staged.release('publish')[0] == 0
+
+
+def test_a_setup_replaced_while_it_is_published_is_taken_back(staged):
+    (staged.state / 'swap').write_bytes(b'MZ another one')
+    code, said, log = staged.release('publish')
+    assert code == 1 and 'was replaced while it was published' in said
+    assert log.splitlines()[-1] == f'edit {VERSION} --draft'
+
+
+def test_the_workflow_publishes_only_after_defenders_look():
+    with open(os.path.join(ROOT, '.github/workflows/release.yml'), encoding='utf-8') as f:
+        jobs = dict(re.findall(r'(?ms)^  (\w+):\n(.*?)(?=^  \w+:\n|\Z)', f.read().split('\njobs:\n')[1]))
+    assert set(jobs) == {'check', 'defender', 'publish'}
+    assert 'needs: defender' in jobs['publish'] and 'CLEAN: ${{ needs.defender.outputs.clean }}' in jobs['publish']
+    assert 'needs: check' in jobs['defender'] and 'windows_trial.ps1' in jobs['defender']
+    assert not re.search(r'always\(\)|failure\(\)|cancelled\(\)|continue-on-error', ''.join(jobs.values()))
 
 
 @pytest.mark.parametrize('step', ['check', 'publish'])

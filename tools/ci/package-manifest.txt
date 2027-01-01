@@ -11,12 +11,15 @@ built      Safe Renderer (fixes crash on map start).bat
 built      Uninstall EE Plus.bat
 built      Use EE Plus Renderer.bat
 built      dgVoodoo.eeplus.conf
+built      eeplus_all.ps1
 built      eeplus_aoc.ps1
 built      eeplus_hudsize.ps1
 built      eeplus_install.ps1
 built      eeplus_onegame.ps1
+built      eeplus_open.ps1
 built      eeplus_safe_renderer.ps1
 built      eeplus_uninstall.ps1
+built      programs.txt
 built      files/EE Plus Launcher.exe
 built      files/EEPlusDisplay.dll
 built      files/eeplus_renderer.ini

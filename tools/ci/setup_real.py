@@ -69,9 +69,18 @@ RUN = r'''#!/bin/bash
 # run.sh <file>: its lines are powershell.exe's own path, the switches, -File, the script and its arguments
 mapfile -t a < "$1"
 while [ ${#a[@]} -gt 0 ] && [ "${a[0]}" != -File ]; do a=("${a[@]:1}"); done
+# an antivirus: $STANDIN_TAKE goes before or after the script whose name ends like this
+name=$(basename "${a[1]}" .ps1)
+[ "$STANDIN_WHEN" != "before ${name#*_}" ] || rm -f "$(dirname "${a[1]}")/$STANDIN_TAKE"
+# the list of folders has paths too
+if [[ ${a[1]} == *_all.ps1 ]] && iconv -f UTF-16 -t UTF-8 "${a[3]}" > "$1.jobs" 2>/dev/null; then
+    sed -i "s#C:#$WINEPREFIX/drive_c#g; s#Z:##g; s#\\\\#/#g" "$1.jobs" && cat "$1.jobs" > "${a[3]}"
+fi
 env -u LD_PRELOAD -u TEMP -u TMP HOME=/root LOCALAPPDATA="$STANDIN_WINDOWS/AppData" STANDIN_ADMIN=1 STANDIN_REGISTRY="$STANDIN_WINDOWS/registry.txt" STANDIN_FOLDERS="$STANDIN_WINDOWS" \
     pwsh -NoProfile -NonInteractive -File "$STANDIN" "${a[@]:1}" < /dev/null > "$1.out" 2>&1
-echo $? > "$1.new"
+code=$?
+[ "$STANDIN_WHEN" != "after ${name#*_}" ] || rm -f "$STANDIN_TAKE"
+echo $code > "$1.new"
 mv "$1.new" "$1.exit"
 '''
 
@@ -256,6 +265,71 @@ def failures(box, pc):
     pc.check(not pc.apps(), f'still in Apps: {pc.apps()}')
 
 
+def taken(box, pc):
+    """3.13.2: an antivirus takes a program away while Setup runs: it says which one and not that EE+ is installed, and
+    running it again makes everything whole"""
+    steam, aoc = (os.path.join(box.work, STEAM_GAME, x) for x in ('Empire Earth', 'Empire Earth - The Art of Conquest'))
+    install_pc.make_game(steam)
+    install_pc.make_aoc(aoc, install_pc.AOC_STEAM)
+    box.reg(UNINSTALL + r'\Steam App 254760', 'InstallLocation', win(os.path.dirname(steam)), view=64)
+    launcher, dll = NAMES['EEP_LAUNCHER_EXE'], NAMES['EEP_DLL']
+
+    def install(when, what, want, *words, setup=SETUP):
+        box.env.update(STANDIN_WHEN=when, STANDIN_TAKE=what)
+        pc.run(setup, '/S', want=want)
+        said = setup_log(box)[1]
+        pc.check(all(w in said for w in words), f'{what} taken {when}: the log says "{said}"')
+        if want:
+            pc.check('Installed (' not in said, f'{what} taken {when}: the log says it is installed')
+
+    before = {f: state(f) for f in (steam, aoc)}
+    for n, program in enumerate((launcher, dll)):                       # nothing is changed then
+        # taken while Setup unpacks it: a Setup that does not have it
+        pkg, setup = os.path.join(box.work, f'pkg{n}'), os.path.join(box.work, f'without{n}.exe')
+        shutil.copytree(PKG, pkg)
+        os.remove(os.path.join(pkg, 'files', program))
+        made = subprocess.run(['make', '-s', 'setup', f'PKG={pkg}', f'SETUP={os.path.relpath(setup, install_pc.ROOT)}'], cwd=install_pc.ROOT, check=False, capture_output=True, text=True)
+        pc.check(made.returncode == 0, f'no Setup without {program}: {made.stdout[-400:]}{made.stderr[-400:]}')
+        install('', '', 5, program, 'Nothing was changed', 'antivirus', setup=setup)
+        for f in (steam, aoc):
+            pc.check(state(f) == before[f], f'{program} was taken while unpacking, and yet: {install_pc.difference(before[f], state(f))}')
+    pc.check(not pc.apps(), f'... and there is an entry in Apps: {pc.apps()}')
+
+    # taken between Setup's look and the scripts: nothing is changed either
+    install('before all', f'files/{launcher}', 5, launcher, 'not completely installed', 'antivirus', 'Do not turn the antivirus off')
+    for f in (steam, aoc):
+        pc.check(state(f) == before[f], f'the launcher was taken before the scripts ran, and yet: {install_pc.difference(before[f], state(f))}')
+    pc.check(not pc.apps(), f'... and there is an entry in Apps: {pc.apps()}')
+
+    install('', '', 0, 'Installed (')
+    saved = {f'{steam}/Data/Saved Games/war.ees': b'saved', f'{steam}/{NAMES["EEP_BACKUP_DIR"]}/hudsize.txt': b'130\r\n'}
+    for path, data in saved.items():
+        install_pc.write(path, data)
+    ini = f'{steam}/{NAMES["EEP_INI"]}'
+    install_pc.write(ini, install_pc.read(ini).replace(b'OpenWithGame=1', b'OpenWithGame=0'))
+    pc.check(b'OpenWithGame=0' in install_pc.read(ini), 'the settings file has no OpenWithGame=1 to change')
+    kept = {k: v for k, v in state(f'{steam}/{NAMES["EEP_BACKUP_DIR"]}').items() if k.startswith(('files', 'Empire Earth.exe', 'Language'))}
+
+    install('after all', f'{steam}/{UNINSTALLER}', 5, 'Uninstall', 'not completely installed')
+    for game, when in ((steam, 'after all'), (aoc, 'after all')):     # an update: the program is gone right after it was copied
+        install(when, f'{game}/{launcher}', 5, launcher, 'not completely installed', 'antivirus')
+        pc.check(not os.path.exists(f'{game}/{launcher}'), f'{game}: there is a launcher')
+    links = [os.path.join(pc.windows, d, f'{NAMES["EEP_SHORTCUT"]}.lnk') for d in ('CommonDesktopDirectory', 'CommonPrograms')]
+    for p in [x for x in links if os.path.exists(x)] + [f'{steam}/{launcher}']:    # and as Defender left it on 1 January 2027
+        if os.path.exists(p):
+            os.remove(p)
+    install('', '', 0, 'Installed (')
+    new = install_pc.read(os.path.join(PKG, 'files', launcher))
+    for game in (steam, aoc):
+        pc.check(os.path.exists(f'{game}/{launcher}') and install_pc.read(f'{game}/{launcher}') == new, f'{game}: the launcher is not back')
+    pc.check(all(os.path.exists(x) for x in links), 'the shortcuts are not back')
+    for path, data in saved.items():
+        pc.check(install_pc.read(path).strip() == data.strip(), f'{path} was changed')
+    pc.check(b'OpenWithGame=0' in install_pc.read(ini), 'the settings were not kept')
+    now = state(f'{steam}/{NAMES["EEP_BACKUP_DIR"]}')
+    pc.check(all(now.get(k) == v for k, v in kept.items()) and 'Empire Earth.exe' in kept, 'the saved original files were changed')
+
+
 def one_game(box, pc):
     """A31: Setup makes the one game from both copies, renews it and removes it; a folder with other files is refused"""
     steam = os.path.join(box.work, STEAM_GAME, 'Empire Earth')
@@ -274,6 +348,15 @@ def one_game(box, pc):
     pc.run(SETUP, '/S', '/ONEGAME=' + win(other), want=4)
     pc.check(state(other) == before[other], f'a folder with other files: {install_pc.difference(before[other], state(other))}')
     pc.check('OneGame' not in pc.apps(), 'a refused folder has an entry in Apps')
+    apps = pc.apps()
+    game = os.path.join(box.work, 'game')                               # a game with EE+ has an uninstaller of its own
+    install_pc.make_game(game)
+    install_pc.write(os.path.join(game, UNINSTALLER), b"the game's own")
+    was = state(game)
+    pc.run(SETUP, '/S', '/ONEGAME=' + win(game), want=4)
+    pc.check(state(game) == was, f'the folder of a game: {install_pc.difference(was, state(game))}')
+    pc.check(pc.apps() == apps, f"the folder of a game was refused, and yet the entries in Apps are {pc.apps()}, before {apps}")
+    pc.run(SETUP, '/S')                                                 # and the next one does not stumble over it
 
     one = os.path.join(box.work, 'Games', 'One')
     os.makedirs(os.path.dirname(one))                                   # the stand-in PowerShell needs it to read the path
