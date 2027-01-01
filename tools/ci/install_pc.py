@@ -196,7 +196,7 @@ function global:Invoke-WebRequest {
     if (-not $env:STANDIN_ZIP) { throw 'no network' }
     [IO.File]::Copy($env:STANDIN_ZIP, $OutFile)
 }
-$script, $rest = $args
+$script = $args[0]; $rest = @($args | Select-Object -Skip 1)
 $named = @{}
 for ($i = 0; $i -lt @($rest).Count; $i++) {
     $n = @($rest)[$i].Substring(1)

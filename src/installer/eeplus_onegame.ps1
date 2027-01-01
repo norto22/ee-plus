@@ -3,15 +3,16 @@
 # while it runs. Both are copied from the player's own games; those are only read.
 #   -GameDir <new or own folder> -EmpireEarth <folder> -Conquest <folder>     makes it, or renews it
 #   -CheckOnly      only says whether it could: nothing is written
-#   -Prepare        checks, and records the folder as its own, so that Setup can put its uninstaller there first
+#   -Tools <folder> Setup's uninstaller and what it needs: put there when the folder is checked, before the first file
 #   -GameDir <folder> -Uninstall      removes what it made; saved games and other files of the player stay
 # Exit codes: 0 done, 1 stopped (run it again), 2 the folder is refused, 4 not installed there, 5 the game or the
-#             launcher is running, 6 not enough room (2, 4, 5, 6: nothing was changed)
+#             launcher is running, 6 not enough room, 8 a program of @EEP_NAME@ is missing from the package, 9 one is missing
+#             from the folder after the copying (2, 4, 5, 6, 8: nothing was changed)
 #
 # Setup runs this as administrator, so it writes only into a folder that is new, empty or its own: its own is the one
 # the record in HKLM names. Every file it writes is in a list with its SHA-256, and the record holds the list's own, so
 # that a list changed by somebody else is not believed.
-param([string]$GameDir = '', [string]$EmpireEarth = '', [string]$Conquest = '', [switch]$CheckOnly, [switch]$Prepare,
+param([string]$GameDir = '', [string]$EmpireEarth = '', [string]$Conquest = '', [switch]$CheckOnly, [string]$Tools = '',
     [switch]$Uninstall, [long]$Reserve = 100MB)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -220,6 +221,8 @@ function Install-One {
     if ($on.Count) { Stop-With 5 "Close it first: $($on -join ', ')." }
     if ((Test-Own) -and -not (Test-ListTrusted)) { Stop-With 1 "$list was changed by somebody else." }
     if ($CheckOnly) { Say "The one game can be made in $one" Green; return }
+    $lost = @(Get-Lost $here (Join-Path $here 'files'))
+    if ($lost.Count) { Say-Lost $lost; Stop-With 8 'A program of @EEP_NAME@ is missing from this package.' }
     $sources = Get-Sources
     $known = Read-List
     $todo = @(Get-Plan $sources $known)
@@ -229,7 +232,7 @@ function Install-One {
     Test-Room $todo
     [void][IO.Directory]::CreateDirectory($one)
     Set-Record 'copying'
-    if ($Prepare) { return }
+    if ($Tools) { foreach ($f in [IO.Directory]::GetFiles($Tools)) { Copy-Into $f (Get-Target "@EEP_TOOLS_DIR@\$(Split-Path $f -Leaf)") } }
     Say "Copying both games into $one (this takes a few minutes)..."
     Remove-Programs $todo
     foreach ($t in $todo) {
@@ -243,6 +246,8 @@ function Install-One {
     Remove-Stale $known $sources
     foreach ($t in $todo) { if ($t.state -ne 'theirs') { $known[$t.rel] = @($t.hash) } }
     Write-List $known
+    $lost = @(Get-Lost $here $one)
+    if ($lost.Count) { Say 'The one game is not finished: a program was taken away while it was copied.' Red; Say-Lost $lost; exit 9 }
     Set-Record 'done'
     Set-GameSettings
     Add-Copy 'OneGame' $one

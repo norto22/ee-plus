@@ -904,12 +904,7 @@ static int copy_set(const wchar_t *from_dir, const wchar_t *to_dir, const wchar_
     return n;
 }
 
-/* 3.5: a game in a protected folder (NeoEE's copy in Program Files): the normal user may not change files
-   there, so the settings could not be saved. Setup sets the permissions; when they are missing (a game
-   installed before 3.5, or moved), the launcher asks once and sets them itself with administrator rights:
-   signed-in users may change EE+'s settings file, its log, the game's Data folder, the keys in EEPlus\hotkeys and,
-   in EEPlus-backup, only what the launcher and the renderer write there (3.11: the other files there tell Setup and
-   the uninstaller what to do with administrator rights). Never the game's program files. */
+/* 3.5: may this user change the file? The rights themselves: rights.inc */
 static int can_write(const wchar_t *p)
 {
     HANDLE h = CreateFileW(p, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
@@ -917,47 +912,7 @@ static int can_write(const wchar_t *p)
     CloseHandle(h);
     return 1;
 }
-#define GRANT L"%windir%\\System32\\icacls.exe"
-static void grant_args(wchar_t *out, size_t n)
-{
-    /* the same rights as Setup gives (eeplus_install.ps1). In EEPlus-backup users may add files and change these four,
-       not the saved originals and the lists Setup and the uninstaller, which are administrator, go by */
-    static const wchar_t *const file[] = { EEP_W(EEP_INI), EEP_W(EEP_LOG), EEP_W(EEP_BACKUP_DIR) L"\\hudsize.txt",
-                                           EEP_W(EEP_BACKUP_DIR) L"\\screen.txt", EEP_W(EEP_BACKUP_DIR) L"\\session.txt",
-                                           EEP_W(EEP_BACKUP_DIR) L"\\session-reported.txt" };
-    static const wchar_t *const folder[] = { L"Data", EEP_W(EEP_DIR) L"\\hotkeys", EEP_W(EEP_BACKUP_DIR) L"\\lobby" };
-    size_t at = (size_t)wfmt(out, n, L"/c cd /d \"%s\" && (if not exist \"%s\" type nul > \"%s\"", g_dir, EEP_W(EEP_LOG), EEP_W(EEP_LOG));
-    for (size_t i = 0; i < sizeof folder / sizeof folder[0]; i++)
-        at += (size_t)wfmt(out + at, n - at, L" & (if not exist \"%s\" md \"%s\") & %s \"%s\" /grant *S-1-5-11:(OI)(CI)(M) /T /C /Q", folder[i], folder[i], GRANT, folder[i]);
-    /* (:r takes away the right to change everything in it, which the launcher gave before 3.11) */
-    at += (size_t)wfmt(out + at, n - at, L" & %s \"%s\" /grant:r *S-1-5-11:(WD) /C /Q", GRANT, EEP_W(EEP_BACKUP_DIR));
-    for (size_t i = 0; i < sizeof file / sizeof file[0]; i++)
-        at += (size_t)wfmt(out + at, n - at, L" & if exist \"%s\" %s \"%s\" /grant *S-1-5-11:(M) /C /Q", file[i], GRANT, file[i]);
-    wfmt(out + at, n - at, L")");
-}
-static int grant_write(void)
-{
-    static wchar_t args[4096];
-    wchar_t cmd[MAX_PATH];
-    grant_args(args, sizeof args / sizeof args[0]);
-    GetSystemDirectoryW(cmd, MAX_PATH - 10);
-    wcscat(cmd, L"\\cmd.exe");
-    SHELLEXECUTEINFOW se;
-    memset(&se, 0, sizeof se);
-    se.cbSize = sizeof se;
-    se.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-    se.hwnd = g_wnd;
-    se.lpVerb = L"runas";
-    se.lpFile = cmd;
-    se.lpParameters = args;
-    se.nShow = SW_HIDE;
-    if (!ShellExecuteExW(&se) || !se.hProcess) return 0;  /* declined */
-    SetCursor(LoadCursor(NULL, IDC_WAIT));
-    wait_process(se.hProcess, 180000);
-    CloseHandle(se.hProcess);
-    SetCursor(LoadCursor(NULL, IDC_ARROW));
-    return can_write(g_ini);
-}
+#include "rights.inc"                      /* 3.13.2 */
 static int ensure_writable(void)
 {
     if (can_write(g_ini)) return 1;
@@ -965,8 +920,16 @@ static int ensure_writable(void)
                     L"(such as Program Files, where NeoEE installs).\r\n\r\nAllow it? Windows asks for administrator "
                     L"permission once. After that you can change your settings like NeoEE's own - the game's program "
                     L"files stay protected.", APP, MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
-    if (grant_write()) return 1;
-    MessageBoxW(g_wnd, L"The settings still cannot be saved. Run " EEP_W(EEP_NAME) L" Setup again: it sets the permissions.", APP, MB_ICONWARNING);
+    SetCursor(LoadCursor(NULL, IDC_WAIT));
+    DWORD code = as_admin(g_wnd, L"--grant-admin", 180000);
+    SetCursor(LoadCursor(NULL, IDC_ARROW));
+    if (code != ADMIN_NO && can_write(g_ini)) {
+        const wchar_t *but = granted(code);
+        if (but) MessageBoxW(g_wnd, but, APP, MB_ICONWARNING);
+        return 1;
+    }
+    if (code == ADMIN_NO) MessageBoxW(g_wnd, L"Windows did not get permission, so nothing was changed and your settings are not saved.", APP, MB_ICONINFORMATION);
+    else MessageBoxW(g_wnd, L"The settings still cannot be saved. Run " EEP_W(EEP_NAME) L" Setup again: it sets the permissions.", APP, MB_ICONWARNING);
     return 0;
 }
 
@@ -1553,46 +1516,6 @@ static void first_start(void)
     }
 }
 
-/* our own command line without --as-user, so that the second launcher does not do it again */
-static void as_user_line(const wchar_t *self, const wchar_t *cmd, wchar_t *out, size_t n)
-{
-    const wchar_t *f = wcsstr(cmd, L"--as-user");
-    wfmt(out, n, L"\"%s\" %.*s%s", self, f ? (int)(f - cmd) : (int)wcslen(cmd), cmd, f ? f + 9 : L"");
-}
-/* --as-user: Setup, which is administrator, started us. Start again as the user of the desktop, with that user's
-   rights, settings and registry; 1 when that worked and this one can go. Without a desktop shell it stays as it is. */
-static int run_as_user(const wchar_t *cmd)
-{
-    HANDLE me = NULL, shell = NULL, tok = NULL, dup = NULL;
-    TOKEN_ELEVATION el = { 0 };
-    DWORD n = sizeof el, pid = 0;
-    int ok = 0;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &me)) return 0;
-    if (!GetTokenInformation(me, TokenElevation, &el, sizeof el, &n)) el.TokenIsElevated = 0;
-    CloseHandle(me);
-    if (!el.TokenIsElevated) return 0;
-    GetWindowThreadProcessId(GetShellWindow(), &pid);
-    if (pid) shell = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (shell && OpenProcessToken(shell, TOKEN_DUPLICATE, &tok) &&
-        DuplicateTokenEx(tok, TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
-                         NULL, SecurityImpersonation, TokenPrimary, &dup)) {
-        wchar_t self[MAX_PATH], line[1024];
-        STARTUPINFOW si;
-        PROCESS_INFORMATION pi;
-        memset(&si, 0, sizeof si);
-        si.cb = sizeof si;
-        GetModuleFileNameW(NULL, self, MAX_PATH);
-        as_user_line(self, cmd, line, 1024);
-        AllowSetForegroundWindow(ASFW_ANY);
-        ok = CreateProcessWithTokenW(dup, 0, self, line, 0, NULL, g_dir, &si, &pi) != 0;
-        if (ok) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
-    }
-    if (dup) CloseHandle(dup);
-    if (tok) CloseHandle(tok);
-    if (shell) CloseHandle(shell);
-    return ok;
-}
-
 /* ------------------------------------------------------------------ window */
 static void restore_defaults(void)
 {
@@ -1763,14 +1686,15 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, m, wp, lp);
 }
 
-/* the starts that open no window of their own (another user's rights, the watcher): the exit code, or -1 to go on */
+/* the starts that open no window of their own (the administrator's jobs, the watcher): the exit code, or -1 to go on */
 static int other_rights(const wchar_t *cmd)
 {
     if (!cmd) return -1;
     const wchar_t *watch = wcsstr(cmd, L"--watch ");
     if (watch) { watch_only((DWORD)_wtoi(watch + 8)); return 0; }       /* 3.13.0 */
     if (wcsstr(cmd, L"--repair-admin")) return repair_program_files() ? 0 : 1;          /* 3.7: run as administrator */
-    return wcsstr(cmd, L"--as-user") && run_as_user(cmd) ? 0 : -1;                      /* 3.11 */
+    if (wcsstr(cmd, L"--grant-admin")) return give_rights() ? 0 : 1;                    /* 3.13.2: and this */
+    return -1;
 }
 
 typedef BOOL (WINAPI *set_ctx_fn)(HANDLE);

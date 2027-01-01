@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -304,6 +305,76 @@ def old_package(pc, name, files):
     return pkg
 
 
+def all_folders(pc):
+    """3.13.2: one PowerShell installs into every folder; one that fails does not stop the others, and can be tried again alone"""
+    first, second = pc.folder("one's folder/Empire Earth"), pc.folder('two/Empire Earth')
+    jobs = os.path.join(pc.work, 'jobs.txt')
+    blocks = f'{first}/{DIR}/repair/{NAMES["EEP_DLL"]}/in the way'
+    os.makedirs(blocks)
+    with open(jobs, 'w', encoding='utf-16', newline='\r\n') as f:
+        f.write(f'Steam|install|GameDir={first}|HudSize=130|Screen=1920x1080|NoHD\nGOG|install|GameDir={second}|HudSize=100|SkipDgVoodoo\nno|install\n')
+
+    def run(*args):
+        p = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File', Pc.stand_in, os.path.join(pc.pkg, f'{NAMES["EEP_FILE_PREFIX"]}all.ps1'), '-Jobs', jobs, *args],
+                           env=pc.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False, timeout=300)
+        pc.check(p.returncode == 0, f'all.ps1: exit code {p.returncode}: {p.stdout[-600:]}')
+        return dict(x.split('=') for x in read(f'{jobs}.ini').decode().split() if '=' in x)
+    codes = run()
+    pc.check(codes.get('Steam') == '1' and codes.get('GOG') == '0' and codes.get('no') not in (None, '0'), f'the exit codes are {codes}')
+    pc.check(os.path.exists(f'{second}/{NAMES["EEP_LAUNCHER_EXE"]}') and read(f'{second}/{BACKUP}/hudsize.txt').strip() == b'100', 'the second folder did not get its install')
+    shutil.rmtree(os.path.dirname(blocks))
+    was = state(second)
+    again = run('-Only', 'Steam')
+    pc.check(again == {**codes, 'Steam': '0'}, f'after the second try the codes are {again}, before {codes}')
+    pc.check(read(f'{first}/{BACKUP}/hudsize.txt').strip() == b'130' and os.path.exists(f'{first}/{NAMES["EEP_LAUNCHER_EXE"]}'), 'the second try did not install')
+    pc.same(second, was, 'the other folder during the second try')
+
+    # an antivirus that blocks a copy, or takes a program from the package meanwhile, is told from other errors
+    pc.pkg = old_package(pc, 'package blocked', [])
+    prefix = NAMES['EEP_FILE_PREFIX']
+    param = b'param([string]$GameDir)\n'
+    write(f'{pc.pkg}/{prefix}blocked.ps1', param + b"throw [IO.IOException]::new('the file contains a virus', -2147024671)\n")
+    write(f'{pc.pkg}/{prefix}broken.ps1', param + b"throw 'something else'\n")
+    write(f'{pc.pkg}/{prefix}gone.ps1', param + f"Remove-Item -LiteralPath (Join-Path $PSScriptRoot 'files/{NAMES['EEP_LAUNCHER_EXE']}')\nthrow 'not there'\n".encode())
+    with open(jobs, 'w', encoding='utf-16') as f:
+        f.write(''.join(f'{x}|{x}|GameDir={second}\n' for x in ('blocked', 'broken', 'gone')))
+    codes = run()
+    pc.check(codes == {'blocked': '9', 'broken': '1', 'gone': '9'}, f'with an antivirus the exit codes are {codes}')
+
+
+def program_taken(pc):
+    """3.13.2: an antivirus takes one of EE+'s programs: from the package, then nothing is changed; from the game's folder
+    right after it was copied, then the install stops there and says so, and does not start what is left"""
+    launcher = NAMES['EEP_LAUNCHER_EXE']
+    game = pc.folder('taken/Empire Earth')
+    before = state(game)
+    pc.pkg = old_package(pc, 'package without', [])
+    for what in ('missing', 'another one'):
+        os.remove(f'{pc.pkg}/files/{launcher}')
+        if what == 'another one':
+            write(f'{pc.pkg}/files/{launcher}', b'MZ an older launcher')
+        said = pc.run('install', game, '-HudSize', '130', want=8)
+        pc.same(game, before, f'the launcher in the package is {what}')
+        pc.check(launcher in said and 'antivirus' in said, f'{what}: it does not say which program is gone and why: {said[-400:]}')
+        write(f'{pc.pkg}/files/{launcher}', read(f'{PKG}/files/{launcher}'))
+    pc.pkg = PKG
+    done = threading.Event()
+
+    def antivirus():
+        while not done.is_set():
+            if os.path.exists(f'{game}/{launcher}'):
+                os.remove(f'{game}/{launcher}')
+            time.sleep(0.0005)
+    watch = threading.Thread(target=antivirus)
+    watch.start()
+    said = pc.run('install', game, '-HudSize', '130', want=9)
+    done.set()
+    watch.join()
+    pc.check(launcher in said and 'not completely installed' in said, f'taken from the game: {said[-400:]}')
+    pc.run('install', game, '-HudSize', '130')
+    pc.check(read(f'{game}/{launcher}') == read(f'{PKG}/files/{launcher}'), 'the next install does not bring the launcher back')
+
+
 def from_3110(pc):
     """A39: an update from the real 3.11.0 file list, and one from a 3.12.0 that left the old frames behind: every file is
     either shipped now or gone, and what the player had in its place comes back"""
@@ -401,7 +472,7 @@ def two_copies(pc):
 
 
 TESTS = [(round_trip, True), (round_trip, False), (all_users, True), (broken_copy, True), (killed, True), (killed_and_repeated, True), (killed_uninstall, True), (broken_uninstall, True), (running, True), (newer_exe, True), (rules_switch, True),
-         (bad_lists, True), (bad_lists, False), (changed_original, True), (planted_text_file, True), (cut_off_backup, True), (from_3100, True), (from_3110, True), (dgvoodoo, True), (honest, True), (two_copies, True),
+         (bad_lists, True), (bad_lists, False), (changed_original, True), (planted_text_file, True), (cut_off_backup, True), (from_3100, True), (program_taken, True), (all_folders, True), (from_3110, True), (dgvoodoo, True), (honest, True), (two_copies, True),
          (art_of_conquest, True), (aoc_keys, True), (aoc_old_key, True), (one_refused, True), (one_made, True), (one_half_way, True)]
 
 
@@ -422,6 +493,9 @@ def main():
     shutil.rmtree(WORK, ignore_errors=True)
     Pc.stand_in = stand_in(os.path.join(WORK, 'stand-in'))
     names = sys.argv[1:]
+    unknown = set(names) - {t.__name__ for t, _ in TESTS}
+    if unknown:
+        sys.exit(f'install-test: no test "{" ".join(unknown)}"')
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         bad = [x for j in [pool.submit(one, t, a) for t, a in TESTS if not names or t.__name__ in names] for x in j.result()]
     if bad:

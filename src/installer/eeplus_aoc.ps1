@@ -8,7 +8,8 @@
 #   -GameDir <folder> -Uninstall            removes it and puts the game's renderer back
 #   -GameDir <folder> -CheckOnly            only looks for @EEP_FOREIGN_NAME@ there: exit code 0 (none) or 2
 # Exit codes: 0 done, 1 stopped (run it again), 2 @EEP_FOREIGN_NAME@ is there, 4 not installed there,
-#             5 the game or the launcher is running (2, 4, 5: nothing was changed)
+#             5 the game or the launcher is running, 8 a program of @EEP_NAME@ is missing from the package, 9 one is missing
+#             from the game folder after the copying (2, 4, 5, 8: nothing was changed)
 param([string]$GameDir = '', [switch]$Uninstall, [switch]$CheckOnly, [string]$Screen = '', [string]$HudSize = '', [switch]$NoHD)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -162,12 +163,12 @@ foreach ($f in '@EEP_FOREIGN_BACKUP@', '@EEP_FOREIGN_DLL@', '@EEP_FOREIGN_TOOLS@
     }
 }
 if ($CheckOnly) { Say "Ready to install into $GameDir" Green; exit 0 }
+$lost = @(Get-Lost $here (Join-Path $here 'files'))
+if ($lost.Count) { Say 'A program of @EEP_NAME@ is missing from this package. Nothing was changed.' Red; Say-Lost $lost; exit 8 }
 Stop-WhenBusy
 [void][IO.Directory]::CreateDirectory((Get-FullPath $backup))
 $pkg = $here
-$dll = Join-Path $pkg 'files\@EEP_DLL@'
-if (-not (Test-Path -LiteralPath $dll)) { $dll = Join-Path $pkg '@EEP_DLL@' }
-Copy-One $dll (Join-Path $GameDir '@EEP_DLL@')
+Copy-One (Join-Path $pkg 'files\@EEP_DLL@') (Join-Path $GameDir '@EEP_DLL@')
 $ini = Join-Path $GameDir '@EEP_INI@'
 if (-not (Test-Path -LiteralPath $ini)) {
     $src = Join-Path $pkg 'files\@EEP_INI@'
@@ -176,12 +177,10 @@ if (-not (Test-Path -LiteralPath $ini)) {
 }
 Say 'Copied the @EEP_RENDERER_NAME@ (@EEP_DLL@, @EEP_INI@)'
 # 3.9.9: the launcher: The Art of Conquest's graphics settings, and the game picker of every copy
-$la = Join-Path $pkg 'files\@EEP_LAUNCHER_EXE@'
-if (-not (Test-Path -LiteralPath $la)) { $la = Join-Path $pkg '@EEP_LAUNCHER_EXE@' }
-if (Test-Path -LiteralPath $la) {
-    Copy-One $la (Join-Path $GameDir '@EEP_LAUNCHER_EXE@')
-    Say 'Copied the @EEP_NAME@ launcher'
-}
+Copy-One (Join-Path $pkg 'files\@EEP_LAUNCHER_EXE@') (Join-Path $GameDir '@EEP_LAUNCHER_EXE@')
+Say 'Copied the @EEP_NAME@ launcher'
+$lost = @(Get-Lost $here $GameDir)
+if ($lost.Count) { Say 'The Art of Conquest is not completely installed: a program was taken away while it was copied.' Red; Say-Lost $lost; exit 9 }
 if ($env:OS -eq 'Windows_NT') {
     $name = switch (Get-Edition $GameDir) { 'NeoEE' { 'NeoAoC' } 'Steam' { 'SteamAoC' } default { 'AoC' } }
     Add-Copy $name $GameDir

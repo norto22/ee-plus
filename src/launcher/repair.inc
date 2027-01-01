@@ -170,24 +170,7 @@ static void repair_now(HWND h)
         if (g_from_game) failed |= RP_EXE;                   /* the game is running: its exe cannot change now */
         else if (repair_program_files()) fixed |= g_repair & (RP_EXE | RP_DLL);
         else {                                               /* Program Files: once more as administrator */
-            wchar_t self[MAX_PATH];
-            GetModuleFileNameW(NULL, self, MAX_PATH);
-            SHELLEXECUTEINFOW se;
-            memset(&se, 0, sizeof se);
-            se.cbSize = sizeof se;
-            se.fMask = SEE_MASK_NOCLOSEPROCESS;
-            se.hwnd = h;
-            se.lpVerb = L"runas";
-            se.lpFile = self;
-            se.lpParameters = L"--repair-admin";
-            se.lpDirectory = g_dir;
-            se.nShow = SW_HIDE;
-            DWORD code = 1;
-            if (ShellExecuteExW(&se) && se.hProcess) {
-                wait_process(se.hProcess, 60000);
-                GetExitCodeProcess(se.hProcess, &code);
-                CloseHandle(se.hProcess);
-            }
+            DWORD code = as_admin(h, L"--repair-admin", 60000);
             if (!code) fixed |= g_repair & (RP_EXE | RP_DLL); else failed |= g_repair & (RP_EXE | RP_DLL);
         }
     }

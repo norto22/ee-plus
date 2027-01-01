@@ -1,5 +1,13 @@
 # Changelog
 
+## EE+ 3.13.2
+
+- Microsoft Defender took the launcher of 3.13.1 for a trojan on a player's PC and removed it. It was a false alarm. In our trials Defender did the same to Setup, mostly with several copies of the game, where Setup started a hidden PowerShell again and again. It now starts one for all of them, which makes the alarm much rarer. It can still happen: EE+ has no paid signature, so Windows does not know it.
+- The launcher no longer uses a hidden command window, and no longer borrows the rights of the desktop.
+- Setup notices when an antivirus takes one of its programs. It says which one and what to do, and no longer says that EE+ is installed.
+- To repair such an install, run Setup again: the launcher and its shortcut come back, and your settings, saved games and the backup of the game's files stay.
+- A new version is only released after Microsoft Defender has left that very Setup alone on a real Windows.
+
 ## EE+ 3.13.1
 
 - Multiplayer works again: since 3.13.0 the lobby it opens took no click and no key, so the game looked frozen.

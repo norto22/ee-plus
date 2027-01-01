@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/hero.jpg" alt="A Bronze Age harbour with the new water and lighting" width="100%"></p>
 
-<h1 align="center">EE+ 3.13.1</h1>
+<h1 align="center">EE+ 3.13.2</h1>
 
 <p align="center"><b>A fan-made remaster of Empire Earth (2001)</b><br>
 A new DirectX 11 renderer, the original interface made sharp for widescreen and 4K, and tools for your matches.</p>
@@ -36,6 +36,8 @@ There is no ready-made download of EE+ yet: [BUILDING.md](BUILDING.md) explains 
 Setup backs up the game's files it replaces in the `EEPlus-backup` folder, and uninstalling puts them back. Close the game and the launcher first. To remove EE+: *Windows Settings › Apps › EE+ › Uninstall*.
 
 ## Problems?
+
+**Your antivirus removed the launcher or stopped Setup?** EE+ has no paid signature, so an antivirus can take it for something bad. Leave the antivirus on. Get the newest Setup from this repository's [releases](../../releases) only, and run it again: it brings back what is missing, and keeps your settings and saved games. If it happens again, open an [issue](../../issues) with the name the antivirus gives (*Windows Security › Virus & threat protection › Protection history*), and report the file to Microsoft as a [false alarm](https://www.microsoft.com/wdsi/filesubmission).
 
 **Report a problem** (top right of the launcher) saves a report on your Desktop; names, internet addresses and chat are taken out. Open an [issue](../../issues) and attach it, or `eeplus_renderer.log` from the game folder. Most features can be turned off in `eeplus_renderer.ini`; each one is explained there.
 

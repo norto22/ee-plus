@@ -91,7 +91,7 @@ package-test: all
 # Setup itself, from the made-up package: it refuses a folder with Re-Vision; it installs, updates and removes
 setup-check: package-test
 	$(MAKE) setup PKG="$(BUILD)/package-test/$(call name,EEP_TOOLS_DIR)" SETUP="$(BUILD)/package-test/EE Plus Test Setup.exe"
-	$(PYTHON) tools/ci/setup_check.py
+	$(PYTHON) tools/ci/setup_check.py $(ONLY)
 # the install scripts on made-up game folders: install, break off, repeat, uninstall
 install-test: package-test
 	$(PYTHON) tools/ci/install_test.py $(ONLY)

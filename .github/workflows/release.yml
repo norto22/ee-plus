@@ -1,5 +1,6 @@
 # A pull request into main is a release: its title is the version (v1.0.0), its description is the release's.
-# Its Setup is sent before the merge with "make release" (BUILDING.md); merging publishes it.
+# Its Setup is sent before the merge with "make release" (BUILDING.md); merging publishes it, when Microsoft Defender
+# leaves that Setup alone on a real Windows.
 name: Release
 on:
   pull_request:
@@ -7,28 +8,62 @@ on:
     types: [opened, edited, reopened, synchronize, closed]
 permissions:
   contents: read
+concurrency:                            # a newer push or title: the look at the one before it is not needed any more
+  group: release-${{ github.event.pull_request.number }}-${{ github.event.action == 'closed' }}
+  cancel-in-progress: ${{ github.event.action != 'closed' }}
 env:                                    # as variables, never inside a command: anyone can write a title
   PR_TITLE: ${{ github.event.pull_request.title }}
   PR_BODY: ${{ github.event.pull_request.body }}
   MERGED_AS: ${{ github.event.pull_request.merge_commit_sha }}
   GH_REPO: ${{ github.repository }}
-  GH_TOKEN: ${{ github.token }}
 jobs:
   check:
-    if: github.event.action != 'closed'
+    if: github.event.action != 'closed' || github.event.pull_request.merged
     runs-on: ubuntu-latest
     permissions:
       contents: write                   # GitHub shows a draft release only to those who may write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || '' }}
+          persist-credentials: false
       - run: tools/ci/release.sh check
+        env:
+          GH_TOKEN: ${{ github.token }}
+  defender:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    outputs:
+      clean: ${{ steps.look.outputs.clean }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || '' }}
+          persist-credentials: false    # Setup runs here: it gets no key to this repository
+      - shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$env:PR_TITLE" --dir "$env:RUNNER_TEMP\setup" --pattern "$(python src/product.py get EEP_SETUP_ASSET)"
+          if ($LASTEXITCODE) { exit 1 }
+      - id: look
+        shell: powershell
+        run: ./tools/ci/windows_trial.ps1 (Get-ChildItem "$env:RUNNER_TEMP\setup\*.exe").FullName
   publish:
+    needs: defender
     if: github.event.action == 'closed' && github.event.pull_request.merged
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
       - run: tools/ci/release.sh publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLEAN: ${{ needs.defender.outputs.clean }}

@@ -10,7 +10,8 @@ param(
     [string]$Screen = ''     # 1920x1080, 2560x1440, 3440x1440, 3840x2160 (empty = keep, or the monitor's own size)
 )
 # Exit codes: 0 done, 1 stopped (run it again), 2 @EEP_FOREIGN_NAME@ is there, 5 the game or the launcher is running,
-#             6 not enough room, 7 done, but the exe is a build it does not know (2, 5, 6: nothing was changed)
+#             6 not enough room, 7 done, but the exe is a build it does not know, 8 a program of @EEP_NAME@ is missing from
+#             the package, 9 one is missing from the game folder after the copying (2, 5, 6, 8: nothing was changed)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $onWindows = ($env:OS -eq 'Windows_NT')
@@ -49,6 +50,8 @@ $backup = Join-Path $GameDir '@EEP_BACKUP_DIR@'
 Say "Empire Earth folder: $GameDir" Cyan
 
 # ---------------------------------------------------------------- 0. can it be done at all? Nothing is written before this.
+$lost = @(Get-Lost $here (Join-Path $here 'files'))
+if ($lost.Count) { Say 'A program of @EEP_NAME@ is missing from this package. Nothing was changed.' Red; Say-Lost $lost; exit 8 }
 $on = Get-Running $GameDir
 if ($on.Count) { Say "Close it first, then try again: $($on -join ', '). Nothing was changed." Red; exit 5 }
 if (Test-Link $backup) { Say "$backup is a link to another place. Nothing was changed." Red; exit 1 }
@@ -190,6 +193,9 @@ $hdNote = ''
 if ($NoHD) { $hdNote = ' (Ultra HD textures skipped)' }
 Say "Copied $copied files: menus and HUD for your screen, fonts, HD icons and textures$hdNote"
 if ($script:iniKept -ge 0) { Say "Kept your $($script:iniKept) settings in @EEP_INI@ (new settings added with their defaults)" }
+# 3.13.2: the next steps start the launcher, so it has to be this version's, whole
+$lost = @(Get-Lost $here $GameDir)
+if ($lost.Count) { Say '@EEP_TITLE@ is not completely installed: a program was taken away while it was copied.' Red; Say-Lost $lost; exit 9 }
 # ---------------------------------------------------------------- 2b. screen size and HUD size (3.1)
 # the game's video settings as they were, for the uninstaller (before the screen size changes them)
 if (-not $SkipRegistry -and $onWindows) {

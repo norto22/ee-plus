@@ -90,9 +90,10 @@ Every pull request into `main` is a release:
 1. Set the new version in `src/version.h` and in the README's title.
 2. Open the pull request with the version as its title, `v` and three numbers and nothing else: `v1.0.0`. Its description is the release's description, so write it for players.
 3. Commit, make Setup from that source, and run `make release` (`SETUP=<file>` when it is not `build/EE Plus Setup.exe`). It signs Setup and puts it into a draft release that players do not see. Run it again after every new Setup.
-4. Merge the pull request. GitHub then publishes the draft with the title and the description, and the launcher offers it to players.
+4. Wait for the check named `defender`: it installs that Setup three times on a Windows of GitHub's with Microsoft Defender on, with every edition of the game made up (`tools/ci/windows_trial.ps1`). When Defender objects, nothing can be released. Report the file to Microsoft as a [false alarm](https://www.microsoft.com/wdsi/filesubmission) and run the check again after their answer. Do not build until one happens to pass.
+5. Merge the pull request. The same check runs once more, and GitHub then publishes the draft with the title and the description, and the launcher offers it to players.
 
-GitHub cannot make Setup itself, because that needs the game's own files. `tools/ci/release.sh` therefore checks while the pull request is open, and again before it releases, that the title and the description are right and that the draft holds a signed Setup made from the same `src/`. Without one the check fails and nothing is released: run `make release`, which also starts the failed check again.
+GitHub cannot make Setup itself, because that needs the game's own files. `tools/ci/release.sh` therefore checks while the pull request is open, and again before it releases, that the title and the description are right and that the draft holds a signed Setup made from the same `src/`. Before it releases, it also checks that this is the very Setup Defender left alone (by its SHA-256). Without one the check fails and nothing is released: run `make release`, which also starts the failed check again.
 
 ## Testing with the game
 

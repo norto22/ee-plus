@@ -94,6 +94,12 @@ Var RunDir     ; 3.5.1: the copy the finish page starts (the first one installed
 Var Done
 Var Failed
 Var FinText
+Var Lost       ; 3.13.2: the programs of ${EEP_NAME} that are missing, one on a line ("" = all there)
+Var LostAll    ; ... in any of the game folders
+Var Taken      ; a folder whose script stopped because a program was gone or blocked
+Var Reached    ; 1 = this version's programs were copied to the folder
+Var Tag        ; the folder's name in the list of jobs
+Var Copied     ; the folders where they were
 Var Warn       ; what the finish page adds: a copy whose exe ${EEP_NAME} does not know
 Var HudWas     ; the sizes and textures the options page starts with: a copy that has ${EEP_NAME} already
 Var ScreenWas  ; keeps its own unless the player changes them there
@@ -421,7 +427,8 @@ Function .onInit
   Call OneWas
 
   ; /CHECK: only look for ${EEP_FOREIGN_NAME} in the folders found; /S: look before anything is written.
-  ; Exit codes: 0 done, 2 ${EEP_FOREIGN_NAME} found (nothing changed), 3 no game found, 4 stopped half-way
+  ; Exit codes: 0 done, 2 ${EEP_FOREIGN_NAME} found (nothing changed), 3 no game found, 4 stopped half-way,
+  ; 5 an antivirus took a program of ${EEP_NAME} (before anything was changed, or afterwards: the log says which)
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/CHECK" $1
@@ -956,42 +963,190 @@ Function OneLeave
   ${EndIf}
 FunctionEnd
 
-!macro OneScript ARGS
-  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}onegame.ps1" -GameDir "$INSTDIR" -EmpireEarth "$OneEE" -Conquest "$OneAoc" ${ARGS}'
-  Pop $0
-!macroend
-
-Function MakeOneGame
-  Call OnePair
-  ${If} $UseOne != 1
-  ${OrIf} $OneEE == ""
-    Return
-  ${EndIf}
-  StrCpy $INSTDIR $OneDir
+Function PlanOneGame
   StrCpy $UnKey "${UNKEY}OneGame"
   StrCpy $UnName "${EEP_TITLE} - the one game"
-  DetailPrint "The one game: checking $INSTDIR..."
-  ; first the checks and the record of the folder: nothing is written into a folder that is refused
-  !insertmacro OneScript "-Prepare"
+  ; the script checks the folder first and then puts these there, so that a copy that stops half-way can be removed.
+  ; The entry in Apps goes again when the folder is refused (DoneOneGame)
+  CreateDirectory "$PLUGINSDIR\tools"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}onegame.ps1" "$PLUGINSDIR\tools"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}uninstall.ps1" "$PLUGINSDIR\tools"
+  CopyFiles /SILENT "$PLUGINSDIR\pkg\README.txt" "$PLUGINSDIR\tools"
+  WriteUninstaller "$PLUGINSDIR\tools\Uninstall ${EEP_FILE_NAME}.exe"
+  StrCpy $New 0
+  ReadRegStr $0 HKLM "$UnKey" "InstallLocation"         ; there is one: its entry stays until the new one is done
+  ${If} $0 == ""
+    StrCpy $New 1
+    Call AddEntry
+    WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 620000
+  ${EndIf}
+  StrCpy $1 "onegame|GameDir=$INSTDIR|EmpireEarth=$OneEE|Conquest=$OneAoc|Tools=$PLUGINSDIR\tools"
+  Call AddJob
+FunctionEnd
+
+Function DoneOneGame
   ${If} $0 != 0
-    DetailPrint "The one game was not made (error $0): the list above says why."
+    DetailPrint "The one game is not finished (error $0): the list above says why."
+    ${If} $0 == 9
+      StrCpy $Reached 1
+    ${EndIf}
     IntOp $Failed $Failed + 1
+    ; refused: the script put nothing there. The uninstaller alone says little: the folder can be that of a game with ${EEP_NAME}
+    ${If} $New == 1
+    ${AndIfNot} ${FileExists} "$INSTDIR\${EEP_TOOLS_DIR}\${EEP_FILE_PREFIX}onegame.ps1"
+      DeleteRegKey HKLM "$UnKey"
+    ${EndIf}
     Return
   ${EndIf}
-  ; then the uninstaller, so that a copy that stops half-way can be removed
-  CreateDirectory "$INSTDIR\${EEP_TOOLS_DIR}"
-  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}onegame.ps1"
-  !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}uninstall.ps1"
-  !insertmacro Tool "$PLUGINSDIR\pkg\README.txt"
-  Call AddApp
+  Call AddEntry                                        ; this version's
   WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 620000
-  !insertmacro OneScript ""
-  ${If} $0 != 0
-    DetailPrint "The one game is not finished (error $0): run Setup again to continue."
-    IntOp $Failed $Failed + 1
-    Return
-  ${EndIf}
   Call Installed
+FunctionEnd
+
+; ------------------------------------------------------------------ 3.13.2: what an antivirus took
+!define LOST_WHY "An antivirus has probably taken it. It is then listed in Windows Security > Virus & threat protection > Protection history."
+!define LOST_DO "Do not turn the antivirus off. Look for a newer ${EEP_NAME} on github.com/norto22/ee-plus, or report it there with the name the antivirus gives."
+
+; In each message the list comes last: with many folders it is cut off at 1024 letters, and the advice must not be.
+; By Setup itself: a hidden PowerShell for each of these checks made Microsoft Defender take Setup for a trojan (3.13.2)
+!macro CheckOne FILE
+  ClearErrors
+  FileOpen $0 "$R9\${FILE}" r
+  ${If} ${Errors}
+    StrCpy $Lost "$Lost$R9\${FILE}$\r$\n"
+  ${Else}
+    FileSeek $0 0 END $1
+    FileClose $0
+    ${If} $1 == 0
+      StrCpy $Lost "$Lost$R9\${FILE}$\r$\n"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function CheckPrograms
+  ; $R9 = the folder; $Lost = the programs that are missing there, or that an antivirus does not let anyone read. Whether
+  ; they are this version's, the install scripts have looked at by then (Get-Lost in ${EEP_FILE_PREFIX}uninstall.ps1)
+  StrCpy $Lost ""
+  !insertmacro CheckOne "${EEP_LAUNCHER_EXE}"
+  !insertmacro CheckOne "${EEP_DLL}"
+  ${IfNot} ${FileExists} "$R9\EE-AOC.exe"                ; The Art of Conquest gets no spare copy
+    !insertmacro CheckOne "${EEP_DIR}\repair\${EEP_DLL}"
+  ${EndIf}
+FunctionEnd
+
+; 3.13.2: one PowerShell does every folder (${EEP_FILE_PREFIX}all.ps1). Setup first prepares each one and writes down what is to be
+; done there (Plan...), then runs that, then looks at each one's exit code (Done...).
+Function AddJob
+  ; $1 = the script and its parameters, $Tag = the folder's name in the list
+  FileOpen $R7 "$PLUGINSDIR\jobs.txt" a
+  FileSeek $R7 0 END
+  FileWriteUTF16LE /BOM $R7 "$Tag|"
+  FileWriteUTF16LE $R7 "$1$\r$\n"
+  FileClose $R7
+  WriteINIStr "$PLUGINSDIR\plan.ini" "$Tag" "New" "$New"
+  WriteINIStr "$PLUGINSDIR\plan.ini" "$Tag" "Key" "$UnKey"
+  WriteINIStr "$PLUGINSDIR\plan.ini" "$Tag" "Name" "$UnName"
+FunctionEnd
+
+Function RunJobs
+  ; $R9 = "" for all of them, or "-Only <name>"
+  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}all.ps1" -Jobs "$PLUGINSDIR\jobs.txt" $R9'
+  Pop $0
+FunctionEnd
+
+Function JobCode
+  ; $0 = how the folder $Tag went; 1 when PowerShell did not come to it
+  ReadINIStr $UnKey "$PLUGINSDIR\plan.ini" "$Tag" "Key"
+  ReadINIStr $UnName "$PLUGINSDIR\plan.ini" "$Tag" "Name"
+  ReadINIStr $New "$PLUGINSDIR\plan.ini" "$Tag" "New"
+  ${If} $UnKey == ""                                   ; not readable: then no key is deleted
+    StrCpy $New 0
+  ${EndIf}
+  ${Do}
+    ClearErrors
+    ReadINIStr $0 "$PLUGINSDIR\jobs.txt.ini" "codes" "$Tag"
+    ${If} ${Errors}
+      StrCpy $0 1
+    ${EndIf}
+    Call AskAgain
+    ${If} $R5 != "yes"
+      ${Break}
+    ${EndIf}
+    StrCpy $R9 "-Only $Tag"
+    Call RunJobs
+  ${Loop}
+  ${If} $0 == 8
+  ${OrIf} $0 == 9
+    StrCpy $Taken $INSTDIR
+  ${EndIf}
+FunctionEnd
+
+!macro Plan USE DIR HOW TAG
+  ${If} ${USE} == 1
+  ${AndIf} "${DIR}" != ""
+    StrCpy $INSTDIR "${DIR}"
+    StrCpy $Tag "${TAG}"
+    Call Plan${HOW}
+  ${EndIf}
+!macroend
+
+; $Copied names the folders this version's programs were copied to: one that was left alone (the game was running) still has
+; the programs from before, and no antivirus took those
+!macro Done USE DIR HOW TAG
+  ${If} ${USE} == 1
+  ${AndIf} "${DIR}" != ""
+    StrCpy $INSTDIR "${DIR}"
+    StrCpy $Tag "${TAG}"
+    StrCpy $Reached 0
+    Call JobCode
+    Call Done${HOW}
+    ${If} $Reached == 1
+      StrCpy $Copied "$Copied[${TAG}]"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro EveryFolder WHAT
+  !insertmacro ${WHAT} $UseSteam $SteamDir Game "Steam"
+  !insertmacro ${WHAT} $UseGog $GogDir Game "GOG"
+  !insertmacro ${WHAT} $UseNeo $NeoDir Game "NeoEE"
+  !insertmacro ${WHAT} 1 $OtherDir Game "other"
+  !insertmacro ${WHAT} $UseAoc $AocSteam Aoc "AoCSteam"
+  !insertmacro ${WHAT} $UseAoc $AocGog Aoc "AoCGOG"
+  !insertmacro ${WHAT} $UseAoc $AocNeo Aoc "AoCNeoEE"
+  ${If} $OneEE != ""
+    !insertmacro ${WHAT} $UseOne $OneDir OneGame "one"
+  ${EndIf}
+!macroend
+
+!macro LookAgain DIR TAG
+  ${StrStr} $0 "$Copied" "[${TAG}]"
+  ${If} $0 != ""
+    StrCpy $R9 "${DIR}"
+    Call CheckPrograms
+    !insertmacro CheckOne "${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"
+    StrCpy $LostAll "$LostAll$Lost"
+  ${EndIf}
+!macroend
+
+Function LookEverywhere
+  ; the unpacked programs, which can go while the scripts run, and those in every folder they were copied to: an antivirus
+  ; can also take one a while after that
+  StrCpy $R9 "$PLUGINSDIR\pkg\files"
+  Call CheckPrograms
+  StrCpy $LostAll $Lost
+  !insertmacro LookAgain $SteamDir "Steam"
+  !insertmacro LookAgain $GogDir "GOG"
+  !insertmacro LookAgain $NeoDir "NeoEE"
+  !insertmacro LookAgain $OtherDir "other"
+  !insertmacro LookAgain $AocSteam "AoCSteam"
+  !insertmacro LookAgain $AocGog "AoCGOG"
+  !insertmacro LookAgain $AocNeo "AoCNeoEE"
+  !insertmacro LookAgain $OneDir "one"
+  ${If} $LostAll == ""
+  ${AndIf} $Taken != ""
+    StrCpy $LostAll "a file of ${EEP_NAME} for $Taken$\r$\n"
+  ${EndIf}
 FunctionEnd
 
 ; ------------------------------------------------------------------ install
@@ -1004,38 +1159,41 @@ Section "Install"
   SetDetailsPrint both
   StrCpy $Done 0
   StrCpy $Failed 0
-  ${If} $UseSteam == 1
-    StrCpy $INSTDIR $SteamDir
-    Call InstallOne
-  ${EndIf}
-  ${If} $UseGog == 1
-    StrCpy $INSTDIR $GogDir
-    Call InstallOne
-  ${EndIf}
-  ${If} $UseNeo == 1
-    StrCpy $INSTDIR $NeoDir
-    Call InstallOne
-  ${EndIf}
-  ${If} $OtherDir != ""
-    StrCpy $INSTDIR $OtherDir
-    Call InstallOne
-  ${EndIf}
-  ${If} $UseAoc == 1
-    ${If} $AocSteam != ""
-      StrCpy $INSTDIR $AocSteam
-      Call InstallAoc
+  DetailPrint "Checking ${EEP_NAME}'s programs..."
+  StrCpy $R9 "$PLUGINSDIR\pkg\files"
+  Call CheckPrograms
+  ${If} $Lost != ""
+    DetailPrint "Missing: $Lost"
+    StrCpy $2 "Nothing was changed: a program of ${EEP_NAME} went missing while Setup unpacked it. ${LOST_WHY} ${LOST_DO} Missing: $Lost"
+    Call WriteLog
+    MessageBox MB_ICONSTOP "${EEP_TITLE} was not installed, and nothing in your games was changed.$\r$\n$\r$\n${LOST_WHY}$\r$\n$\r$\n${LOST_DO}$\r$\n$\r$\nThis went missing while Setup unpacked it:$\r$\n$Lost" /SD IDOK
+    SetErrorLevel 5
+    ${If} ${Silent}
+      Quit
     ${EndIf}
-    ${If} $AocGog != ""
-      StrCpy $INSTDIR $AocGog
-      Call InstallAoc
-    ${EndIf}
-    ${If} $AocNeo != ""
-      StrCpy $INSTDIR $AocNeo
-      Call InstallAoc
-    ${EndIf}
+    Abort
   ${EndIf}
-  Call MakeOneGame
+  StrCpy $Copied ""
+  StrCpy $Taken ""
+  Call OnePair
+  !insertmacro EveryFolder Plan
   SetOutPath "$TEMP"
+  StrCpy $R9 ""
+  Call RunJobs
+  !insertmacro EveryFolder Done
+  DetailPrint "Checking ${EEP_NAME}'s programs once more..."
+  Call LookEverywhere
+  ${If} $LostAll != ""
+    DetailPrint "Missing: $LostAll"
+    StrCpy $2 "${EEP_TITLE} is not completely installed. ${LOST_WHY} ${LOST_DO} Missing: $LostAll"
+    Call WriteLog
+    MessageBox MB_ICONSTOP "${EEP_TITLE} is not completely installed.$\r$\n$\r$\n${LOST_WHY}$\r$\n$\r$\n${LOST_DO}$\r$\n$\r$\nYour own files are safe. To take out the rest, use Windows Settings > Apps.$\r$\n$\r$\nMissing:$\r$\n$LostAll" /SD IDOK
+    SetErrorLevel 5
+    ${If} ${Silent}
+      Quit
+    ${EndIf}
+    Abort
+  ${EndIf}
   ${If} $Failed > 0
     MessageBox MB_ICONSTOP "The installation did not finish in $Failed folder(s). The list says where it stopped.$\r$\nYour own files are safe: run Setup again to continue, or remove ${EEP_NAME} in Windows Settings > Apps." /SD IDOK
     StrCpy $2 "The installation did not finish in $Failed folder(s)."
@@ -1113,6 +1271,10 @@ FunctionEnd
 Function AddApp
   ; the uninstaller and the entry in Windows Settings > Apps
   WriteUninstaller "$INSTDIR\${EEP_TOOLS_DIR}\Uninstall ${EEP_FILE_NAME}.exe"
+  Call AddEntry
+FunctionEnd
+
+Function AddEntry
   WriteRegStr HKLM "$UnKey" "DisplayName" "$UnName"
   WriteRegStr HKLM "$UnKey" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "$UnKey" "Publisher" "${EEP_TITLE} mod"
@@ -1127,18 +1289,22 @@ FunctionEnd
 Function NotInstalled
   ; $0 = the script's exit code: say so, and take the uninstaller away again when the script changed nothing
   DetailPrint "Not finished in $INSTDIR (error $0): the list above says where it stopped."
+  ${If} $0 == 9                                        ; a program was gone right after it was copied
+    StrCpy $Reached 1
+  ${EndIf}
   IntOp $Failed $Failed + 1
   ${If} $New == 1
     ${If} $0 == 2
     ${OrIf} $0 == 5
     ${OrIf} $0 == 6
+    ${OrIf} $0 == 8
       RMDir /r "$INSTDIR\${EEP_TOOLS_DIR}"
       DeleteRegKey HKLM "$UnKey"
     ${EndIf}
   ${EndIf}
 FunctionEnd
 
-Function InstallOne
+Function PlanGame
   StrCpy $R1 "${EEP_TITLE}"
   StrCpy $R2 ""
   Call AppsKey
@@ -1155,10 +1321,10 @@ Function InstallOne
   ${OrIf} $Hud != $HudWas
     StrCpy $R6 $Hud
   ${EndIf}
-  StrCpy $1 "-HudSize $R6"
+  StrCpy $1 "install|GameDir=$INSTDIR|HudSize=$R6"
   ${If} $New == 1
   ${OrIf} $Screen != $ScreenWas
-    StrCpy $1 "$1 -Screen $Screen"
+    StrCpy $1 "$1|Screen=$Screen"
   ${EndIf}
   ${If} $New == 1
   ${OrIf} $HD != $HDWas
@@ -1168,15 +1334,15 @@ Function InstallOne
     ${EndIf}
   ${EndIf}
   ${If} $R3 == 1
-    StrCpy $1 "$1 -NoHD"
+    StrCpy $1 "$1|NoHD"
   ${EndIf}
   ${If} $Dgv != 1
-    StrCpy $1 "$1 -SkipDgVoodoo"
+    StrCpy $1 "$1|SkipDgVoodoo"
   ${EndIf}
 
   ; the maintenance tools stay next to the game: HUD size, renderer switches, README, the uninstaller. They come
   ; first: an install that is broken off can be removed.
-  DetailPrint "Installing into $INSTDIR ($1)..."
+  DetailPrint "Installing into $INSTDIR..."
   CreateDirectory "$INSTDIR\${EEP_TOOLS_DIR}"
   !insertmacro Tool "$PLUGINSDIR\pkg\README.txt"
   !insertmacro Tool "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}hudsize.ps1"
@@ -1196,11 +1362,10 @@ Function InstallOne
   ${Else}
     WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 520000
   ${EndIf}
-  again:
-  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}install.ps1" -GameDir "$INSTDIR" $1'
-  Pop $0
-  Call AskAgain
-  StrCmp $R5 "yes" again
+  Call AddJob
+FunctionEnd
+
+Function DoneGame
   ${If} $0 == 7
     StrCpy $Warn "$Warn$\r$\n$\r$\nThe Empire Earth.exe in $INSTDIR is a build ${EEP_NAME} does not know: the menus may not fit the screen there."
   ${ElseIf} $0 != 0
@@ -1211,6 +1376,7 @@ Function InstallOne
 FunctionEnd
 
 Function Installed
+  StrCpy $Reached 1
   ${If} $RunDir == ""
     StrCpy $RunDir $INSTDIR
   ${EndIf}
@@ -1218,7 +1384,7 @@ Function Installed
   DetailPrint "Installed into $INSTDIR."
 FunctionEnd
 
-Function InstallAoc
+Function PlanAoc
   ; The Art of Conquest: ${EEP_FILE_PREFIX}aoc.ps1, with its own uninstaller
   DetailPrint "The Art of Conquest: installing into $INSTDIR..."
   StrCpy $R1 "${EEP_TITLE} Renderer"
@@ -1235,23 +1401,22 @@ Function InstallAoc
   Call AddApp
   WriteRegDWORD HKLM "$UnKey" "EstimatedSize" 200000
   ; its own saved sizes stay, unless the player changed them on the page
-  StrCpy $1 ""
+  StrCpy $1 "aoc|GameDir=$INSTDIR"
   ${If} $New == 1
   ${OrIf} $Hud != $HudWas
-    StrCpy $1 "-HudSize $Hud"
+    StrCpy $1 "$1|HudSize=$Hud"
   ${EndIf}
   ${If} $New == 1
   ${OrIf} $Screen != $ScreenWas
-    StrCpy $1 "$1 -Screen $Screen"
+    StrCpy $1 "$1|Screen=$Screen"
   ${EndIf}
   ${If} $HD != 1
-    StrCpy $1 "$1 -NoHD"
+    StrCpy $1 "$1|NoHD"
   ${EndIf}
-  again:
-  nsExec::ExecToLog '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}aoc.ps1" -GameDir "$INSTDIR" $1'
-  Pop $0
-  Call AskAgain
-  StrCmp $R5 "yes" again
+  Call AddJob
+FunctionEnd
+
+Function DoneAoc
   ${If} $0 != 0
     Call NotInstalled
     Return
@@ -1264,13 +1429,20 @@ Function RunLauncher
   ; Explorer before, and Explorer opened a folder window instead on some PCs)
   ${If} $RunDir == ""
   ${OrUnless} ${FileExists} "$RunDir\${EEP_LAUNCHER_EXE}"
-    MessageBox MB_ICONEXCLAMATION "Setup could not find the ${EEP_NAME} launcher to start it.$\r$\nStart the game with its $\"${EEP_SHORTCUT}$\" shortcut on the desktop."
+    MessageBox MB_ICONEXCLAMATION "The ${EEP_NAME} launcher is not there any more.$\r$\n${LOST_WHY}$\r$\n$\r$\n${LOST_DO}"
     Return
   ${EndIf}
-  ; Setup has administrator rights: --as-user makes the launcher start itself again with the player's own
-  SetOutPath "$RunDir"
-  ExecShell "open" "$RunDir\${EEP_LAUNCHER_EXE}" "--here --as-user"
+  ; 3.13.2: Setup has administrator rights: Windows' desktop opens the launcher, with the player's own. Not one that is
+  ; not this version's (an antivirus can take the new one at any time)
   SetOutPath "$TEMP"
+  nsExec::ExecToStack '${POWERSHELL} "$PLUGINSDIR\pkg\${EEP_FILE_PREFIX}open.ps1" -GameDir "$RunDir"'
+  Pop $0
+  Pop $1
+  ${If} $0 == 8
+    MessageBox MB_ICONEXCLAMATION "The ${EEP_NAME} launcher was not started. This is missing now:$\r$\n$1$\r$\n${LOST_WHY}$\r$\n$\r$\n${LOST_DO}"
+  ${ElseIf} $0 != 0
+    MessageBox MB_ICONINFORMATION "${EEP_NAME} is installed. Start it with its $\"${EEP_SHORTCUT}$\" shortcut on the desktop."
+  ${EndIf}
 FunctionEnd
 
 ; ------------------------------------------------------------------ uninstall

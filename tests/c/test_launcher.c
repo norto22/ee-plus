@@ -12,12 +12,23 @@ static HINTERNET WINAPI t_open(LPCWSTR a, DWORD b, LPCWSTR c, LPCWSTR d, DWORD e
 static HINSTANCE WINAPI t_shell(HWND h, LPCWSTR v, LPCWSTR f, LPCWSTR a, LPCWSTR d, INT s) { t_started++; t_on_start(); return (HINSTANCE)(INT_PTR)42; }
 #undef WinHttpOpen
 #undef ShellExecuteW
+/* the program started as administrator: the player says no */
+static int t_asked;
+static wchar_t t_job[64];
+static BOOL WINAPI t_runas(SHELLEXECUTEINFOW *s)
+{
+    t_asked += !wcscmp(s->lpVerb, L"runas");
+    wcsncpy(t_job, s->lpParameters, 63);
+    SetLastError(ERROR_CANCELLED);
+    return FALSE;
+}
+#define ShellExecuteExW t_runas
 #define WinHttpOpen t_open
 #define ShellExecuteW t_shell
 /* what the launcher says, and a game that Windows will not end */
-static int t_boxes, t_no_kill;
+static int t_boxes, t_no_kill, t_box_answer = IDOK;
 static wchar_t t_box_text[400];
-static int WINAPI t_box(HWND h, LPCWSTR m, LPCWSTR c, UINT f) { t_boxes++; wcsncpy(t_box_text, m, 399); return IDOK; }
+static int WINAPI t_box(HWND h, LPCWSTR m, LPCWSTR c, UINT f) { t_boxes++; wcsncpy(t_box_text, m, 399); return t_box_answer; }
 static BOOL WINAPI t_end(HANDLE p, UINT code) { return t_no_kill ? FALSE : TerminateProcess(p, code); }
 #define MessageBoxW t_box
 #define TerminateProcess t_end
@@ -410,22 +421,32 @@ static void settings(void)
     first_start();
     CHECK("the size chosen in Setup comes before the monitor's", reg_size(EEK) == 3840);
 
-    as_user_line(L"C:\\G\\L.exe", L"--here --as-user", args, 4096);
-    CHECK("the launcher starts itself again without --as-user", !wcscmp(args, L"\"C:\\G\\L.exe\" --here "));
-    grant_args(args, 4096);
-    static const wchar_t *const four[] = { L"hudsize.txt", L"screen.txt", L"session.txt", L"session-reported.txt" };
-    int each = 1;
-    for (int i = 0; i < 4; i++) {
-        wfmt(v, 64, L"\"EEPlus-backup\\%s\" /grant *S-1-5-11:(M) /C", four[i]);
-        if (!wcsstr(args, v)) each = 0;
+    /* 3.13.2: what signed-in users get when the game is in a protected folder; that Windows gives it: windows_trial.ps1 */
+    int add = 0, tree = 0, other = 0;
+    for (int i = 0; i < NRIGHTS; i++) {
+        const wchar_t *n = rights[i].name;
+        add += rights[i].what == A_FOLDER && !wcscmp(n, L"EEPlus-backup");
+        tree += rights[i].what == A_TREE && (!wcscmp(n, L"Data") || !wcscmp(n, L"EEPlus\\hotkeys") || !wcscmp(n, L"EEPlus-backup\\lobby"));
+        other += rights[i].what == A_FILE || rights[i].what == A_LOG;
+        CHECK("... not on a program, a saved original or one of Setup's lists", !wcsstr(n, L".exe") && !wcsstr(n, L".dll") && !wcsstr(n, L"manifest") &&
+              !wcsstr(n, L"original") && !wcsstr(n, L"\\files") && !wcsstr(n, L"installed"));
     }
-    CHECK("rights are given on the four files in EEPlus-backup, by the full path of icacls", each && wcsstr(args, L"& %windir%\\System32\\icacls.exe \"Data\" /grant *S-1-5-11:(OI)(CI)(M) /T"));
-    CHECK("... on its lobby folder", wcsstr(args, L"\"EEPlus-backup\\lobby\" /grant *S-1-5-11:(OI)(CI)(M) /T") != NULL);
-    CHECK("... on EEPlus-backup itself only to add files, and an earlier right to change all is taken away", wcsstr(args, L"\"EEPlus-backup\" /grant:r *S-1-5-11:(WD) /C /Q") != NULL);
-    int backup = 0;
-    for (const wchar_t *q = args; (q = wcsstr(q, L"\"EEPlus-backup\" /grant")); q++) backup++;
-    CHECK("... nothing else on it, on the saved originals or on Setup's lists", backup == 1 && !wcsstr(args, L"manifest") && !wcsstr(args, L"original") && !wcsstr(args, L"\\files"));
-    CHECK("... and the command is whole", !wcscmp(args + wcslen(args) - 6, L"/C /Q)"));
+    CHECK("rights to change: three folders and six files; in EEPlus-backup itself only to add files", add == 1 && tree == 3 && other == 6 && NRIGHTS == 10);
+    CHECK("... which is not the right to change or delete one", !(MAY_ADD & (DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER | FILE_APPEND_DATA)) &&
+          !(MAY_CHANGE & (WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD)));
+
+    /* Windows asks for permission and the player says no */
+    wchar_t ini[MAX_PATH];
+    wcscpy(ini, g_ini);
+    GetTempPathW(MAX_PATH, g_ini);              /* a folder: like a protected file, it cannot be opened to write */
+    t_boxes = t_asked = 0; t_box_answer = IDYES;
+    CHECK("without permission the settings are not saved", !ensure_writable() && t_asked == 1 && !wcscmp(t_job, L"--grant-admin"));
+    CHECK("... which is said, and that nothing was changed", t_boxes == 2 && wcsstr(t_box_text, L"nothing was changed") && wcsstr(t_box_text, L"not saved"));
+    t_boxes = t_asked = 0; t_box_answer = IDNO;
+    CHECK("... and Windows is not asked when the player does not want it", !ensure_writable() && !t_asked && t_boxes == 1);
+    t_boxes = 0; t_box_answer = IDOK;
+    wcscpy(g_ini, ini);
+    CHECK("a job that gave only some of the rights, or did not end, is said", !granted(0) && wcsstr(granted(1), L"did not give every") && granted(STILL_ACTIVE));
 }
 
 /* ---- the key each edition's program names */

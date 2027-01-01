@@ -106,6 +106,26 @@ function Read-Lines([string]$p) {
 }
 function Get-Sha([string]$p) { return (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
 
+# ---- @EEP_NAME@'s own programs (3.13.2)
+# The ones in a folder that are missing, cannot be read (an antivirus holds them) or are not those of the package: full
+# paths. The package has their SHA-256 in programs.txt; The Art of Conquest gets no spare copy of the renderer.
+function Get-Lost([string]$pkg, [string]$dir) {
+    $all = @(Read-Lines (Join-Path $pkg 'programs.txt'))
+    if (-not $all.Count) { return Join-Path $pkg 'programs.txt' }
+    foreach ($l in $all) {
+        $h, $rel = $l -split "`t", 2
+        if ((Split-Path $rel -Parent) -and (Test-Path -LiteralPath (Join-Path $dir 'EE-AOC.exe'))) { continue }
+        $p = Join-Path $dir $rel
+        $is = ''
+        try { $is = Get-Sha $p } catch { }
+        if ($is -ne $h) { $p }
+    }
+}
+function Say-Lost($lost) {
+    foreach ($p in $lost) { Say "  missing or changed: $p" Red }
+    Say 'An antivirus has probably taken it. Look in its list (Windows Security > Virus & threat protection > Protection history).' Yellow
+}
+
 # ---- the player's own files
 # HKLM\@EEP_REG_KEY@ (always the 32-bit part of the registry, where Setup and the launcher look too)
 function Get-MachineKey {
