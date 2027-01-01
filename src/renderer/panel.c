@@ -373,12 +373,16 @@ static void mouse_message(MSG *m)
         m->message = WM_NULL;                                 /* 3.2: a speed button (when the game reads clicks this way) */
     } else army_message(m, 0, 0);                             /* 3.13.0 */
 }
+/* Multiplayer opens the lobby, a window of its own on the same thread, and the game draws nothing while it is up: the
+   main menu's page then still counts as up, and kept every click and key from the lobby. Only the game's window is ours */
+static int for_the_game(HWND w) { return !w || !g_panel_hwnd || w == g_panel_hwnd; }
 static LRESULT CALLBACK msg_hook(int code, WPARAM wp, LPARAM lp)
 {
     if (code == HC_ACTION && wp == PM_REMOVE && lp) {
         MSG *m = (MSG *)lp;
         if (m->message == WM_LBUTTONDOWN) InterlockedIncrement(&g_diag_msg_clicks);
-        if (is_key_message(m->message)) key_message(m);
+        if (!for_the_game(m->hwnd)) { }
+        else if (is_key_message(m->message)) key_message(m);
         else mouse_message(m);
     }
     return CallNextHookEx(s_msg_hook, code, wp, lp);

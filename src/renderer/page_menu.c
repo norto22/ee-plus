@@ -41,14 +41,18 @@ static void player_read(void)
     if (RegQueryValueExA(k, "Player Name", NULL, &type, (BYTE *)s_player, &size) || type != REG_SZ) s_player[0] = 0;
     RegCloseKey(k);
 }
-/* The main menu's painting is 4:3 in the middle of a wider screen. When the room beside it can hold the panel,
-   the panel stands wholly in it, narrowed as needed, and hides none of the painting's gold frame. */
-static Place main_panel(const Page *p, float h)
+/* The main menu's painting is 4:3 in the middle of a wider screen, with a blur on both sides. On an ultrawide one it
+   stands at the right edge instead, whole, and all the room beside it is one column of stone with the panel in it. */
+static Place main_panel(Page *p, float h)
 {
-    float side = (p->w - p->h * 4 / 3) / 2;
-    if (side < 480) return (Place){ 77, 96, 576, h };
-    float w = side - 48 < 576 ? side - 48 : 576;
-    return (Place){ (side - w) / 2, 96, w, h };
+    float art = p->h * 4 / 3, side = p->w - art;
+    if (side < 960) return (Place){ 77, 96, 576, h };
+    Place column = { 0, 0, side, p->h };
+    look_dark(&p->look, column);
+    look_fill(&p->look, (Place){ side - 4, 0, 4, p->h }, LOOK_LINE, 0);
+    page_solid(p, column);
+    page_painting(p, (Place){ side, 0, art, p->h });
+    return (Place){ (side - 640) / 2, (p->h - h) / 2, 640, h };
 }
 static void main_build(Page *p)
 {

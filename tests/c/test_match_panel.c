@@ -45,6 +45,19 @@ int main(void)
     k[DIK_RETURN] = 0x80; held_keys(k, 0);
     CHECK("  pressed anew it is the game's", k[DIK_RETURN]);
 
+    /* the lobby: a window of its own, while the game stands still with something of EE+'s up (here the panel) */
+    HWND was_game = g_panel_hwnd, game = (HWND)(UINT_PTR)0x10, lobby = (HWND)(UINT_PTR)0x20;
+    MSG click_in = { .hwnd = lobby, .message = WM_LBUTTONDOWN }, key_in = { .hwnd = lobby, .message = WM_KEYDOWN, .wParam = VK_ESCAPE, .lParam = 1 << 16 };
+    g_panel_hwnd = game; s_open = 1;
+    msg_hook(HC_ACTION, PM_REMOVE, (LPARAM)&click_in);
+    msg_hook(HC_ACTION, PM_REMOVE, (LPARAM)&key_in);
+    CHECK("the lobby's window keeps its clicks and keys", click_in.message == WM_LBUTTONDOWN && key_in.message == WM_KEYDOWN);
+    click_in.hwnd = key_in.hwnd = game;
+    msg_hook(HC_ACTION, PM_REMOVE, (LPARAM)&click_in);
+    msg_hook(HC_ACTION, PM_REMOVE, (LPARAM)&key_in);
+    CHECK("  the game's own window gives them to what is up", click_in.message == WM_NULL && key_in.message == WM_NULL);
+    g_panel_hwnd = was_game; s_open = 0;
+
     cfg.shadows = 1; cfg.shadow_map = 3072; cfg.shadow_soft = 0; cfg.post = 1;
     sync_from_cfg();
     s_sel[P_COUNTER] ^= 1;

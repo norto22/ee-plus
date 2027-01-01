@@ -87,6 +87,8 @@ Place page_silver(Page *p, Place r);                      /* the game's silver f
 void page_solid(Page *p, Place r);                        /* PAGE_OVER_GAME: this place covers the game's picture */
 /* a part of the game's own picture (u, v: where in it, 0 to 1), as it was last seen behind a PAGE_OVER_GAME page */
 void page_picture(Page *p, Place r, float u, float v);
+/* PAGE_OVER_GAME: the menu's whole painting, the 4:3 middle of the game's picture, stands here instead */
+void page_painting(Page *p, Place r);
 /* footer places for buttons of this width: from the left (side 0) or from the right (side 1), in the order asked */
 Place page_foot(const Page *p, int side, float w);
 void page_columns(Place r, const float *weights, int n, float gap, Place *out);

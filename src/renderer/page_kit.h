@@ -35,6 +35,7 @@ struct PageKit {
     int nsolid;
     struct { Place r; float u, v; } pics[MAX_PICS];
     int npics;
+    Place painting;                                       /* where the whole painting stands (page_painting), w 0: the game's place */
     Scroll scroll[32];
     int dirty, act, twice, esc, focus, keys, hover, hover_row, misfit, again;
     float px, py, cx, cy;                                 /* the pointer now, and where the last click was */

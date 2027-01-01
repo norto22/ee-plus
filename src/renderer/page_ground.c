@@ -65,6 +65,7 @@ void page_picture(Page *p, Place r, float u, float v)
     look_fill(&p->look, look_inside(r, 2), LOOK_FIELD, 20);
     if (pk.npics < MAX_PICS) { pk.pics[pk.npics].r = look_inside(r, 2); pk.pics[pk.npics].u = u; pk.pics[pk.npics].v = v; pk.npics++; }
 }
+void page_painting(Page *p, Place r) { (void)p; pk.painting = r; }
 Place page_foot(const Page *p, int side, float w)
 {
     float x = side ? p->w - 48 - pk.foot[1] - w : 48 + pk.foot[0];

@@ -5,6 +5,7 @@
 #define wiki_open fake_wiki_open
 #include "../../src/renderer/page_menu.c"
 #include "page_fake.h"
+#include "../../src/renderer/page_kit.h"
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r);
 
 static Form elsewhere = { .id = 500 }, menu = { .id = 12 }, single = { .id = 6 }, tools = { .id = 9 };
@@ -124,9 +125,10 @@ int main(void)
         }
         visit(&menu);
         int parts = page_parts(g_part, 256), beside = 1;
-        float art = (page_shown_page()->w - PAGE_H * 4 / 3) / 2;          /* where the painting starts */
+        float art = page_shown_page()->w - PAGE_H * 4 / 3;                /* where the painting starts, at the right edge */
         for (int i = 0; i < parts; i++) beside &= g_part[i].r.x + g_part[i].r.w <= art;
-        if (art >= 480) CHECK("on a wide screen the main menu stands beside the painting, not over its frame", parts && beside);
+        if (art >= 960) CHECK("on a wide screen the main menu stands beside the painting, which is whole", parts && beside && pk.painting.x == art && pk.painting.h == PAGE_H);
+        else CHECK("on another the painting stays in its place", parts && !pk.painting.w);
     }
     return g_failed;
 }

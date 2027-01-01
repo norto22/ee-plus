@@ -267,10 +267,24 @@ static void updates(void)
     g_repair = RP_UI; g_update = 1;
     btn_rect(6, &x, &y, &bw, &bh);
     CHECK("an update can be clicked while a repair is due", bw > 0);
-    g_repair = 0;
+    wchar_t b[64];
+    g_status[0] = 0;
+    update_status();
+    CHECK("... the line then says that the update repairs too", wcsstr(g_status, L"the update does that too") && repair_first());
+    g_update = 2; g_upd_pct = 42;
+    update_status();
+    update_button(b, 64);
+    CHECK("... and a repair does not hide the download", wcsstr(g_status, L"42%") && wcsstr(b, L"42%") && !repair_first());
+    g_update = 3; g_upd_bad = 0;
+    update_status();
+    CHECK("... or that it failed", wcsstr(g_status, L"did not work") && !repair_first());
+    g_update = 0;
+    wcscpy(g_status, L"repair");
+    update_status();
+    CHECK("... but without an update the repair's line stays", !wcscmp(g_status, L"repair") && repair_first());
+    g_repair = 0; g_status[0] = 0;
     btn_rect(6, &x, &y, &bw, &bh);
     CHECK("... and otherwise the link there asks for updates", bw > 0);
-    g_update = 0;
 }
 
 /* ---- settings and copies */
@@ -869,8 +883,13 @@ static void release_notes(void)
     CHECK("the window has version, size and date", !wcscmp(facts, L"Version 9.1.0   \x00b7   512 MB   \x00b7   2 January 2027"));
     CHECK("... and the notes as plain text", !wcscmp(g_upd_notes, L"## New\n- one \x2013 two"));
     up_open();
-    CHECK("a click on the line shows them before anything is downloaded", g_page == 2 && g_update == 1);
-    g_page = 0; g_update = 0; g_status[0] = 0;
+    CHECK("they can be read before anything is downloaded", g_page == 2 && g_update == 1);
+    g_page = 0; g_repair = RP_UI; g_upd_url[0] = 0;          /* (no address: the download ends at once) */
+    button_clicked(NULL, 6);
+    CHECK("one click on Update shows them and starts the download, also when a repair is due", g_page == 2 && g_update != 1 && g_repair == RP_UI);
+    Sleep(700);
+    CHECK("... and one that fails can be tried again", g_update == 3);
+    g_page = 0; g_update = 0; g_repair = 0; g_status[0] = 0;
 }
 
 /* ---- the one game's two values (#104) */

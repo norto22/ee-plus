@@ -50,6 +50,7 @@ static void draw_page(void)
 {
     pk.n = pk.nsolid = pk.npics = pk.misfit = 0;
     pk.foot[0] = pk.foot[1] = 0;
+    if (!(pk.def->flags & PAGE_CARD)) pk.painting = (Place){ 0, 0, 0, 0 };      /* under a question it stays where it is */
     GdiFlush();
     if (pk.back && pk.def->flags & PAGE_CARD) memcpy(pk.cv.px, pk.back, (size_t)pk.cv.w * pk.cv.h * 4);
     else memset(pk.cv.px, 0, (size_t)pk.cv.w * pk.cv.h * 4);
